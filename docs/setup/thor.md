@@ -30,7 +30,7 @@ source .venv/bin/activate
 ```
 ~/humanoid-hack-tokyo-3-sorting/   this repo
   .venv/                           Python 3.12 environment (everything in the table below)
-  external/                        outside libraries (not in git)
+  external/                        outside libraries (not in git). pc2/ holds wheels for PC2 ([G1](g1.md#3-head-camera))
 ```
 
 | Step | Library | Version |
@@ -47,6 +47,7 @@ source .venv/bin/activate
 
 - Machine: Jetson Thor (JetPack 7.1, Ubuntu 24.04, CUDA 13.0, 122 GB memory)
 - numpy is pinned to 1.26.4 (GraspGenX and SAM3 need 1.x). Do not upgrade it
+- `activate` sets `HF_HUB_OFFLINE=1`. The SAM3 weights are local, so it loads without internet (11 s)
 
 ## 4. What was checked (2026-12-18, without the G1)
 
@@ -60,6 +61,7 @@ source .venv/bin/activate
 | [3-A. Grasping](../steps/3a-graspgenx.md) | GraspGenX on the point cloud from the SAM3 mask + depth | 40 grasps, 0.23 s |
 | [3-A](../steps/3a-graspgenx.md), [5. Arm motion](../steps/5-place.md) | cuRobo's inverse-kinematics example (with an obstacle, and 50 at once) | solved, 0.000 mm error; 50 of 50 |
 | [Hand server](#5-dex1-1-hand) | started with `DEX1_DETECT_ONLY=1` and no hand | stops with "Motors not found", as expected without a hand |
+| Full run (simulation) | one simulated attempt (read the number, find the boxes, SAM3, GraspGenX with Dex1-1, cuRobo on the G1 right arm, place), same code as the simulation machine, 3 seeds | all 3 ran to the end, 20 to 60 s each. All 3 failed, as did the same 3 on the simulation machine (2 for the same reason: number not read, no arm path). The simulated pipeline itself is still being fixed |
 
 **1. Number reading**
 

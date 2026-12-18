@@ -26,4 +26,4 @@ Heavy work runs on [Jetson Thor](https://www.nvidia.com/en-us/autonomous-machine
 
 The event rules (task, levels, schedule) are in [event/](event/README.md).
 
-Who does what: [team.md](team.md). Jetson Thor: [setup/thor.md](setup/thor.md).
+Who does what: [team.md](team.md). Jetson Thor: [setup/thor.md](setup/thor.md). G1 APIs and camera: [setup/g1.md](setup/g1.md). Tags to print: [print/README.md](print/README.md).

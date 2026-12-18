@@ -30,7 +30,7 @@ source .venv/bin/activate
 ```
 ~/humanoid-hack-tokyo-3-sorting/   この repo
   .venv/                           Python 3.12 の環境（下の表のものが全部入っている）
-  external/                        外のライブラリ（git に入れない）
+  external/                        外のライブラリ（git に入れない）。pc2/ は PC2 用の whl（[G1](g1.ja.md#3-頭のカメラ)）
 ```
 
 | 使う段 | ライブラリ | 版 |
@@ -47,6 +47,7 @@ source .venv/bin/activate
 
 - 機械：Jetson Thor（JetPack 7.1、Ubuntu 24.04、CUDA 13.0、メモリ 122 GB）
 - numpy は 1.26.4 に固定している（GraspGenX と SAM3 が 1.x を要る）。上げないこと
+- `activate` で `HF_HUB_OFFLINE=1` になる。SAM3 の重みは手元にあるので、ネットにつながっていなくても読み込める（11 秒）
 
 ## 4. 検証したこと（2026-12-18、G1 なし）
 
@@ -60,6 +61,7 @@ source .venv/bin/activate
 | [3-A. 把持](../steps/3a-graspgenx.ja.md) | SAM3 のマスクと depth から作った点群に GraspGenX をかける | 掴み方の候補 40 個、0.23 秒 |
 | [3-A](../steps/3a-graspgenx.ja.md)・[5. 腕の動き](../steps/5-place.ja.md) | cuRobo の IK の例（障害物あり、50 個まとめて） | 解けた。ずれ 0.000 mm、50 個中 50 個 |
 | [ハンドのサーバー](#5-dex1-1-のハンド) | ハンドなしで `DEX1_DETECT_ONLY=1` で起動 | 「Motors not found」で止まる（ハンドがないときの正しい動き） |
+| 通しの流れ（sim） | sim の 1 回（番号を読む → 箱を探す → SAM3 → GraspGenX（Dex1-1）→ cuRobo（G1 の右腕）→ 入れる）を、Spark と同じコードで 3 回 | 3 回とも最後まで動いた。1 回 20〜60 秒。結果は 3 回とも失敗で、Spark でも同じ 3 回が失敗（2 回は同じ理由：番号が読めない・腕の道が見つからない）。sim の流れそのものはまだ直している途中 |
 
 **1. 番号の読み取り**
 
