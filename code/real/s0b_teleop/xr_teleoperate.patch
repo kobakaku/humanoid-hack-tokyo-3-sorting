@@ -1,0 +1,18 @@
+diff --git a/teleop/robot_control/robot_hand_unitree.py b/teleop/robot_control/robot_hand_unitree.py
+index 6ca7009..288654f 100644
+--- a/teleop/robot_control/robot_hand_unitree.py
++++ b/teleop/robot_control/robot_hand_unitree.py
+@@ -305,9 +305,12 @@ class Dex1_1_Gripper_Controller:
+         while True:
+             left_gripper_msg  = self.LeftGripperState_subscriber.Read()
+             right_gripper_msg  = self.RightGripperState_subscriber.Read()
+-            if left_gripper_msg is not None and right_gripper_msg is not None:
++            # One Dex1-1 per G1 is common: become ready when either side publishes; a missing side stays at 0.
++            if left_gripper_msg is not None:
+                 self.left_gripper_state_value.value = left_gripper_msg.states[0].q
++            if right_gripper_msg is not None:
+                 self.right_gripper_state_value.value = right_gripper_msg.states[0].q
++            if left_gripper_msg is not None or right_gripper_msg is not None:
+                 self.gripper_sub_ready = True
+             time.sleep(0.002)
+     

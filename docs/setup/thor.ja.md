@@ -29,7 +29,9 @@ source .venv/bin/activate
 
 ```
 ~/humanoid-hack-tokyo-3-sorting/   この repo
-  .venv/                           Python 3.12 の環境（下の表のものが全部入っている）
+  .venv/                           Python 3.12 の環境（下の表の、テレオペと VLA 以外）
+  .conda-teleop/                   テレオペ（xr_teleoperate）の環境
+  .conda-lerobot/                  VLA（unitree_IL_lerobot）の環境
   external/                        外のライブラリ（git に入れない）。pc2/ は PC2 用の whl（[G1](g1.ja.md#3-頭のカメラ)）
 ```
 
@@ -42,7 +44,8 @@ source .venv/bin/activate
 | [3-A. 把持](../steps/3a-graspgenx.ja.md) | [graspgenx](https://github.com/NVlabs/GraspGenX)（重みは入っている） | `16349a5` |
 | [3-A](../steps/3a-graspgenx.ja.md)・[5. 腕の動き](../steps/5-place.ja.md) | [cuRobo](https://github.com/NVlabs/curobo) | `057a96f` |
 | [4. 把持の確認・ハンド](../steps/4-check.ja.md) | [Dex1-1 のハンドのサーバー](#5-dex1-1-のハンド) | |
-| テレオペ（[xr_teleoperate](https://github.com/unitreerobotics/xr_teleoperate)） | [pinocchio](https://github.com/stack-of-tasks/pinocchio) | 4.1.0 |
+| [0-B. テレオペ](../steps/0b-teleop.ja.md#thor-で動かす) | [xr_teleoperate](https://github.com/unitreerobotics/xr_teleoperate)（`.conda-teleop`、Python 3.10） | `7e5026e` |
+| [3-B. VLA](../steps/3b-vla.ja.md#thor-で動かすunitree_il_lerobotlerobot-041) | [unitree_IL_lerobot](https://github.com/unitreerobotics/unitree_IL_lerobot)（`.conda-lerobot`、Python 3.10、LeRobot 0.4.1） | `41c2805` |
 | 全部 | [torch / torchvision](https://pytorch.org/)（CUDA 13） | 2.15.0 / 0.29.2 |
 
 - 機械：Jetson Thor（JetPack 7.1、Ubuntu 24.04、CUDA 13.0、メモリ 122 GB）

@@ -29,7 +29,9 @@ source .venv/bin/activate
 
 ```
 ~/humanoid-hack-tokyo-3-sorting/   this repo
-  .venv/                           Python 3.12 environment (everything in the table below)
+  .venv/                           Python 3.12 environment (the table below, except teleoperation and VLA)
+  .conda-teleop/                   teleoperation (xr_teleoperate)
+  .conda-lerobot/                  VLA (unitree_IL_lerobot)
   external/                        outside libraries (not in git). pc2/ holds wheels for PC2 ([G1](g1.md#3-head-camera))
 ```
 
@@ -42,7 +44,8 @@ source .venv/bin/activate
 | [3-A. Grasping](../steps/3a-graspgenx.md) | [graspgenx](https://github.com/NVlabs/GraspGenX) (weights included) | `16349a5` |
 | [3-A](../steps/3a-graspgenx.md), [5. Arm motion](../steps/5-place.md) | [cuRobo](https://github.com/NVlabs/curobo) | `057a96f` |
 | [4. Grasp check, hand](../steps/4-check.md) | [Dex1-1 hand server](#5-dex1-1-hand) | |
-| Teleoperation ([xr_teleoperate](https://github.com/unitreerobotics/xr_teleoperate)) | [pinocchio](https://github.com/stack-of-tasks/pinocchio) | 4.1.0 |
+| [0-B. Teleoperation](../steps/0b-teleop.md#running-it-on-thor) | [xr_teleoperate](https://github.com/unitreerobotics/xr_teleoperate) (`.conda-teleop`, Python 3.10) | `7e5026e` |
+| [3-B. VLA](../steps/3b-vla.md#running-it-on-thor-unitree_il_lerobot-lerobot-041) | [unitree_IL_lerobot](https://github.com/unitreerobotics/unitree_IL_lerobot) (`.conda-lerobot`, Python 3.10, LeRobot 0.4.1) | `41c2805` |
 | All | [torch / torchvision](https://pytorch.org/) (CUDA 13) | 2.15.0 / 0.29.2 |
 
 - Machine: Jetson Thor (JetPack 7.1, Ubuntu 24.04, CUDA 13.0, 122 GB memory)
