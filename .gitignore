@@ -1,0 +1,10 @@
+/external/
+/results/
+/records/
+/logs/
+/.venv*/
+__pycache__/
+*.pt
+*.mp4
+*.npz
+/code/sim/

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 760" width="1600" height="760" font-family="Noto Sans JP, Hiragino Sans, Arial, sans-serif">
+<rect width="100%" height="100%" fill="#F6F4EF"/>
+<defs><marker id="b" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M0,0 L12,6 L0,12 z" fill="#2F62C9"/></marker>
+<marker id="o" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M0,0 L12,6 L0,12 z" fill="#D9611F"/></marker></defs>
+<line x1="280" y1="255.0" x2="346" y2="255.0" stroke="#2F62C9" stroke-width="4" marker-end="url(#b)"/>
+<line x1="592" y1="255.0" x2="658" y2="255.0" stroke="#2F62C9" stroke-width="4" marker-end="url(#b)"/>
+<line x1="904" y1="255.0" x2="970" y2="255.0" stroke="#2F62C9" stroke-width="4" marker-end="url(#b)"/>
+<line x1="1216" y1="255.0" x2="1282" y2="255.0" stroke="#2F62C9" stroke-width="4" marker-end="url(#b)"/>
+<polyline points="1408.0,200 1408.0,140 160.0,140 160.0,194" fill="none" stroke="#2F62C9" stroke-width="4" marker-end="url(#b)"/>
+<text x="784.0" y="125" text-anchor="middle" font-size="22" font-weight="700" fill="#2F62C9">Placed: next number</text>
+<line x1="784.0" y1="310" x2="784.0" y2="514" stroke="#D9611F" stroke-width="4" stroke-dasharray="12 8" fill="none" marker-end="url(#o)"/>
+<line x1="1096.0" y1="310" x2="1096.0" y2="514" stroke="#D9611F" stroke-width="4" stroke-dasharray="12 8" fill="none" marker-end="url(#o)"/>
+<polyline points="1408.0,310 1408.0,570.0 1294.0,570.0" stroke="#D9611F" stroke-width="4" stroke-dasharray="12 8" fill="none" marker-end="url(#o)"/>
+<polyline points="532.0,570.0 472.0,570.0 472.0,350" stroke="#D9611F" stroke-width="4" stroke-dasharray="12 8" fill="none" marker-end="url(#o)"/>
+<text x="794.0" y="415.0" font-size="20" font-weight="700" fill="#A8461A">no grasp / no plan</text>
+<text x="1106.0" y="415.0" font-size="20" font-weight="700" fill="#A8461A">not held</text>
+<text x="1418.0" y="415.0" font-size="20" font-weight="700" fill="#A8461A">cannot place</text>
+<text x="462.0" y="490" text-anchor="end" font-size="20" font-weight="700" fill="#A8461A">retry</text>
+<text x="472.0" y="338" text-anchor="middle" font-size="18" fill="#4A5568">not found: look again</text>
+<rect x="40" y="200" width="240" height="110" rx="14" fill="#FFFFFF" stroke="#16213A" stroke-width="3"/>
+<text x="160.0" y="248" text-anchor="middle" font-size="28" font-weight="700" fill="#16213A">1. Number reading</text>
+<text x="160.0" y="284" text-anchor="middle" font-size="20" fill="#4A5568">EasyOCR</text>
+<rect x="352" y="200" width="240" height="110" rx="14" fill="#FFFFFF" stroke="#16213A" stroke-width="3"/>
+<text x="472.0" y="248" text-anchor="middle" font-size="28" font-weight="700" fill="#16213A">2. Detection</text>
+<text x="472.0" y="284" text-anchor="middle" font-size="20" fill="#4A5568">SAM3 + depth</text>
+<rect x="664" y="200" width="240" height="110" rx="14" fill="#FFFFFF" stroke="#16213A" stroke-width="3"/>
+<text x="784.0" y="248" text-anchor="middle" font-size="28" font-weight="700" fill="#16213A">3. Grasping</text>
+<text x="784.0" y="284" text-anchor="middle" font-size="16" fill="#4A5568">GraspGenX+cuRobo or VLA</text>
+<rect x="976" y="200" width="240" height="110" rx="14" fill="#FFFFFF" stroke="#16213A" stroke-width="3"/>
+<text x="1096.0" y="248" text-anchor="middle" font-size="28" font-weight="700" fill="#16213A">4. Grasp check</text>
+<text x="1096.0" y="284" text-anchor="middle" font-size="20" fill="#4A5568">finger position</text>
+<rect x="1288" y="200" width="240" height="110" rx="14" fill="#FFFFFF" stroke="#16213A" stroke-width="3"/>
+<text x="1408.0" y="248" text-anchor="middle" font-size="28" font-weight="700" fill="#16213A">5. Placing</text>
+<text x="1408.0" y="284" text-anchor="middle" font-size="20" fill="#4A5568">cuRobo</text>
+<rect x="532.0" y="520" width="756.0" height="100" rx="14" fill="#FBE7DA" stroke="#D9611F" stroke-width="3"/>
+<text x="910.0" y="564" text-anchor="middle" font-size="28" font-weight="700" fill="#16213A">Back to ready pose</text>
+<text x="910.0" y="598" text-anchor="middle" font-size="20" fill="#4A5568">3 failures on one item: pick another</text>
+<text x="40" y="730" font-size="20" fill="#4A5568">Every step has a time limit; on timeout go back to the ready pose.</text>
+</svg>

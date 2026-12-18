@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 640" width="1600" height="640" font-family="Noto Sans JP, Hiragino Sans, Arial, sans-serif">
+<rect width="100%" height="100%" fill="#F6F4EF"/>
+<line x1="560" y1="300" x2="640" y2="300" stroke="#16213A" stroke-width="4" />
+<line x1="960" y1="300" x2="1040" y2="300" stroke="#16213A" stroke-width="4" />
+<line x1="800" y1="350" x2="800" y2="430" stroke="#16213A" stroke-width="4" />
+<line x1="800" y1="250" x2="800" y2="190" stroke="#16213A" stroke-width="4" />
+<line x1="240" y1="470" x2="560" y2="470" stroke="#16213A" stroke-width="4" stroke-dasharray="10 8"/>
+<text x="400" y="458" text-anchor="middle" font-size="18" fill="#4A5568">Wi-Fi</text>
+<rect x="60" y="200" width="500" height="170" rx="14" fill="#FFFFFF" stroke="#16213A" stroke-width="3"/>
+<text x="80" y="242" font-size="26" font-weight="700" fill="#16213A">Jetson Thor</text>
+<text x="80" y="278" font-size="19" fill="#4A5568">OCR, SAM3, GraspGenX, cuRobo</text>
+<text x="80" y="308" font-size="19" fill="#4A5568">VLA inference, teleop host</text>
+<rect x="640" y="250" width="320" height="100" rx="14" fill="#ECE8DF" stroke="#16213A" stroke-width="3"/>
+<text x="660" y="292" font-size="26" font-weight="700" fill="#16213A">Switch</text>
+<text x="660" y="328" font-size="19" fill="#4A5568">192.168.123.x</text>
+<rect x="1040" y="200" width="500" height="170" rx="14" fill="#FFFFFF" stroke="#16213A" stroke-width="3"/>
+<text x="1060" y="242" font-size="26" font-weight="700" fill="#16213A">Unitree G1</text>
+<text x="1060" y="278" font-size="19" fill="#4A5568">PC2: streams head D435i RGB + depth</text>
+<text x="1060" y="308" font-size="19" fill="#4A5568">Arm, Dex1-1: DDS (unitree_sdk2)</text>
+<rect x="640" y="90" width="320" height="100" rx="14" fill="#FFFFFF" stroke="#16213A" stroke-width="3"/>
+<text x="660" y="132" font-size="26" font-weight="700" fill="#16213A">Mac</text>
+<text x="660" y="168" font-size="19" fill="#4A5568">ssh</text>
+<rect x="560" y="430" width="480" height="100" rx="14" fill="#ECE8DF" stroke="#16213A" stroke-width="3"/>
+<text x="580" y="472" font-size="26" font-weight="700" fill="#16213A">Wi-Fi router</text>
+<text x="580" y="508" font-size="19" fill="#4A5568">same subnet</text>
+<rect x="60" y="430" width="180" height="100" rx="14" fill="#FFFFFF" stroke="#16213A" stroke-width="3"/>
+<text x="80" y="472" font-size="26" font-weight="700" fill="#16213A">PICO</text>
+<text x="80" y="508" font-size="19" fill="#4A5568">teleoperation</text>
+</svg>
