@@ -15,8 +15,8 @@
 
 ## Thor (company-lent Jetson Thor)
 Thor is lent by kobakaku's employer on these conditions: work in a hackathon account and restore the machine afterwards, use no company code, share the results internally afterwards.
-- Work only as the user `user`, inside its home directory. Do not touch other users' files or any company code or data.
+- Team members and agents work only as the user `user`, inside `/home/user/humanoid-hack-tokyo-3-sorting/` (dependencies in its `external/` and `.venv/`). kobakaku also logs in with the company account; agents do not use it except to read. Do not touch other users' files or any company code or data.
 - No Claude Code or other agent runs on Thor. Agents run on the Mac or Spark and send commands over ssh.
 - Agents do not run sudo. When something needs sudo, write the exact command and let kobakaku run it.
-- Write everything installed (including system packages installed with sudo) and how to remove it in `docs/setup/thor.md`, at the time it is installed.
+- Write what is installed for the team (Python packages, built programs) in `docs/setup/thor.md`. Changes to the machine itself (users, apt packages, network settings) and how to undo them go in kobakaku's own notes, not this repo.
 - Code reaches Thor only by `git pull` from this repo (read-only deploy key under `user`).

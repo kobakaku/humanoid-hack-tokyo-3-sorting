@@ -40,11 +40,11 @@ Take one item from the basket and put it in the box whose number is shown. Repea
 | [Koikeya chips bag](https://www.amazon.co.jp/dp/B07BCHQ6HR) (soft bag) | 4×16×21 cm, 27 g | 24 |
 | [Morinaga caramel box](https://www.amazon.co.jp/dp/B005UWIIZ2) | 8.7×4.5×2.2 cm, 60 g | 10 |
 | [Basket](https://www.monotaro.com/g/03015946/) | inside 470×328×221 mm | 1 |
-| [Numbered boxes](https://www.amazon.co.jp/dp/B08B5FJBF1) | 12.5 cm cubes, number written | 1 to 6 |
+| [Numbered boxes](https://www.amazon.co.jp/dp/B08B5FJBF1) | 12.5 cm cubes, open top, number card on the front | 1 to 6 |
 | Number display | slides on a laptop or tablet | 1 |
 
 - 20 mixed items go in the basket (the rest are spares)
-- Judging is within the 5-minute presentation, any number of tries. The judge moves the display on after seeing the item go in
+- Judging is within the 5-minute presentation (questions take 2 more minutes), any number of tries. The judge moves the display on after seeing the item go in
 - The number order is the same for all teams and not given in advance. The same number never comes twice in a row
 - The robot must read the display with its camera (no data link to the device). Printed cards if the display fails
 - Table: venue desk, about 70 cm high, white cloth. Tape marks for the boxes, basket and display. Layout is given on the day

@@ -26,4 +26,4 @@
 
 ハッカソンの決まり（お題・レベル・日程）は [event/](event/README.ja.md)。
 
-当日の担当は [team.ja.md](team.ja.md)。
+当日の担当は [team.ja.md](team.ja.md)。Jetson Thor は [setup/thor.ja.md](setup/thor.ja.md)。

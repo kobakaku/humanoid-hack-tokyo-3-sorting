@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 420" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <rect width="860" height="420" fill="#ffffff"/>
+  <text x="430" y="30" text-anchor="middle" font-size="18" font-weight="bold">Jetson Thor on the G1 network</text>
+  <!-- G1 -->
+  <rect x="30" y="70" width="230" height="170" rx="10" fill="#eef4ff" stroke="#1f6feb" stroke-width="2"/>
+  <text x="145" y="95" text-anchor="middle" font-weight="bold">Unitree G1</text>
+  <rect x="50" y="110" width="190" height="50" rx="6" fill="#fff" stroke="#1f6feb"/>
+  <text x="145" y="131" text-anchor="middle">PC1 (motion control)</text>
+  <text x="145" y="150" text-anchor="middle" fill="#555">192.168.123.161</text>
+  <rect x="50" y="170" width="190" height="55" rx="6" fill="#fff" stroke="#1f6feb"/>
+  <text x="145" y="191" text-anchor="middle">PC2 (head camera D435i)</text>
+  <text x="145" y="210" text-anchor="middle" fill="#555">192.168.123.164</text>
+  <!-- switch -->
+  <rect x="330" y="135" width="150" height="50" rx="8" fill="#f6f8fa" stroke="#6e7781" stroke-width="2"/>
+  <text x="405" y="157" text-anchor="middle" font-weight="bold">LAN switch</text>
+  <text x="405" y="175" text-anchor="middle" fill="#555">192.168.123.0/24</text>
+  <!-- Thor -->
+  <rect x="560" y="60" width="270" height="190" rx="10" fill="#f0fff4" stroke="#2da44e" stroke-width="2"/>
+  <text x="695" y="85" text-anchor="middle" font-weight="bold">Jetson Thor</text>
+  <text x="695" y="105" text-anchor="middle" fill="#555">JetPack 7.1 · Ubuntu 24.04 · CUDA 13</text>
+  <text x="580" y="135">wired enP2p1s0: 192.168.123.222</text>
+  <text x="580" y="158">USB-C: 192.168.55.1 (backup)</text>
+  <text x="580" y="186">login: user (no sudo)</text>
+  <text x="580" y="209">runs: perception, GraspGenX,</text>
+  <text x="580" y="228">cuRobo, Dex1-1 server, SDK</text>
+  <!-- Mac -->
+  <rect x="330" y="300" width="150" height="70" rx="8" fill="#fff8f0" stroke="#e36209" stroke-width="2"/>
+  <text x="405" y="325" text-anchor="middle" font-weight="bold">Laptop</text>
+  <text x="405" y="345" text-anchor="middle" fill="#555">USB-LAN adapter</text>
+  <text x="405" y="362" text-anchor="middle" fill="#555">192.168.123.100</text>
+  <!-- lines -->
+  <line x1="260" y1="160" x2="330" y2="160" stroke="#333" stroke-width="3"/>
+  <line x1="480" y1="160" x2="560" y2="160" stroke="#333" stroke-width="3"/>
+  <line x1="405" y1="185" x2="405" y2="300" stroke="#333" stroke-width="3"/>
+  <path d="M480 345 C 640 345, 695 320, 695 250" fill="none" stroke="#8250df" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="560" y="365" fill="#8250df">ssh user@192.168.55.1 (USB-C, backup)</text>
+  <text x="290" y="150" text-anchor="middle" fill="#555" font-size="12">LAN</text>
+  <text x="520" y="150" text-anchor="middle" fill="#555" font-size="12">LAN</text>
+  <text x="415" y="250" fill="#555" font-size="12">ssh user@192.168.123.222</text>
+</svg>
