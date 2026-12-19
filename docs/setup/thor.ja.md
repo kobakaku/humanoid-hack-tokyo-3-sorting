@@ -25,7 +25,7 @@ source .venv/bin/activate
 - 作業はこのフォルダの中で行う。コードは GitHub から `git pull` で取る（Thor から push はできない）
 - G1 につながる口の名前は `enP2p1s0`。プログラムが聞くとき（`-n`・`--iface`）はこれを渡す
 - 商品の分類器（Thor の上で学習し、git には入れない）: `can`・`bag`・`caramel` のそれぞれについて、かごにその商品だけを入れて `python code/real/s6_integration/record_products.py <kind>` で撮る。次に `python code/real/s6_integration/product_classifier.py train records/products` を動かす。sort_loop の `classify_items` は、次に起動したときに `records/products/model.npz` を読み込む
-- 手で撮る写真（PC かスマホのカメラで、いろいろな向きから）: `python code/real/s6_integration/shoot_products.py shoot <kind>` で撮る。`shoot_products.py label` で LLM に商品を探して名前を付けさせ、`shoot_products.py sheet` で切り抜きを見直す。学習は `product_classifier.py train records/products --hand records/products_hand`。`records/products_hand/refs/` とモデルは Thor の同じ場所に写す。`classify_items` は refs を見本として LLM に見せる
+- 手で撮る写真（PC かスマホのカメラで、いろいろな向きから）は、頭のカメラの録画に足すもので、代わりにはならない。`shoot_products.py shoot <kind>` で撮り、`shoot_products.py label` で LLM に商品を探して名前を付けさせ、`shoot_products.py sheet` で切り抜きを見直す。学習は `product_classifier.py train records/products --hand records/products_hand`。`classify_items` は、手で撮った写真だけで学習したモデルを使わない。LLM に見本を見せるのは、`PRODUCT_REFS` を設定したときだけ
 
 ## 3. 中にあるもの
 

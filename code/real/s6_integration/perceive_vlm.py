@@ -430,25 +430,28 @@ _MODEL = {}
 
 
 def _product_model():
-    """The classifier trained by product_classifier.py, or None when there is none (PRODUCT_MODEL, default
-    records/products/model.npz)."""
+    """The classifier trained by product_classifier.py (PRODUCT_MODEL, default records/products/model.npz); None
+    when there is none or it learned from no head-camera pieces."""
     if "m" not in _MODEL:
         _MODEL["m"] = None
         if Path(PRODUCT_MODEL).exists():
             from product_classifier import ProductModel
-            _MODEL["m"] = ProductModel.load(PRODUCT_MODEL)
+            m = ProductModel.load(PRODUCT_MODEL)
+            _MODEL["m"] = m if m.head else None     # hand shots alone: another camera's colours, not relied on
     return _MODEL["m"]
 
 
-PRODUCT_REFS = Path(os.environ.get("PRODUCT_REFS", str(Path(__file__).resolve().parents[3] / "records" / "products_hand" / "refs")))
+PRODUCT_REFS = os.environ.get("PRODUCT_REFS", "")   # folder of example shots; unset: the LLM gets no examples
 
 
 def _refs():
-    """[(kind, picture)] of the example shots (shoot_products.py label), at most two per product; [] if none."""
+    """[(kind, picture)] of the example shots (shoot_products.py label), at most two per product; [] if none.
+    Only with PRODUCT_REFS set: on head-camera pictures the LLM named more pieces wrongly with hand-shot examples
+    than without."""
     if "refs" not in _MODEL:
         _MODEL["refs"] = []
-        for kind in KINDS:
-            for f in sorted(PRODUCT_REFS.glob(f"{kind}_*.png"))[:2]:
+        for kind in KINDS if PRODUCT_REFS else ():
+            for f in sorted(Path(PRODUCT_REFS).glob(f"{kind}_*.png"))[:2]:
                 img = cv2.imread(str(f))
                 if img is not None:
                     _MODEL["refs"].append((kind, cv2.cvtColor(img, cv2.COLOR_BGR2RGB)))
@@ -462,8 +465,8 @@ def classify_items(rgb, items, batch=12):
     these (it misnames them more often than the rule does). The LLM decides the short yellow patches, where the
     rule is not sure: its answer counts as sure only where it agrees with the rule. When a classifier trained on
     pictures of the products is there (product_classifier.py), it comes before the LLM: it makes the rule sure where
-    the two agree, and decides where the rule is not sure and it is. Example shots of the products
-    (shoot_products.py label, PRODUCT_REFS) are shown to the LLM before the pieces when there are any.
+    the two agree, and decides where the rule is not sure and it is. With PRODUCT_REFS set, example shots of the
+    products (shoot_products.py label) are shown to the LLM before the pieces.
     """
     limit = _caramel_hue_max(rgb, items)
     out = [_kind_by_look(rgb, it, limit) for it in items]

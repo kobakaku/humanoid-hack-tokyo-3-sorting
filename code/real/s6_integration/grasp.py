@@ -257,8 +257,10 @@ def find_caramels(frame, basket, items, spacing=12):
     warm = inb[(inb[:, 1] > 110) & (inb[:, 2] > 60) & (inb[:, 0] >= 12) & (inb[:, 0] <= 34), 0]
     bag_hue = float(np.median(warm)) if len(warm) > 500 else 25.0
     hb = hsv.astype(np.int16)
-    boxlike = ((hb[..., 1] > 110) & (hb[..., 2] > 60) & (hb[..., 0] >= 8) & (hb[..., 0] <= bag_hue - 4)) | ((hb[..., 1] < 60) & (hb[..., 2] > 150))
-    boxlike = cv2.dilate(boxlike.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0   # orange front or white back, and next to it
+    orange_px = (hb[..., 1] > 110) & (hb[..., 2] > 60) & (hb[..., 0] >= 8) & (hb[..., 0] <= bag_hue - 4)
+    # the orange of the box, and the white of its label next to it (white alone is the basket and the backs of the bags)
+    boxlike = orange_px | ((hb[..., 1] < 60) & (hb[..., 2] > 150) & (cv2.dilate(orange_px.astype(np.uint8), np.ones((41, 41), np.uint8)) > 0))
+    boxlike = cv2.dilate(boxlike.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
     N = _normals(frame)
     grid = np.full(frame.depth.shape, -1)
     grid[pix[:, 0], pix[:, 1]] = np.arange(len(pix))

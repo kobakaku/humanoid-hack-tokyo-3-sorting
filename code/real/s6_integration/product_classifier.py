@@ -6,8 +6,9 @@
     ... --masks          # learn from the recorded masks instead of the pieces find_items cuts
 
 Hand shots (shoot_products.py) have no depth, so a model that learns from them uses colour and texture only. The PC
-or phone camera sees colours otherwise than the head camera; with head-camera pieces present, train prints how a
-model from the hand shots alone reads them.
+or phone camera sees colours otherwise than the head camera: a model from hand shots alone read parts of bags in
+head-camera pictures as cans, so classify_items uses a model only when it learned from head-camera pieces too. With
+head-camera pieces present, train prints how a model from the hand shots alone reads them.
 
     model = ProductModel.load("records/products/model.npz")
     kinds = model.predict(frame.rgb, items)       # [(kind or None, probability)] per Item (mask, points)
@@ -166,9 +167,10 @@ def load_hand(root):
 
 
 class ProductModel:
-    def __init__(self, mean, std, W, b, classes=CLASSES, cols=None):
+    def __init__(self, mean, std, W, b, classes=CLASSES, cols=None, head=0):
         self.mean, self.std, self.W, self.b, self.classes = mean, std, W, b, tuple(classes)
         self.cols = len(mean) if cols is None else int(cols)
+        self.head = int(head)      # head-camera pieces it learned from; 0: hand shots only, another camera's colours
 
     @staticmethod
     def fit(X, y, steps=600, lr=0.5, cols=None):
@@ -206,13 +208,15 @@ class ProductModel:
         return out
 
     def save(self, path):
-        np.savez(path, mean=self.mean, std=self.std, W=self.W, b=self.b, classes=np.array(self.classes), cols=self.cols)
+        np.savez(path, mean=self.mean, std=self.std, W=self.W, b=self.b, classes=np.array(self.classes), cols=self.cols,
+                 head=self.head)
 
     @staticmethod
     def load(path):
         d = np.load(path)
         return ProductModel(d["mean"], d["std"], d["W"], d["b"], [str(c) for c in d["classes"]],
-                            int(d["cols"]) if "cols" in d.files else None)
+                            int(d["cols"]) if "cols" in d.files else None,
+                            int(d["head"]) if "head" in d.files else len(d["mean"]) > LOOK_COLS)
 
 
 def _softmax(a):
@@ -248,7 +252,7 @@ def main():
     if a.cmd == "check":
         report(ProductModel.load(a.model or root / "model.npz"), X, y, "all pieces")
         return
-    cols = None
+    cols, n_head = None, int(np.isin(y, [CLASSES.index(k) for k in KINDS]).sum())
     if a.hand:
         Xh, yh, kh = load_hand(a.hand)
         print("hand shots:", {c: int((yh == i).sum()) for i, c in enumerate(KINDS)})
@@ -258,12 +262,16 @@ def main():
         cols = LOOK_COLS
     if not len(y):
         sys.exit(f"no pieces under {root}/<{'|'.join(CLASSES)}>/" + (f" or {a.hand}/<kind>/" if a.hand else ""))
-    frames = np.unique(key)
-    held = set(np.random.default_rng(0).choice(frames, max(1, int(len(frames) * HELD_OUT)), replace=False))
+    rng, held = np.random.default_rng(0), set()
+    for c in np.unique(y):                                  # every class gives its share of frames to the check
+        frames = np.unique(key[y == c])
+        if len(frames) > 1:
+            held |= set(rng.choice(frames, max(1, int(len(frames) * HELD_OUT)), replace=False))
     test = np.array([k in held for k in key])
     if test.any() and (~test).any():
-        report(ProductModel.fit(X[~test], y[~test], cols=cols), X[test], y[test], f"held-out frames ({len(held)} of {len(frames)})")
+        report(ProductModel.fit(X[~test], y[~test], cols=cols), X[test], y[test], f"held-out frames ({len(held)} of {len(np.unique(key))})")
     model = ProductModel.fit(X, y, cols=cols)
+    model.head = n_head
     root.mkdir(parents=True, exist_ok=True)
     model.save(root / "model.npz")
     print("saved", root / "model.npz", "(colour and texture only)" if cols else "")

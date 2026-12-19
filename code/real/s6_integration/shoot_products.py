@@ -16,6 +16,7 @@ Then: python product_classifier.py train records/products --hand records/product
 import argparse
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -151,19 +152,24 @@ def label(a):
         shots = sorted((root / kind).glob("shot_*.png"))
         if not shots:
             continue
-        kept, other, missed, looks = 0, 0, 0, []
-        for p in shots:
+        def one(p):
             n = p.stem.split("_")[1]
             tag = p.with_name(f"label_{n}.json")
             if tag.exists() and not a.again:
-                j = json.loads(tag.read_text())
-            else:
-                bgr = cv2.imread(str(p))
-                seen, box = _find(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
-                j = {"seen": seen, "box": box, "kept": seen == kind}
-                if j["kept"]:
-                    cv2.imwrite(str(p.with_name(f"mask_{n}.png")), _cut_out(bgr, box).astype(np.uint8) * 255)
-                tag.write_text(json.dumps(j))
+                return json.loads(tag.read_text())
+            bgr = cv2.imread(str(p))
+            seen, box = _find(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+            j = {"seen": seen, "box": box, "kept": seen == kind}
+            if j["kept"]:
+                cv2.imwrite(str(p.with_name(f"mask_{n}.png")), _cut_out(bgr, box).astype(np.uint8) * 255)
+            tag.write_text(json.dumps(j))
+            return j
+
+        with ThreadPoolExecutor(a.workers) as pool:          # the LLM server answers several requests at once
+            labels = list(pool.map(one, shots))
+        kept, other, missed, looks = 0, 0, 0, []
+        for p, j in zip(shots, labels):
+            n = p.stem.split("_")[1]
             if j["kept"]:
                 kept += 1
                 m = cv2.imread(str(p.with_name(f"mask_{n}.png")), cv2.IMREAD_GRAYSCALE) > 127
@@ -232,6 +238,7 @@ def main():
         p = sub.add_parser(name)
         p.add_argument("root", nargs="?", default=str(Path(__file__).resolve().parents[3] / "records" / "products_hand"))
         p.add_argument("--again", action="store_true", help="ask the LLM again for shots labelled before")
+        p.add_argument("--workers", type=int, default=8, help="questions to the LLM at once")
     a = ap.parse_args()
     {"shoot": shoot, "label": label, "sheet": sheet}[a.cmd](a)
 
