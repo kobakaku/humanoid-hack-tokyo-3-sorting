@@ -1,27 +1,28 @@
-# 当日の担当
+# 仕分けの流れと担当
 
-[English](team.md) · [全体に戻る](README.ja.md)
+[English](team.md) · [概要](README.ja.md)
 
-ロボットが何をできるようになるかで分ける。
+ディスプレイの番号で投入先が決まり、Ash の VLM が取り出す商品を選ぶ。Satwik が把持を確認した後は、VLM を使わず、あらかじめ決めた動作で商品を運ぶ。
 
-| カテゴリー | できるようになること | 人 |
+## 1 サイクルの流れ
+
+| 工程 | 担当 | 作業内容 |
 |---|---|---|
-| ![接続](https://img.shields.io/badge/%E6%8E%A5%E7%B6%9A-1f6feb) | 実機とつながり、位置が合う | kobakaku・Satwik・toba |
-| ![取り出し（L1）](https://img.shields.io/badge/%E5%8F%96%E3%82%8A%E5%87%BA%E3%81%97%EF%BC%88L1%EF%BC%89-e36209) | かごから商品を 1 個掴む | Satwik・Ash |
-| ![箱に入れる（L2）](https://img.shields.io/badge/%E7%AE%B1%E3%81%AB%E5%85%A5%E3%82%8C%E3%82%8B%EF%BC%88L2%EF%BC%89-2da44e) | 表示の番号を読み、その箱に入れる | kobakaku・Sourish |
-| ![テレオペ・VLA](https://img.shields.io/badge/%E3%83%86%E3%83%AC%E3%82%AA%E3%83%9A%E3%83%BBVLA-8250df) | 届く範囲を確かめる。必要なら VLA | Sourish・toba |
-| ![統合（L3）](https://img.shields.io/badge/%E7%B5%B1%E5%90%88%EF%BC%88L3%EF%BC%89-6e7781) | 5 個続けて仕分ける | 全員 |
+| 1. [表示番号の読み取り](steps/1-read-number.ja.md) | Sourish | G1 のカメラで番号を読む。判別できないときは、取り出しを始める前に読み直す。 |
+| 2. [投入先の特定](steps/2b-find-boxes.ja.md) | Satwik | 番号を現物で確認した箱の位置に対応付ける。箱の並び順と印字された番号が一致するとは限らない。 |
+| 3. [商品の選択](steps/2a-find-items.ja.md) | Ash | かごの最新画像から、取り出しやすい商品を VLM で選ぶ。 |
+| 4. 作業内容のプレビュー | Kakuto（kobakaku） | 動作開始前の最初の画面で、Ash が選んだ商品と Satwik が特定した投入先の箱を同時に強調表示する。 |
+| 5. [取り出し](steps/3-grasp.ja.md) | Ash | VLM で最新のカメラ画像を繰り返し確認しながら、接近、把持、試し持ち上げを行う。対象が変わったらプレビューを更新する。 |
+| 6. [把持の確認](steps/4-check.ja.md) | Satwik | グリッパーの計測値で把持を確認する。空なら投入先を変えずに Ash が再試行する。計測値が古い場合や判定できない場合は停止する。 |
+| 7. ホーム姿勢への移動と旋回 | Kakuto | 商品を持ったまま腕を共通のホーム姿勢に戻してから、腰をテーブル側に旋回する。投入先ごとに決めた姿勢で Satwik に引き継ぐ。 |
+| 8. [箱への投入](steps/5-place.ja.md) | Satwik | 腰を止めたまま、箱の位置ごとに検証した軌道で腕を動かす。商品を放し、箱の縁に当たらない位置まで腕を引く。 |
+| 9. [復帰と繰り返し](steps/6-integration.ja.md) | Kakuto | 腕をホーム姿勢に戻し、かご側に旋回して最初の視野に戻す。Sourish が次の番号を読んでから次のサイクルに入る。 |
 
-| 段 | カテゴリー | 担当 |
-|---|---|---|
-| [0-A. 接続](steps/0a-connect.ja.md) | ![接続](https://img.shields.io/badge/%E6%8E%A5%E7%B6%9A-1f6feb) | kobakaku・Satwik・toba |
-| [0-B. 動作確認（テレオペ）](steps/0b-teleop.ja.md) | ![テレオペ・VLA](https://img.shields.io/badge/%E3%83%86%E3%83%AC%E3%82%AA%E3%83%9A%E3%83%BBVLA-8250df) | Sourish・toba |
-| [0-C. キャリブレーション](steps/0c-calibration.ja.md) | ![接続](https://img.shields.io/badge/%E6%8E%A5%E7%B6%9A-1f6feb) | kobakaku・Satwik・toba |
-| [1. 番号の読み取り](steps/1-read-number.ja.md) | ![箱に入れる（L2）](https://img.shields.io/badge/%E7%AE%B1%E3%81%AB%E5%85%A5%E3%82%8C%E3%82%8B%EF%BC%88L2%EF%BC%89-2da44e) | kobakaku・Sourish |
-| [2-A. 商品の検出](steps/2a-find-items.ja.md) | ![取り出し（L1）](https://img.shields.io/badge/%E5%8F%96%E3%82%8A%E5%87%BA%E3%81%97%EF%BC%88L1%EF%BC%89-e36209) | Satwik・Ash |
-| [2-B. 箱の検出](steps/2b-find-boxes.ja.md) | ![箱に入れる（L2）](https://img.shields.io/badge/%E7%AE%B1%E3%81%AB%E5%85%A5%E3%82%8C%E3%82%8B%EF%BC%88L2%EF%BC%89-2da44e) | kobakaku・Sourish |
-| [3-A. GraspGenX＋cuRobo](steps/3a-graspgenx.ja.md) | ![取り出し（L1）](https://img.shields.io/badge/%E5%8F%96%E3%82%8A%E5%87%BA%E3%81%97%EF%BC%88L1%EF%BC%89-e36209) | Satwik・Ash |
-| [3-B. VLA（必要なら）](steps/3b-vla.ja.md) | ![テレオペ・VLA](https://img.shields.io/badge/%E3%83%86%E3%83%AC%E3%82%AA%E3%83%9A%E3%83%BBVLA-8250df) | Sourish・toba |
-| [4. 把持の確認](steps/4-check.ja.md) | ![取り出し（L1）](https://img.shields.io/badge/%E5%8F%96%E3%82%8A%E5%87%BA%E3%81%97%EF%BC%88L1%EF%BC%89-e36209) | Satwik・Ash |
-| [5. 箱への配置](steps/5-place.ja.md) | ![箱に入れる（L2）](https://img.shields.io/badge/%E7%AE%B1%E3%81%AB%E5%85%A5%E3%82%8C%E3%82%8B%EF%BC%88L2%EF%BC%89-2da44e) | kobakaku・Sourish |
-| [6. 統合](steps/6-integration.ja.md) | ![統合（L3）](https://img.shields.io/badge/%E7%B5%B1%E5%90%88%EF%BC%88L3%EF%BC%89-6e7781) | 全員 |
+## 統合時の確認事項
+
+Kakuto がループ全体の統合を担当し、Satwik・toba と一緒に[接続](steps/0a-connect.ja.md)と[キャリブレーション](steps/0c-calibration.ja.md)を進める。[テレオペ](steps/0b-teleop.ja.md)と必要に応じた [VLA](steps/3b-vla.ja.md) は Sourish・toba が担当する。
+
+- **動作前：** Satwik が現場で 6 箱の番号、開口部、フラップの高さを確認する。Kakuto と Satwik は実機でホーム姿勢、腰の旋回、引き継ぎ姿勢での干渉の有無を確認する。シミュレーションの軌道を実機で再生しない。
+- **L1：** 商品を 1 個取り出し、把持を確認してから箱のないテーブル上に置く。
+- **L2：** プレビューを表示し、指定された箱に 1 個入れ、手動で位置を直さずに開始姿勢に戻る。
+- **L3：** 毎回新しい番号を読み、かごの最新画像から商品を選び、5 個連続で正しい箱に入れる。
