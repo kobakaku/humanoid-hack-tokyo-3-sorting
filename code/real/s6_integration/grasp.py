@@ -360,8 +360,13 @@ def find_caramels(frame, basket, items, spacing=12):
         yellow = float((vivid & (h[:, 0] >= bag_hue - 2) & (h[:, 0] <= bag_hue + 7)).mean()) if len(h) else 1.0
         white = float(((h[:, 1] < 60) & (h[:, 2] > 150)).mean()) if len(h) else 0.0
         by_colour = any(it.kind == "caramel" and it.score >= 0.8 and it.mask is not None and (it.mask[pix[on, 0], pix[on, 1]]).mean() > 0.5 for it in items)
+        corners = (np.array([[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]) * half) @ R1.T + c1
+        d = corners[:, :2] - basket.center
+        inside = (np.abs(c * d[:, 0] + s * d[:, 1]) < basket.size[0] / 2 - 0.005).all() and (np.abs(-s * d[:, 0] + c * d[:, 1]) < basket.size[1] / 2 - 0.005).all()
+        if not inside:
+            continue                                        # a box that would stick into the basket wall is the wall
         if not (by_colour or (orange >= 0.5 and yellow <= 0.3)):
-            continue                                        # white parts (the basket, labels) and yellow-orange bag print are not enough
+            continue                                        # white parts (labels) and yellow-orange bag print are not enough
         mask = np.zeros(frame.depth.shape, bool)
         mask[pix[on, 0], pix[on, 1]] = True
         out.append((mask, R1, c1, float(score)))
