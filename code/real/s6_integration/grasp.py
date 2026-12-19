@@ -28,6 +28,8 @@ WALL_GAP = 0.006                               # gripper to basket wall [m]
 WALL_LEAN = 0.20                               # the walls come in by this much per metre below the rim
 MAX_TILT = 0.95                                # approach at most this far from straight down [rad]
 MAX_HITS = 0.09                                # share of the gripper points that may be inside the pile (loose items give way)
+ON_SHAPE = 0.006                               # a point this close to the fitted surface belongs to it [m]
+MIN_ON = 250                                   # fewest seen points a fitted shape must explain
 FIT_ERROR, FIT_EMPTY = 0.005, 0.25             # accept a fitted shape up to this mean distance [m] and this share of it in seen-empty space
 
 
@@ -110,36 +112,42 @@ def _turn(R, w):
 def fit_shape(frame, points, kind, iters=18):
     """Pose of a can or a caramel box from the points seen on it.
 
-    Returns (R, centre, mean distance, empty, covered) or None. empty: share of the visible side of the shape that
+    Points that do not belong to it are allowed (two cans seen as one item): the pose that explains the most points wins.
+    Returns (R, centre, mean distance of the points on it, empty, covered, on) or None. on: which of `points` lie on it. empty: share of the visible side of the shape that
     lies where the camera sees past it. covered: share of it hidden behind something nearer (the item is buried).
     """
     sd = _sd_cylinder if kind == "can" else _sd_box
     rng = np.random.default_rng(0)
     pts = points[rng.choice(len(points), min(150, len(points)), replace=False)]
-    starts = 24 if kind == "can" else 40
+    starts = 40 + 20 * min(3, len(points) // 4000)               # more for a large patch: it may hold several
     cam = frame.T_base_cam[:3, 3]
-    mean = np.median(pts, 0)
-    look = (mean - cam) / np.linalg.norm(mean - cam)
     R = _rotations(starts)
-    c = mean + look * np.linspace(0.005, 0.03, starts)[:, None]
+    seeds = pts[rng.choice(len(pts), starts)]
+    seeds[::2] = np.median(pts, 0)
+    look = (seeds - cam) / np.linalg.norm(seeds - cam, axis=1, keepdims=True)
+    c = seeds + look * rng.uniform(*((0.02, 0.058) if kind == "can" else (0.005, 0.025)), starts)[:, None]
 
     eps = 1e-5
-    for _ in range(iters):
+    for it in range(iters):
         q = (pts[None] - c[:, None]) @ R                                  # points in the item frame [starts, N, 3]
         r = sd(q)
         g = np.stack([sd(q + eps * e) - r for e in np.eye(3)], -1) / eps   # slope of the distance in the item frame
         J = np.concatenate([-np.cross(q, g), -g @ np.swapaxes(R, 1, 2)], -1)
-        JW = np.swapaxes(J / (1 + (r / 0.006) ** 2)[..., None], 1, 2)      # points far off the shape count less
+        w = 1 / (1 + (r / 0.006) ** 2) ** (1 if it < iters // 2 else 2)    # points far off the shape count less, later hardly at all
+        JW = np.swapaxes(J * w[..., None], 1, 2)
         step = -np.linalg.solve(JW @ J + np.diag([2e-3] * 3 + [1.0] * 3), JW @ r[..., None])[..., 0]
         step[:, :3] = np.clip(step[:, :3], -0.4, 0.4)
         step[:, 3:] = np.clip(step[:, 3:], -0.015, 0.015)
         R, c = _turn(R, step[:, :3]), c + step[:, 3:]
-    err = np.minimum(np.abs(sd((pts[None] - c[:, None]) @ R)), 0.02).mean(1)
+    d = np.abs(sd((pts[None] - c[:, None]) @ R))
+    on = d < ON_SHAPE
+    share = on.mean(1)
+    err = (d * on).sum(1) / np.maximum(on.sum(1), 1)
     sp, sn = _surface(kind)
     Tc = np.linalg.inv(frame.T_base_cam)
     best = None
-    for k in np.argsort(err)[:20]:
-        if err[k] > max(FIT_ERROR, 1.5 * err.min()):
+    for k in np.argsort(-share):
+        if share[k] < 0.3 * share.max() or share[k] * len(points) < MIN_ON:
             break
         p = sp @ R[k].T + c[k]
         facing = np.einsum("ni,ni->n", sn @ R[k].T, cam - p) > 0
@@ -153,12 +161,25 @@ def fit_shape(frame, points, kind, iters=18):
             continue
         gap = seen[valid] - q[ok, 2][valid]
         empty, covered = float((gap > 0.010).mean()), float((gap < -0.012).mean())
-        cost = err[k] / 0.003 + 6 * empty
+        cost = -share[k] + 1.5 * empty + err[k] / 0.02
         if best is None or cost < best[0]:
             best = (cost, R[k], c[k], float(err[k]), empty, covered)
     if best is None or best[3] > FIT_ERROR or best[4] > FIT_EMPTY:
         return None
-    return best[1:]
+    R, c, err, empty, covered = best[1:]
+    return R, c, err, empty, covered, np.abs(sd((points - c) @ R)) < 2 * ON_SHAPE
+
+
+def fit_all(frame, item):
+    """Every can or caramel box in an item (things of one colour that touch are often seen as one item): list of fit_shape results."""
+    out, pts = [], item.points
+    while len(pts) >= MIN_ON and len(out) < 4:
+        fit = fit_shape(frame, pts, item.kind)
+        if fit is None:
+            break
+        out.append(fit)
+        pts = pts[~fit[5]]
+    return out
 
 
 def looks_like_caramel(frame, item):
@@ -174,8 +195,8 @@ def looks_like_caramel(frame, item):
     fit = fit_shape(frame, item.points, "caramel")
     if fit is None:
         return False
-    R, c, err, empty, covered = fit
-    if err > 0.0025 or empty > 0.15 or covered > 0.45:
+    R, c, err, empty, covered, on = fit
+    if on.mean() < 0.85 or err > 0.0025 or empty > 0.15 or covered > 0.45:
         return False
     q = (item.points - c) @ R                               # share of the two larger kinds of face that was seen
     for k in (2, 1):
@@ -299,14 +320,19 @@ class Pile:
         H[np.isinf(H)] = basket.floor_z
         self.H, self.n, self.basket = H, n, basket
 
-    def check(self, P, index, inside):
+    def cells_on(self, sd, R, c):
+        """Cells whose top lies on a fitted shape."""
+        g = self.lo[None, None] + (np.stack(np.meshgrid(np.arange(self.n), np.arange(self.n), indexing="ij"), -1) + 0.5) * CELL
+        return np.abs(sd((np.concatenate([g, self.H[..., None]], -1) - c) @ R)) < 0.012
+
+    def check(self, P, mine, inside):
         """For gripper points P [G, M, 3]: share inside other things, share under the item itself, and touching a wall.
 
-        index: the item being taken. inside(P, depth below the seen surface) -> True where a point is inside that item.
+        mine: cells where the item being taken is on top. inside(P, depth below the seen surface) -> True where a point is inside that item.
         """
         ij = np.clip(np.floor((P[..., :2] - self.lo) / CELL).astype(int), 0, self.n - 1)
         below = self.H[ij[..., 0], ij[..., 1]] - P[..., 2]
-        own = self.owner[ij[..., 0], ij[..., 1]] == index
+        own = mine[ij[..., 0], ij[..., 1]]
         hits = np.where(own, inside(P, below), below > TOUCH)
         under = (below > TOUCH) & own & ~hits
         b = self.basket
@@ -327,25 +353,18 @@ def find_grasps(frame, basket, items=None, kind=None, limit=40):
     for index, item in enumerate(items or []):
         if len(item.points) < 60 or item.kind is None or (kind is not None and item.kind != kind):
             continue
-        covered, sure = 0.0, 1.0
+        jobs = []                                           # (style, candidates, inside, cells, covered, sure)
         if item.kind in ("can", "caramel"):
-            fit = fit_shape(frame, item.points, item.kind)
-            if fit is None:
-                continue
-            R, c, err, empty, covered = fit
-            if not basket.floor_z - 0.05 < c[2] < basket.rim_z + 0.12:
-                continue
-            sure = 1.0 - 0.3 * err / FIT_ERROR - empty
             sd = _sd_cylinder if item.kind == "can" else _sd_box
-
-            def inside(P, below, R=R, c=c, sd=sd):
-                return sd((P - c) @ R) < -0.002
-            groups = [("body", _rigid_candidates(item.kind, R, c))]
+            for R, c, err, empty, covered, _ in fit_all(frame, item):
+                if basket.floor_z - 0.05 < c[2] < basket.rim_z + 0.12:
+                    jobs.append(("body", _rigid_candidates(item.kind, R, c), lambda P, below, R=R, c=c, sd=sd: sd((P - c) @ R) < -0.002,
+                                 pile.cells_on(sd, R, c), covered, 1.0 - 0.3 * err / FIT_ERROR - empty))
         else:
-            def inside(P, below):
-                return (below > 0) & (below < 0.012)
-            groups = [("pinch", _bag_candidates(item.points, rng)), ("squeeze", _squeeze_candidates(item.points))]
-        for style, cands in groups:
+            film = lambda P, below: (below > 0) & (below < 0.012)
+            jobs = [("pinch", _bag_candidates(item.points, rng), film, pile.owner == index, 0.0, 1.0),
+                    ("squeeze", _squeeze_candidates(item.points), film, pile.owner == index, 0.0, 1.0)]
+        for style, cands, inside, mine, covered, sure in jobs:
             if not cands:
                 continue
             opening = OPENING if style != "squeeze" else 0.085
@@ -356,7 +375,7 @@ def find_grasps(frame, basket, items=None, kind=None, limit=40):
             hits, under, wall = np.zeros(len(Ts)), np.zeros(len(Ts)), np.zeros(len(Ts), bool)
             for back in (0.0, 0.03, 0.06):                  # at the grasp and on the way in
                 P = tool @ np.swapaxes(Ts[:, :3, :3], 1, 2) + (Ts[:, :3, 3] - Ts[:, :3, 0] * back)[:, None]
-                h, un, wl = pile.check(P, index, inside)
+                h, un, wl = pile.check(P, mine, inside)
                 hits, under, wall = np.maximum(hits, h), np.maximum(under, un), wall | wl
             ok = ~wall & (hits <= (MAX_HITS if style != "squeeze" else 0.10))
             for g in np.nonzero(ok)[0]:

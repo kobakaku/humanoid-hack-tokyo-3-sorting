@@ -39,6 +39,11 @@ BOX_DIST = 0.46           # ... and a box centre this far [m]
 NEAR_ENOUGH = 0.04        # no walking for less than this [m]
 WAIST_COVERS = 1.3        # the feet turn only for what is further to the side than this [rad]
 STEP_MAX, TURN_MAX = 0.40, 1.6   # longest single walk [m] and turn [rad]
+TABLE_LIP = 0.03          # the table sticks out this far in front of the near row of boxes [m]
+FOOT = (0.145, 0.07, 0.14)   # the feet reach this far ahead, behind and to each side of the pelvis [m]
+FOOT_GAP = 0.03           # free space between the feet and the table [m]
+STANCE_OK = 0.03          # close enough to the wanted place in front of a box [m]
+LOOK_LEANS = (0.0, 0.2, 0.35)   # trunk leans tried to get the box labels into the picture [rad]
 PER_ROW = 3               # boxes in one row on the table
 CARAMEL_GAP = (0.012, 0.055)   # a caramel box holds the fingers this far apart (22 mm thick, 45 mm wide), with slack [m]
 START_POSE = np.array([-1.35, 0.57, -0.55, 1.0, 0.57, 0.19, -1.51])   # arm forward and up (the replay starts here)
@@ -49,6 +54,8 @@ class Sorter:
         self.robot, self.arm, self.log = robot, arm, log
         self.basket_yaw, self.box_yaws = basket_yaw, box_yaws
         self.scene = Scene()
+        self.guessed = set()             # box numbers that stand in the map only because of the order of the row
+        self.rest = None            # arm and waist where the program found them
         self.walked = False         # the feet moved since the boxes were last measured
         q = robot.q()
         self.q7, self.waist, self.hand = q[LEFT_ARM].copy(), np.array([q[12], q[14]]), motion.HAND_OPEN
@@ -119,8 +126,11 @@ class Sorter:
 
     def _touching(self):
         """Names of the scene cuboids the arm is next to right now."""
+        return self._touching_at(self.q7, self.waist)
+
+    def _touching_at(self, q7, waist):
         P = self.planner
-        q = P._full(self.q7, self.waist)
+        q = P._full(q7, waist)
         pts, radii = motion.spheres(self.arm, q, motion.HAND_OPEN)
         T = self.arm.fk(q, "torso_link")
         touching = tuple(c.name for c in P.world if motion.clearance(pts, radii, [c], T)[0] < P.margin)
@@ -128,7 +138,9 @@ class Sorter:
             self.log(f"  the arm starts next to: {', '.join(touching)}")
         return touching
 
-    def face(self, yaw, go, hand=motion.HAND_OPEN, payload=None, name="turn"):
+    def face(self, yaw, go, hand=None, payload=None, name="turn"):
+        """Turn the waist to yaw and stand upright. The hand stays as it is unless given."""
+        hand = self.hand if hand is None else hand
         target = np.array([yaw, 0.0])
         if np.abs(target - self.waist).max() > 1e-3:
             self._play([self.planner.turn(self.q7, self.waist, target, hand, payload, name=name)], go)
@@ -168,7 +180,7 @@ class Sorter:
             raise motion.Rejected("the basket is not in view")
         self.scene.basket = basket
         locate_items = getattr(vlm, "locate_items", None)        # boxes around each product from the VLM, when one is set up
-        hints = locate_items(frame.rgb) if locate and locate_items else []
+        hints = locate_items(self._only_basket(frame, basket)) if locate and locate_items else []
         items = geometry.find_items(frame, basket, hints=hints or None)
         for it, (kind, score) in zip(items, vlm.classify_items(frame.rgb, items)):
             if kind is not None:
@@ -181,6 +193,24 @@ class Sorter:
                  f"items seen: {', '.join(f'{k} {sum(i.kind == k for i in items)}' for k in KINDS)}")
         return frame, items
 
+    @staticmethod
+    def _only_basket(frame, basket):
+        """The picture with everything outside the basket greyed out: the VLM runs outside, and people stand around."""
+        pts, pix = frame.points()
+        c, s = np.cos(basket.yaw), np.sin(basket.yaw)
+        d = pts[:, :2] - basket.center
+        keep = (np.abs(c * d[:, 0] + s * d[:, 1]) < basket.size[0] / 2 + 0.05) & (np.abs(-s * d[:, 0] + c * d[:, 1]) < basket.size[1] / 2 + 0.05) \
+            & (pts[:, 2] > basket.floor_z - 0.05) & (pts[:, 2] < basket.rim_z + 0.2)
+        v, u = pix[keep].T
+        out = np.full_like(frame.rgb, 128)
+        if len(v):
+            win = (slice(v.min(), v.max() + 1), slice(u.min(), u.max() + 1))
+            out[win] = frame.rgb[win]
+            far = (frame.depth > 0.1)                       # inside that window, what lies further away than the basket
+            far[pix[keep][:, 0], pix[keep][:, 1]] = False
+            out[far] = 128
+        return out
+
     def pick(self, kind, go):
         """Take one item of this kind. Returns its payload size, or None if nothing of the kind could be taken.
 
@@ -192,7 +222,7 @@ class Sorter:
             frame, items = self.look(go, locate=True)
             if self.robot.can_walk and np.abs(self.q7 - self.planner.carry).max() < 1e-3 and \
                     self.stand_for(self.scene.basket.center, BASKET_DIST, go):
-                frame, items = self.look(go)                        # measured again from the new place
+                frame, items = self.look(go, locate=True)           # measured again from the new place
                 missed = []
             grasps = [g for g in grasping.find_grasps(frame, self.scene.basket, items, kind)
                       if not any(np.linalg.norm(g.T_base_tcp[:3, 3] - T[:3, 3]) < 0.025 and abs(g.T_base_tcp[:3, 1] @ T[:3, 1]) > 0.9 for T in missed)]
@@ -240,8 +270,30 @@ class Sorter:
             self.log(f"  the fingers are {gap * 1000:.0f} mm apart: not a caramel box. Putting it back")
         else:
             self.log("  nothing in the hand: opening and trying again")
-        self._play([motion.Segment("open", self.q7[None], self.waist[None], motion.HAND_OPEN, pause=0.6)], go)
+        self.let_go(go)
         return False
+
+    def let_go(self, go, payload=(0.21, 0.06), spots=()):
+        """Open the hand where whatever is in it falls into the basket. Raises Stopped, still holding, if there is no such place."""
+        basket = self.scene.basket
+        if basket is None:
+            raise Stopped("something is in the hand and the basket has not been seen")
+        if self.hand <= 0.05 and abs(self.waist[0] - self.planner.aim(basket.center)) > 0.3:
+            self.face(self.planner.aim(basket.center), go, payload=payload, name="back to the basket")
+        for p in list(spots) + [basket.center]:
+            over = Box(number=None, center=np.asarray(p, float), yaw=basket.yaw, size=np.array([0.16, 0.16]), rim_z=basket.clear_z or basket.rim_z, floor_z=basket.floor_z)
+            try:
+                segs, _ = self.planner.place(over, self.waist, payload)
+                self._play(segs, go)
+                return
+            except motion.Rejected:
+                continue
+        tip = self.arm.tcp(self.planner._full(self.q7, self.waist))[:2, 3] - basket.center
+        c, s = np.cos(basket.yaw), np.sin(basket.yaw)
+        if abs(c * tip[0] + s * tip[1]) < basket.size[0] / 2 - 0.05 and abs(-s * tip[0] + c * tip[1]) < basket.size[1] / 2 - 0.05:
+            self._play([motion.Segment("open", self.q7[None], self.waist[None], motion.HAND_OPEN, pause=0.6)], go)
+            return
+        raise Stopped("something is in the hand and no place over the basket can be reached to let it go")
 
     def _move_aside(self, kind, frame, items, go):
         """Take something of another kind off the pile and let it go over another part of the basket. False if that is not possible."""
@@ -265,17 +317,7 @@ class Sorter:
         self.log(f"  moving a {g.item.kind} aside")
         if not self._take(plan, g, frame, g.item.kind, 1, go):
             return True                                             # the pile has changed: look again
-        payload = grasping.PAYLOAD[g.item.kind]
-        for p in spots:
-            over = Box(number=None, center=p, yaw=basket.yaw, size=np.array([0.16, 0.16]), rim_z=basket.clear_z or basket.rim_z, floor_z=basket.floor_z)
-            try:
-                segs, _ = self.planner.place(over, self.waist, payload)
-                break
-            except motion.Rejected:
-                segs = None
-        if segs is None:                                            # no other place can be reached: let it go where the hand is
-            segs = [motion.Segment("open", self.q7[None], self.waist[None], motion.HAND_OPEN, pause=0.6)]
-        self._play(segs, go)
+        self.let_go(go, grasping.PAYLOAD[g.item.kind], spots)
         return True
 
     def _check_hand(self):
@@ -334,54 +376,127 @@ class Sorter:
                 raise motion.Rejected(f"the floor looks tilted by {np.degrees(floor.tilt):.1f} deg: the camera pose is not what the joint angles say")
         return floor
 
-    def _measure_box(self, number, payload, go):
-        """Turn to the box and measure it again from there, so the place is planned on what is seen now."""
+    def _known_box(self, number):
+        """The box with this number from the map, or where the order of the row says it should stand (then only a guess)."""
         box = next((b for b in self.scene.boxes if b.number == number), None)
         if box is None:
-            # not seen yet: work out from the row where it should stand, and look there
             box = geometry.expect_box(self.scene.boxes, number, per_row=PER_ROW)
             if box is None:
                 raise motion.Rejected(f"box {number} has not been seen and cannot be placed from the boxes that were")
             box.number = number
             self.scene.boxes.append(box)
+            self.guessed.add(number)
             self._replan()
             self.log(f"  box {number} not seen yet: expected at {np.round(box.center, 3)} from the order of the row")
-        aim = np.array([self.planner.aim(box.center), 0.0])
-        if np.abs(aim - self.waist).max() > 1e-3:
-            self._play([self.planner.turn(self.q7, self.waist, aim, motion.HAND_CLOSED, payload, name="turn to box")], go)
+        return box
+
+    def _measure_box(self, number, payload, go):
+        """Look at the boxes again from here and put the whole map of boxes where they are seen now.
+
+        All boxes stand on one table, so the numbers that are read fix the others too, also a row whose labels are
+        hidden. Standing close, labels may be below the picture: then the trunk leans forward to see them.
+        Raises Rejected if no number can be read after a walk: where a box was is only a guess then, and the item
+        would go into the box next to it.
+        """
+        box = self._known_box(number)
         if not go:
             return box
-        self.robot.hold(0.4, self.q7, self.waist, motion.HAND_CLOSED)
-        frame = self.robot.frame()
-        seen = geometry.find_boxes(frame)
-        for b, n in zip(seen, vlm.read_box_numbers(frame, seen)):
-            b.number = b.number if b.number is not None else n
-        new = next((b for b in seen if b.number == number), None) or \
-            next((b for b in seen if b.number is None and not self.walked and np.linalg.norm(b.center - box.center) < BOX_MERGE), None)
-        if new is None:
-            if self.walked:     # where it was is only a guess after a walk: the item would go into the box next to it
-                raise motion.Rejected(f"box {number} is not seen after the walk: not letting go without a measurement")
-            self.log(f"  box {number} is not seen from here: using where it was")
-            return box
-        self.walked = False
-        new.number = number
-        self.log(f"  box {number} measured again: moved {np.linalg.norm(new.center - box.center) * 1000:.0f} mm, top {new.rim_z + PELVIS_Z:.3f} m above the floor")
-        self.scene.boxes[self.scene.boxes.index(box)] = new
-        self._replan()
-        return new
+        deep = np.array([-np.sin(box.yaw), np.cos(box.yaw)])
+        along = np.array([deep[1], -deep[0]])
+        front = min(b.center @ deep for b in self.scene.boxes)
+        near = min((b for b in self.scene.boxes if b.center @ deep < front + 0.05), key=lambda b: abs((b.center - box.center) @ along))
+        face = near.center - deep * near.size[1] / 2                # the label side of the box in front
+        yaw = float(np.clip(np.arctan2(face[1], face[0]), *motion.YAW_RANGE))
+        for lean in LOOK_LEANS:
+            try:
+                turn = self.planner.turn(self.q7, self.waist, np.array([yaw, lean]), motion.HAND_CLOSED, payload, name="look at the boxes")
+            except motion.Rejected:
+                continue
+            self._play([turn], go)
+            self.robot.hold(0.4, self.q7, self.waist, motion.HAND_CLOSED)
+            frame = self.robot.frame()
+            seen = geometry.find_boxes(frame)
+            for b, n in zip(seen, vlm.read_box_numbers(frame, seen)):
+                b.number = b.number if b.number is not None else n
+            seen = [b for b in seen if b.number is not None]
+            if self._fit_map(seen, number):
+                self.walked = False
+                self._replan()
+                return next(b for b in self.scene.boxes if b.number == number)
+        if self.walked:
+            raise motion.Rejected(f"no box number can be read after the walk: not letting go over box {number} without a measurement")
+        self.log(f"  box {number} is not seen from here: using where it was")
+        return box
+
+    def _fit_map(self, seen, number):
+        """Move the map of boxes so that it fits the boxes seen now (all with numbers), and take over the seen ones.
+        False if none of them is in the map or they do not fit it."""
+        known = {b.number: b for b in self.scene.boxes if b.number is not None}
+        pairs = [(known[b.number], b) for b in seen if b.number in known and b.number not in self.guessed]
+        if not pairs:
+            pairs = [(known[b.number], b) for b in seen if b.number == number]
+        if not pairs:
+            return False
+        dyaw = float(np.mean([(b.yaw - o.yaw + np.pi) % (2 * np.pi) - np.pi for o, b in pairs]))
+        c, s = np.cos(dyaw), np.sin(dyaw)
+        R = np.array([[c, -s], [s, c]])
+        shift = np.mean([b.center - R @ o.center for o, b in pairs], axis=0)
+        worst = max(np.linalg.norm(b.center - R @ o.center - shift) for o, b in pairs)
+        if worst > BOX_MERGE / 2:
+            self.log(f"  the numbers read do not fit the known boxes ({worst * 1000:.0f} mm): looking again")
+            return False
+        off = max(np.linalg.norm(b.center - o.center) for o, b in pairs)
+        if len(pairs) == 1 and (off > 0.5 * min(pairs[0][0].size) or abs(dyaw) > 0.35):
+            # one number has nothing to be checked against: read wrongly, it would shift the whole map by a box
+            self.log(f"  only box {pairs[0][1].number} is read, {off * 1000:.0f} mm from where it should be: not trusted, looking again")
+            return False
+        for b in self.scene.boxes:
+            b.center, b.yaw = R @ b.center + shift, b.yaw + dyaw
+        before = known[number].center.copy()
+        read = {b.number: b for b in seen}
+        self.scene.boxes = [read.pop(b.number) if b.number in read else b for b in self.scene.boxes] + list(read.values())
+        self.guessed -= {b.number for b in seen}
+        now = next(b for b in self.scene.boxes if b.number == number)
+        self.log(f"  boxes measured again from {', '.join(str(b.number) for b in seen)}: box {number} at {now.center.round(3)}"
+                 + (f", {np.linalg.norm(now.center - before) * 1000:.0f} mm from where the others put it" if number not in self.guessed else ", from the order of the row"))
+        return True
+
+    def _walk_to_box(self, box, payload, go):
+        """One walk to the place in front of a box: straight before it, BOX_DIST away or as near as the table lets the feet.
+        False if the robot already stands there."""
+        deep = np.array([-np.sin(box.yaw), np.cos(box.yaw)])
+        edge = min(b.center @ deep - b.size[1] / 2 for b in self.scene.boxes) - TABLE_LIP
+        az = float(np.arctan2(deep[1], deep[0]))                     # direction to the box once the robot stands before it
+        lo, hi = motion.YAW_RANGE[0] + 0.1 + motion.AIM_AZIMUTH, motion.YAW_RANGE[1] - 0.1
+        turn = az - float(np.clip(az, lo, hi))                       # the feet turn only as far as the waist cannot
+
+        def foot(heading):                                           # how far the feet reach towards the table
+            a = az - heading
+            return (FOOT[0] if np.cos(a) > 0 else FOOT[1]) * abs(np.cos(a)) + FOOT[2] * abs(np.sin(a))
+        reach = max(foot(h) for h in np.linspace(0.0, turn, 8))
+        dist = max(BOX_DIST, box.center @ deep - (edge - reach - FOOT_GAP))
+        step = box.center - deep * dist
+        if np.linalg.norm(step) < STANCE_OK and abs(turn) < 0.05:
+            return False
+        self.face(float(np.clip(self.waist[0], -WAIST_COVERS, WAIST_COVERS)), go, motion.HAND_CLOSED, payload)
+        self.walk(step[0], step[1], turn, go, payload)
+        return True
 
     def place(self, number, payload, go, flat=False):
         box = self._measure_box(number, payload, go)
-        try:
-            segs, _ = self.planner.place(box, self.waist, payload, flat=flat)
-        except motion.Rejected as e:
-            if not self.robot.can_walk:
-                raise
-            self.log(f"  box {number} is out of reach from here ({str(e).split(' | ')[0]}): stepping closer")
-            self.face(float(np.clip(self.waist[0], -WAIST_COVERS, WAIST_COVERS)), go, motion.HAND_CLOSED, payload)
-            self.stand_for(box.center, BOX_DIST, go, payload)
-            box = self._measure_box(number, payload, go)
-            segs, _ = self.planner.place(box, self.waist, payload, flat=flat)
+        for walks_left in (2, 1, 0):
+            try:
+                if go and number in self.guessed:
+                    raise motion.Rejected(f"the number of box {number} has not been read: where it stands is only a guess")
+                segs, _ = self.planner.place(box, self.waist, payload, flat=flat)
+                break
+            except motion.Rejected as e:
+                if not self.robot.can_walk or not walks_left:
+                    raise
+                self.log(f"  cannot place in box {number} from here ({str(e).split(' | ')[0]}): stepping closer")
+                if not self._walk_to_box(box, payload, go):
+                    raise
+                box = self._measure_box(number, payload, go)
         if go:
             gap = self.robot.hand_gap()
             if gap is not None and gap < EMPTY_GAP / 2:
@@ -402,26 +517,67 @@ class Sorter:
         back = [motion.Segment("back", s.q7[::-1], s.waist[::-1], s.hand) for s in up[::-1]]
         self._play(back, go)
 
-    def run(self, orders, go):
-        # The basket is measured before the arm moves at all: it stands right in front of the hand.
+    def start(self, go):
+        """Measure the basket, raise the arm, look at the boxes."""
+        self.rest = (self.q7.copy(), self.waist.copy())
         if abs(self.waist[0] - self.basket_yaw) < 0.05:
-            self.look(go)
+            self.look(go)           # measured before the arm moves at all: the basket stands right in front of the hand
         self.to_carry(go)
         self.survey(go)
-        done = 0
-        for kind, number in orders:
-            t0 = time.time()
-            try:
-                payload = self.pick(kind, go)
-                if payload is None:
-                    continue
-                self.place(number, payload, go, flat=kind == "bag")
-                done += 1
-                self.log(f"{kind} -> box {number}: done in {time.time() - t0:.0f} s")
-            except motion.Rejected as e:
-                self.log(f"{kind} -> box {number}: not possible: {e}")
-                self.to_carry(go)
+
+    def one(self, kind, number, go):
+        """One order. True if the item was let go over its box."""
+        t0 = time.time()
+        try:
+            payload = self.pick(kind, go)
+            if payload is None:
+                return False
+            self.place(number, payload, go, flat=kind == "bag")
+            self.log(f"{kind} -> box {number}: done in {time.time() - t0:.0f} s")
+            return True
+        except motion.Rejected as e:
+            self.log(f"{kind} -> box {number}: not possible: {e}")
+            if abs(self.waist[1]) > 1e-3:                       # upright first
+                self.face(self.waist[0], go)
+            if self.hand <= 0.05:                               # still holding it: back into the basket, not onto the boxes
+                self.let_go(go, grasping.PAYLOAD[kind])
+            self.to_carry(go)
+            return False
+
+    def finish(self, go):
+        """Take the arm back to where it was at the start, the way it can go without touching the basket."""
         self.face(self.basket_yaw, go)
+        if self.walked or self.rest is None:
+            return
+        try:
+            touching = self._touching_at(*self.rest)
+            back = self.planner.route(self.rest[0], self.planner.carry, self.rest[1], motion.HAND_OPEN, skip_first=touching, name="to rest")
+            self.face(self.rest[1][0], go)
+            self._play([motion.Segment("to rest", s.q7[::-1], s.waist[::-1], s.hand) for s in back[::-1]], go)
+        except motion.Rejected as e:
+            self.log(f"  the arm stays up: {e}")
+
+    def run(self, orders, go):
+        self.start(go)
+        done = sum(self.one(kind, number, go) for kind, number in orders)
+        self.finish(go)
+        return done
+
+    def run_display(self, go, seconds, display_yaw):
+        """Read the display, do the order, look at the display again, until the time is up. The same number never comes twice in a row."""
+        end = time.time() + seconds
+        self.start(go)
+        done, last = 0, None
+        while time.time() < end:
+            self.face(display_yaw, go, name="look at the display")
+            kind, number = vlm.read_order(self.robot.frame().rgb)
+            if kind is None or number is None or number == last:
+                self.robot.hold(1.0, self.q7, self.waist, self.hand)
+                continue
+            self.log(f"display: {kind} -> {number}")
+            if self.one(kind, number, go):
+                done, last = done + 1, number
+        self.finish(go)
         return done
 
 
@@ -479,6 +635,8 @@ def main():
     ap.add_argument("--replay", default=None, help="folder of recorded frames instead of the robot")
     ap.add_argument("--basket-yaw", type=float, default=0.0, help="waist yaw that faces the basket, deg")
     ap.add_argument("--box-yaws", default="-30,-60,-90", help="waist yaws from which the boxes are looked at, deg")
+    ap.add_argument("--minutes", type=float, default=5.0, help="without --orders: follow the display for this long")
+    ap.add_argument("--display-yaw", type=float, default=0.0, help="waist yaw that faces the display, deg")
     ap.add_argument("--stage", choices=["all", "carry"], default="all", help="carry: only raise the arm to the carry posture, wait for Enter, and take it back")
     ap.add_argument("--iface", default="enP2p1s0")
     a = ap.parse_args()
@@ -504,20 +662,29 @@ def main():
             sorter.stage_carry(go, (lambda: input("in the carry posture. Enter takes the arm back. ")) if a.go and not a.replay else (lambda: None))
             print("carry stage done" + ("" if go else " (plan only: nothing was sent)"))
             return
-        if not orders:
-            kind, number = vlm.read_order(robot.frame().rgb)
-            if kind is None or number is None:
-                sys.exit("the display could not be read: give --orders")
-            orders = [(kind, number)]
-        done = sorter.run(orders, go)
-        print(f"{done} of {len(orders)} orders done" + ("" if go else " (plan only: nothing was sent)"))
+        if orders:
+            done = sorter.run(orders, go)
+            print(f"{done} of {len(orders)} orders done" + ("" if go else " (plan only: nothing was sent)"))
+        else:
+            print(f"{sorter.run_display(go, 60 * a.minutes, np.radians(a.display_yaw))} orders done")
     except Stopped as e:
         print(f"stopped: {e}")
+        wait_for_person(a)
     except KeyboardInterrupt:
         print("stopped by Ctrl-C")
+        wait_for_person(a)
     finally:
         if a.go and not a.replay:
             robot.release()
+
+
+def wait_for_person(a):
+    """After a stop the arm is held where it is; given back at once it would swing down through whatever is below it."""
+    if a.go and not a.replay:
+        try:
+            input("The arm is held where it is. Clear the space below it, then Enter gives it back to Unitree's controller. ")
+        except (KeyboardInterrupt, EOFError):
+            pass
 
 
 if __name__ == "__main__":

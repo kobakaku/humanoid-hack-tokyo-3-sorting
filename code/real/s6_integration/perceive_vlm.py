@@ -34,6 +34,7 @@ NUMBERS = (1, 2, 3, 4, 5, 6)
 # from the bags in the same picture where one is seen for sure, and from the head camera's usual values otherwise.
 CARAMEL_HUE_MAX = 20       # head camera: caramel box about 18, chips bag 22 to 29
 CARAMEL_HUE_BELOW_BAG = 4
+CARAMEL_PATCH_MAX = (0.115, 0.07)    # a patch longer or wider than this is not (only) a caramel box of 8.7 x 4.5 cm [m]
 BOX_GRID = 1000.0          # Qwen3-VL gives box corners on a 0..1000 grid over the picture
 
 # Names the display may use for each product (Japanese and English), for the prompt and for matching the answer.
@@ -196,6 +197,17 @@ def _digit_shape(glyph):
     return order[0], float(best * min(1.0, (best - second) / 0.10))
 
 
+def _square_frame(glyph):
+    """True if the ink runs all around its own bounding box and the box is about square, as on a marker."""
+    v, u = np.nonzero(glyph)
+    g = glyph[v.min():v.max() + 1, u.min():u.max() + 1]
+    h, w = g.shape
+    if not 0.6 < w / h < 1.6:
+        return False
+    t = max(1, min(h, w) // 12)
+    return min(g[:t].mean(), g[-t:].mean(), g[:, :t].mean(), g[:, -t:].mean()) > 0.6
+
+
 def find_labels(rgb):
     """White paper labels with one dark digit: a list of dicts with `quad` (4 corners, pixels, clockwise from the
     top left), `center` (u, v), `number` and `score` from the digit shapes, and `patch` (the label, flattened)."""
@@ -231,6 +243,8 @@ def find_labels(rgb):
         big = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
         fill = stats[big, cv2.CC_STAT_AREA] / (pw * ph)
         if not 0.04 < fill < 0.5 or stats[big, cv2.CC_STAT_HEIGHT] < 0.35 * ph:
+            continue
+        if _square_frame(cc == big):                       # an ArUco marker, not a digit
             continue
         number, score = _digit_shape(cc == big)
         labels.append({"quad": quad, "center": quad.mean(0), "number": number, "score": score, "patch": patch})
@@ -315,6 +329,15 @@ def _crop(rgb, mask, pad=0.6, side=256):
     return crop
 
 
+def _extent(item):
+    """About the full [long, short] side of a patch seen from above [m]."""
+    xy = item.points[:, :2]
+    if len(xy) <= 10:
+        return 0.0, 0.0
+    short, long = 4.0 * np.sqrt(np.clip(np.linalg.eigvalsh(np.cov(xy.T)), 0, None))
+    return float(long), float(short)
+
+
 def _yellow_hue(rgb, mask):
     """Median hue of the vivid yellow to orange pixels in a mask, or None if there are too few."""
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)[mask]
@@ -347,9 +370,7 @@ def _kind_by_look(rgb, item, caramel_hue_max=CARAMEL_HUE_MAX):
         return "bag", 0.8
     if green > 0.3 or red > 0.4:
         return "can", 0.85
-    xy = item.points[:, :2] - item.points[:, :2].mean(0)
-    length = 4.0 * np.sqrt(np.linalg.eigvalsh(np.cov(xy.T))[-1]) if len(xy) > 10 else 0.0   # ~ full length of the long side
-    if length > 0.13:
+    if _extent(item)[0] > 0.13:
         return "bag", 0.8
     warm = _yellow_hue(rgb, item.mask)
     if warm is not None and warm <= caramel_hue_max:
@@ -427,7 +448,7 @@ def classify_items(rgb, items, batch=12):
             kind = _kind(k_)
             if kind == out[i][0]:
                 out[i] = (kind, 0.9)
-            elif kind in ("bag", "caramel"):
+            elif kind == "bag" or kind == "caramel" and all(a < b for a, b in zip(_extent(items[i]), CARAMEL_PATCH_MAX)):
                 out[i] = (kind, 0.6)
     return out
 

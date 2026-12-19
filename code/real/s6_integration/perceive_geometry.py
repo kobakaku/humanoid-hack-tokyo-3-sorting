@@ -6,7 +6,7 @@ Numbers on the labels and the final product of each item are read in perceive_vl
 
   find_floor(frame)         -> Floor: where the floor is under the robot and how much it tilts in the base frame
   find_basket(frame)        -> Basket or None
-  find_boxes(frame)         -> list of Box (number is None), one per white label that is seen on a box side
+  find_boxes(frame)         -> list of Box, one per marker (number = marker ID) or white label (number is None) seen on a box
   find_items(frame, basket) -> list of Item, highest first
   shape_known(frame, item, items) -> whether that item's outline and depth are good enough to grasp by
   number_in_row(boxes)      -> fills in the numbers of boxes whose label was not read, from two that were
@@ -40,6 +40,7 @@ BASKET_LONG = (0.15, 0.75)       # long side of what the items come in: a small 
 BASKET_SHORT = (0.10, 0.55)      # short side [m]
 WALL_UPRIGHT = 0.30              # a surface whose normal has less than this along z is a standing wall
 WALL_MIN_PX = 80                 # a wall is seen on at least this many pixels
+CARTON_PX = 35000                # a carton with open flaps shows at least this much cardboard [pixels]
 WALL_MEET = 0.04                 # two walls whose ends are this close meet in a corner [m]
 RIM_WIDTH = (0.005, 0.035)       # the rim lip is between these widths; the opening is smaller by it on each side [m]
 BASKET_DEPTH = 0.22              # inside depth used until a frame has shown the bottom [m]
@@ -51,6 +52,7 @@ ITEM_INSET = 0.02                # points closer than this to the opening edge b
 ITEM_ABOVE_RIM = 0.20            # items do not stick out above the rim more than this [m]
 DEPTH_STEP = 0.012               # a depth range this large within 5 pixels separates two items [m]
 SMOOTH_JOIN = 0.004              # two parts that meet with less depth difference than this are one surface [m]
+CARAMEL_FLAT = 0.004             # the top of a caramel box is this flat as the camera sees it [m]
 JOIN_SHARE = 0.25                # two patches of one colour are one item when they share this much of the smaller one's border
 MIN_CORE_PX = 120                # smallest patch of one colour that starts an item [pixels]
 MIN_ITEM_PX = 300                # smallest item that is reported [pixels]
@@ -65,6 +67,7 @@ KNOWN_DEPTH = 0.80               # shape_known: at least this share of the item 
 KNOWN_OUTLINE = 0.80             # shape_known: at least this share of its border is a real edge
 
 # ---- the boxes ----
+BOX_NUMBERS = range(1, 7)         # marker numbers that are boxes
 BOX_MIN_HEIGHT = 0.30            # boxes stand on a table: ignore white and brown things below this height above the floor [m]
 LABEL_AREA = (0.002, 0.20)       # a label covers this share of the picture
 BOX_RIM_BAND = 0.10              # the walls are looked for in this band below the top of the box [m]
@@ -366,6 +369,9 @@ def _opening_from_walls(frame, floor):
                         continue
                     if best is None or wu["n"] + wv["n"] > best[0]:
                         best = (wu["n"] + wv["n"], wu, wv, face_a, face_b)
+    product = cv2.dilate((_colour_classes(frame.rgb) > 0).astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
+    card = np.isfinite(P[..., 0]) & _cardboard(frame.rgb) & ~product & (h > BASKET_HEIGHT[0]) & (h < BASKET_HEIGHT[1])
+    ca, cb, cz = P[card][:, :2] @ u, P[card][:, :2] @ v, P[card][:, 2]
     if best is not None:
         _, wu, wv, face_a, face_b = best
         top = min(wu["top"], wv["top"])
@@ -374,9 +380,6 @@ def _opening_from_walls(frame, floor):
         reach_a = [w for w in Wv if abs(w["at"] - wv["at"]) < 0.05] + [wv]
         a0, a1 = (wu["at"], max(w["hi"] for w in reach_a)) if face_a == 1 else (min(w["lo"] for w in reach_a), wu["at"])
         b0, b1 = (wv["at"], max(w["hi"] for w in reach_b)) if face_b == 1 else (min(w["lo"] for w in reach_b), wv["at"])
-        product = cv2.dilate((_colour_classes(frame.rgb) > 0).astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
-        card = np.isfinite(P[..., 0]) & _cardboard(frame.rgb) & ~product & (h > BASKET_HEIGHT[0]) & (h < BASKET_HEIGHT[1])
-        ca, cb, cz = P[card][:, :2] @ u, P[card][:, :2] @ v, P[card][:, 2]
         a_end, a_seen = _side(Wu, a1 if face_a == 1 else a0, face_a, b0, b1, top, confirmed=True)
         b_end, b_seen = _side(Wv, b1 if face_b == 1 else b0, face_b, a0, a1, top, confirmed=True)
         if not a_seen:                                     # hidden: take the end of the flaps on the other two sides
@@ -395,7 +398,7 @@ def _opening_from_walls(frame, floor):
                     gap = w1["at"] - w0["at"]
                     if (w0["facing"] != 1 or w1["facing"] != -1 or not BASKET_SHORT[0] < gap < BASKET_LONG[1]
                             or min(w0["top"], w1["top"]) - max(w0["bottom"], w1["bottom"]) < 0.03
-                            or min(w0["hi"], w1["hi"]) - max(w0["lo"], w1["lo"]) < 0.5 * BASKET_SHORT[0]):
+                            or min(w0["hi"], w1["hi"]) - max(w0["lo"], w1["lo"]) < 0.02):
                         continue
                     pairs.append((w0["n"] + w1["n"], w0, w1, other, swap))
         if not pairs:
@@ -404,8 +407,16 @@ def _opening_from_walls(frame, floor):
         top = min(w0["top"], w1["top"])
         lo, near = _side(other, min(w0["lo"], w1["lo"]), -1, w0["at"], w1["at"], top, confirmed=True)
         hi, far = _side(other, max(w0["hi"], w1["hi"]), 1, w0["at"], w1["at"], top, confirmed=True)
-        if not (near and far):                             # an end that only the reach of the walls gives can be
-            return None                                    # short by what hides it: measure the outline instead
+        # an end that only the reach of the walls gives can be short by what hides it: the flaps of a carton tell
+        # where it is, and without flaps the outline is measured instead
+        along, across = (cb, ca) if not swap else (ca, cb)
+        for outward, seen in ((-1, near), (1, far)):
+            if seen:
+                continue
+            if card.sum() < CARTON_PX or _flap_reach(along, across, cz, (w0["at"], w1["at"]), top) is None:
+                return None
+            end = _hidden_side(lo if outward == -1 else hi, outward, along, across, cz, (w0["at"], w1["at"]), top)
+            lo, hi = (end, hi) if outward == -1 else (lo, end)
         (a0, a1), (b0, b1) = ((w0["at"], w1["at"]), (lo, hi)) if not swap else ((lo, hi), (w0["at"], w1["at"]))
     size = np.array([a1 - a0, b1 - b0])
     if not (BASKET_SHORT[0] < size.min() < BASKET_SHORT[1] and BASKET_LONG[0] < size.max() < BASKET_LONG[1]):
@@ -666,6 +677,46 @@ def _join_smooth(lab, depth, kinds):
     return np.asarray(parent, lab.dtype)[lab]
 
 
+def _cut_caramels(lab, hints, points):
+    """Give each caramel box that the vision model outlined a patch of its own, whatever patches its print and the
+    items around it had joined it to. Its top is flat: the plane through the middle of the outline that holds the
+    most pixels there says which pixels are the box."""
+    lab = lab.copy()
+    rng = np.random.default_rng(0)
+    for kind, (u0, v0, u1, v1) in hints:
+        if kind != "caramel":
+            continue
+        top, left = max(0, int(v0)), max(0, int(u0))
+        box = slice(top, int(v1) + 1), slice(left, int(u1) + 1)
+        v, u = np.nonzero(np.isfinite(points[box][..., 2]) & (lab[box] > 0))
+        h, w = lab[box].shape
+        middle = np.nonzero((np.abs(v - h / 2) < h / 4) & (np.abs(u - w / 2) < w / 4))[0]
+        if len(middle) < 50:
+            continue
+        p = points[box][v, u].astype(np.float64)
+        best = None
+        for _ in range(120):
+            a, b, c = p[rng.choice(middle, 3, replace=False)]
+            n = np.cross(b - a, c - a)
+            if np.linalg.norm(n) < 1e-5:
+                continue
+            on = np.abs((p - a) @ (n / np.linalg.norm(n))) < CARAMEL_FLAT
+            if best is None or on.sum() > best.sum():
+                best = on
+        if best is None:
+            continue
+        face = np.zeros((h, w), np.uint8)
+        face[v[best], u[best]] = 1
+        face = cv2.morphologyEx(cv2.morphologyEx(face, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)), cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+        n, cc, stats, _ = cv2.connectedComponentsWithStats(face)
+        if n < 2:
+            continue
+        j = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+        if stats[j, cv2.CC_STAT_AREA] >= MIN_ITEM_PX:
+            lab[box][(cc == j) & np.isfinite(points[box][..., 2])] = lab.max() + 1
+    return lab
+
+
 def _apply_hints(lab, hints):
     """Join the patches that lie inside one outlined item. A patch goes to the smallest outline that holds most
     of it. Returns the label picture and the kind of each joined label."""
@@ -715,7 +766,7 @@ def find_items(frame, basket, hints=None):
     reach = ((seen_from_above & (z > basket.floor_z)) | (around & ~within & (z > basket.rim_z - OVERHANG))).reshape(shape) | on_rim
     lab = _fill(_segments(frame, roi | (on_rim & classes), P), frame.depth, ((roi & near) | (reach & vivid)) & ~_cardboard(frame.rgb))
     lab = _join_smooth(lab, frame.depth, _colour_classes(frame.rgb))
-    lab, hinted = _apply_hints(lab, hints or [])
+    lab, hinted = _apply_hints(_cut_caramels(lab, hints or [], P), hints or [])
     items = []
     for i in np.unique(lab)[1:]:
         mask = lab == i
@@ -777,17 +828,49 @@ def _peaks(values, lo, hi, step=0.005):
     return sorted(out, key=lambda p: -p[1])
 
 
+def _markers(rgb):
+    """ArUco markers of the boxes in the picture: {box number: 4 corners [4, 2], pixels}. The marker number is the
+    box number. The picture is also searched enlarged, where a small or slanted marker still reads."""
+    if not hasattr(cv2, "aruco"):
+        return {}
+    detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50))
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    out = {}
+    for scale in (1, 2):
+        big = gray if scale == 1 else cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        corners, ids, _ = detector.detectMarkers(big)
+        for quad, n in zip(corners, [] if ids is None else ids.ravel()):
+            if int(n) in BOX_NUMBERS and int(n) not in out:
+                out[int(n)] = (quad.reshape(4, 2) + 0.5) / scale - 0.5
+    return out
+
+
+def _seen_over_a_wall(c, n_cam, card):
+    """True when a marker at `c` (normal `n_cam` towards the camera) is on the far wall inside a box: the walls of
+    that box then stand between the marker and the camera. On the outside of a box nothing stands there."""
+    s = (card[:, :2] - c[:2]) @ np.array([n_cam[1], -n_cam[0]])
+    t = (card[:, :2] - c[:2]) @ n_cam
+    above = (np.abs(t) < 0.02) & (np.abs(s) < 0.06) & (card[:, 2] > c[2])
+    if above.sum() < 20:
+        return False
+    rim_z = np.percentile(card[above, 2], 98)
+    return bool(((t > 0.10) & (t < 0.22) & (np.abs(s) < 0.30) & (np.abs(card[:, 2] - rim_z) < 0.06)).sum() > 60)
+
+
 def _box_from_label(label, card, cam_xy):
-    """The box behind one label. `label`: points on the label; `card`: all cardboard points.
+    """The box that a label or marker hangs on. `label`: points on it; `card`: all cardboard points. On the outside
+    of the near wall the box is behind it, on the inner face of the far wall the box is in front of it.
     The label hangs on a standing side, so its plane gives the direction of the box; the walls are then found as
     lines in the view from above, in a band just below the top of the box."""
     c = np.median(label, 0)
     n = np.linalg.svd(label - label.mean(0), full_matrices=False)[2][-1]
     if abs(n[2]) > 0.5:                                    # lying flat: not a label on a box side
         return None
-    n_in = -n[:2] / np.linalg.norm(n[:2])
-    if n_in @ (cam_xy - c[:2]) > 0:                        # into the box is away from the camera
-        n_in = -n_in
+    n_cam = n[:2] / np.linalg.norm(n[:2])
+    if n_cam @ (cam_xy - c[:2]) < 0:
+        n_cam = -n_cam
+    inside = _seen_over_a_wall(c, n_cam, card)
+    n_in = n_cam if inside else -n_cam
     along = np.array([n_in[1], -n_in[0]])                  # the box is on the left of this direction
     s = (card[:, :2] - c[:2]) @ along
     t = (card[:, :2] - c[:2]) @ n_in
@@ -827,29 +910,45 @@ def _box_from_label(label, card, cam_xy):
     inner = band & (s > left + 0.03) & (s < right - 0.03) & (t > 0.08)
     backs = _peaks(t[inner], 0.08, BOX_MAX_DEPTH)
     # the depth is None when the back wall is hidden: find_boxes fills it in from the boxes that show theirs
+    depth = (min(backs)[0] if inside else backs[0][0]) if backs else None
     return dict(front=c[:2] + along * (left + right) / 2, n_in=n_in, along=along, width=right - left,
-                depth=backs[0][0] if backs else None, rim_z=rim_z, floor_z=floor_z)
+                depth=depth, rim_z=rim_z, floor_z=floor_z, inside=inside, number=None)
 
 
 def find_boxes(frame, floor=None):
-    """The boxes whose label is in view, nearest first. `yaw` is the direction along the side with the label,
-    with the box on its left; `center` and `size` describe the opening at the top. A box whose back wall is
-    hidden gets the depth of the boxes beside it."""
+    """The boxes whose label or marker is in view, nearest first. `yaw` is the direction along the side that faces
+    the camera, with the box on its left; `center` and `size` describe the opening at the top. A box whose other
+    wall is hidden gets the depth of the boxes beside it. A marker gives the box its number; it may be of any size
+    and hang on the outside of the near wall or on the inside of the far wall."""
     floor = floor or find_floor(frame)
+    markers = _markers(frame.rgb)
     frame = white_balance(frame, floor)
     hsv = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2HSV)
     hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
     P = _point_image(frame)
     up = np.nan_to_num(floor.height(P), nan=-1e3) > BOX_MIN_HEIGHT
     card_mask = up & (hue >= 8) & (hue <= 28) & (sat > 50) & (sat < 200) & (val > 90)
-    card = P[card_mask].astype(np.float64)
+    h, w = hue.shape
+    # the paper of a marker hides the cardboard it hangs on: it counts as wall, and not as a paper label
+    paper_of_marker = np.zeros((h, w), np.uint8)
+    for quad in markers.values():
+        cv2.fillConvexPoly(paper_of_marker, np.int32(np.round(quad.mean(0) + 1.4 * (quad - quad.mean(0)))), 1)
+    card = P[(card_mask | (paper_of_marker > 0)) & up].astype(np.float64)
     if len(card) < 500:
         return []
     white = ((sat < 60) & (val > 170)).astype(np.uint8)
     white = cv2.morphologyEx(white, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
-    h, w = white.shape
     cam_xy = frame.T_base_cam[:2, 3]
     seen = []
+    for number, quad in markers.items():
+        patch = np.zeros((h, w), np.uint8)
+        cv2.fillConvexPoly(patch, np.int32(np.round(quad)), 1)
+        label = P[(patch > 0) & up].astype(np.float64)
+        if len(label) < 50:
+            continue
+        found = _box_from_label(label, card, cam_xy)
+        if found is not None:
+            seen.append(dict(found, number=number))
     for contour in cv2.findContours(white, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
         if not LABEL_AREA[0] * h * w < cv2.contourArea(contour) < LABEL_AREA[1] * h * w:
             continue
@@ -857,20 +956,25 @@ def find_boxes(frame, floor=None):
         cv2.fillConvexPoly(paper, cv2.convexHull(contour), 1)
         around = cv2.dilate(paper, np.ones((21, 21), np.uint8)) - cv2.dilate(paper, np.ones((5, 5), np.uint8))
         ink = (val[paper > 0] < 100).mean()
+        if paper_of_marker[paper > 0].mean() > 0.3:
+            continue
         if card_mask[around > 0].mean() < 0.3 or not 0.03 < ink < 0.6:   # paper with a dark digit, on cardboard
             continue
         label = P[(paper > 0) & (white > 0) & up].astype(np.float64)
         if len(label) < 100:
             continue
         found = _box_from_label(label, card, cam_xy)
-        if found is not None and all(np.linalg.norm(found["front"] - f["front"]) > 0.05 for f in seen):
+        if found is not None:
             seen.append(found)
     depths = [f["depth"] for f in seen if f["depth"] is not None]
     boxes = []
     for f in seen:
         depth = f["depth"] if f["depth"] is not None else float(np.median(depths)) if depths else BOX_DEPTH_GUESS
-        boxes.append(Box(number=None, center=f["front"] + f["n_in"] * depth / 2,
-                         yaw=float(np.arctan2(f["along"][1], f["along"][0])),
+        center = f["front"] + f["n_in"] * depth / 2
+        if any(np.linalg.norm(center - b.center) < 0.05 for b in boxes):     # its marker was read already
+            continue
+        along = -f["along"] if f["inside"] else f["along"]
+        boxes.append(Box(number=f["number"], center=center, yaw=float(np.arctan2(along[1], along[0])),
                          size=np.array([f["width"], depth]) - 2 * BOX_WALL, rim_z=f["rim_z"], floor_z=f["floor_z"]))
     if boxes:                                              # the boxes stand on one table: a side cut off by the
         floor_z = min(b.floor_z for b in boxes)            # picture edge shows a bottom that is too high

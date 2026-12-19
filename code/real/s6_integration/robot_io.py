@@ -12,6 +12,7 @@ Robot.follow(segments) plays a plan from motion.py through those calls, with spe
 RealG1 is the G1 over rt/arm_sdk (Unitree's balance control stays on; only the arms and the waist are commanded).
 """
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -101,6 +102,10 @@ class RealG1(Robot):
         self._right = self.q()[RIGHT_ARM].copy()      # the right arm is held where it is
         self._hand = None
         self._loco = None
+        self._iface = iface
+        self._lock = threading.Lock()                 # one message at a time
+        self._last, self._sent = None, 0.0            # the arm targets sent last, and when
+        self._alive = False
 
     def q(self):
         return self.sender.measured_q(range(29))
@@ -110,22 +115,51 @@ class RealG1(Robot):
         q = self.q()
         return Frame(rgb=rgb, depth=depth, K=np.asarray(K, float), T_base_cam=self.arm.T_base_cam(q), q=q, stamp=stamp)
 
+    def _send(self, arm14):
+        with self._lock:
+            self.sender.update(arm14, self._hand)
+            self._last, self._sent = np.asarray(arm14, float).copy(), time.monotonic()
+
+    def _keep_alive(self):
+        """Repeat the last targets while the program is busy measuring, planning or waiting for an answer."""
+        while self._alive:
+            if self._last is not None and time.monotonic() - self._sent > 1.5 / RATE:
+                self._send(self._last)
+            time.sleep(1.0 / RATE)
+
+    def someone_else_sends(self, seconds=1.0):
+        """True if another program is commanding the arms on rt/arm_sdk right now."""
+        from unitree_sdk2py.core.channel import ChannelSubscriber
+        from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_
+        seen = []
+        sub = ChannelSubscriber("rt/arm_sdk", LowCmd_)
+        sub.Init(lambda m: seen.append(float(m.motor_cmd[29].q)), 10)
+        time.sleep(seconds)
+        sub.Close()
+        return any(w > 0 for w in seen)
+
     def engage(self):
         """Take over the arms and the waist at their current angles (weight 0 -> 1, nothing moves)."""
+        if self.someone_else_sends():
+            raise RuntimeError("another program is commanding the arms on rt/arm_sdk: not starting")
         q = self.q()
         self._right = q[RIGHT_ARM].copy()
         self.sender.engage()
+        self.sender.waist_hold[:] = q[WAIST]
         while not self.sender.arm_may_move():
-            self.sender.waist_hold[:] = q[WAIST]
-            self.sender.update(q[15:29], self._hand)
+            self._send(q[15:29])
             time.sleep(1.0 / RATE)
+        self._alive = True
+        threading.Thread(target=self._keep_alive, daemon=True).start()
 
     def release(self):
         """Give the arms and the waist back to Unitree's controller (weight 1 -> 0)."""
-        q = self.q()
+        self._alive = False
+        time.sleep(2.0 / RATE)
+        arm14 = self._last if self._last is not None else self.q()[15:29]
         self.sender.release()
         while self.sender.busy():
-            self.sender.update(q[15:29], self._hand)
+            self._send(arm14)
             time.sleep(1.0 / RATE)
 
     can_walk = True
@@ -162,7 +196,7 @@ class RealG1(Robot):
     def command(self, q7, waist, hand):
         self._hand = float(hand) * HAND_RAD
         self.sender.waist_hold[0], self.sender.waist_hold[2] = float(waist[0]), float(waist[1])
-        self.sender.update(np.concatenate([q7, self._right]), self._hand)
+        self._send(np.concatenate([q7, self._right]))
 
     def tick(self, dt):
         time.sleep(dt)

@@ -237,6 +237,12 @@ class Planner:
         self.check_path(q7s, waists, hand, payload, skip, what=name)
         return Segment(name, q7s, waists, hand)
 
+    def together(self, qa, wa, qb, wb, hand, payload=None, name="move"):
+        """Arm and waist moving at the same time, from (qa, wa) to (qb, wb)."""
+        path = joint_line(np.concatenate([qa, wa]), np.concatenate([qb, wb]))
+        self.check_path(path[:, :7], path[:, 7:], hand, payload, what=name)
+        return Segment(name, path[:, :7], path[:, 7:], hand)
+
     def route(self, qa, qb, waist, hand, payload=None, skip_first=(), name="move"):
         """Joint moves from qa to qb: straight if that is clear, else by way of the postures in VIA (fewest moves first).
 
@@ -366,15 +372,20 @@ class Planner:
     def _place(self, box, waist_now, payload, drop, lean, flat=False):
         length = payload[0] if payload else 0.05
         waist = np.array([self.aim(box.center), lean])
-        segs = [self.turn(self.carry, waist_now, waist, HAND_CLOSED, payload, name="turn to box")]
+        upright = np.array([waist[0], 0.0])               # turn upright: leaning, what hangs from the hand would sweep the near boxes
+        segs = [self.turn(self.carry, waist_now, upright, HAND_CLOSED, payload, name="turn to box")]
         if payload:   # a bag is wider than the box and folds as it goes in: over the box it counts as no wider than the opening
             payload = (payload[0], min(payload[1], max(0.02, min(box.size) / 2 - 0.035)))
         heading = waist[0] + AIM_AZIMUTH
         towards = -np.asarray(box.center, float) / max(np.linalg.norm(box.center), 1e-6)   # from the box to the robot
         room = max(0.0, min(box.size) / 2 - 0.04)       # the release point may sit this far off the middle of the opening
+        deep = np.array([-np.sin(box.yaw), np.cos(box.yaw)])       # along the longer side of the opening there is more room
+        deep = deep * (np.sign(deep @ towards) or 1.0)
+        long_room = 0.03 if flat else box.size[1] / 2 - 0.05
+        offsets = [np.zeros(2), towards * min(0.03, room), towards * room] + ([deep * long_room] if long_room > room else [])
         found, last = None, None
-        for shift in sorted({0.0, min(0.03, room), room}):
-            xy = np.asarray(box.center, float) + towards * shift
+        for off in offsets:
+            xy = np.asarray(box.center, float) + off
             for tilt in (0.0, 0.3, 0.6, 0.9, 1.2):      # straight down first, then leaning forward more and more
                 ax = np.array([np.sin(tilt) * np.cos(heading), np.sin(tilt) * np.sin(heading), -np.cos(tilt)])
                 reach = length * np.cos(tilt)           # how far the held item hangs below the tool
@@ -386,7 +397,7 @@ class Planner:
                     free = closing is None
                     try:
                         q_over = self.solve(T_over, waist, self.carry, "over the box", free_roll=free)
-                        move = self.joints(self.carry, q_over, waist, HAND_CLOSED, payload, name="over the box")
+                        move = self.together(self.carry, upright, q_over, waist, HAND_CLOSED, payload, name="over the box")
                         low = self.line(q_over, T_over, T_low, waist, HAND_CLOSED, payload, name="lower", free_roll=free)
                         found = (q_over, move, low)
                         break
@@ -400,5 +411,5 @@ class Planner:
             raise Rejected(f"place: {last}")
         q_over, move, low = found
         segs += [move, low, Segment("release", low.q7[-1][None], waist[None], HAND_OPEN, pause=0.6)]
-        segs += [self.joints(low.q7[-1], q_over, waist, HAND_OPEN, name="raise"), self.joints(q_over, self.carry, waist, HAND_OPEN, name="to carry")]
-        return segs, waist
+        segs += [self.joints(low.q7[-1], q_over, waist, HAND_OPEN, name="raise"), self.together(q_over, waist, self.carry, upright, HAND_OPEN, name="to carry")]
+        return segs, upright
