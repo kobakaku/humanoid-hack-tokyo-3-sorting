@@ -1,6 +1,6 @@
 # Ash + Satwik | Picking
 
-[日本語](README.ja.md) · [Run the detection test](testing.md) · [Team assignments](../team.md) · [Thor](../setup/thor.md)
+[日本語](README.ja.md) · [Measurements and local MuJoCo test](measurements.md) · [Run the detection test](testing.md) · [Team assignments](../team.md) · [Thor](../setup/thor.md)
 
 Our first milestone is L1: pick one item from the basket and place it on the table. The display selects the destination, not the item. Prefer an exposed rigid box when the approach and lift are clear. A good mask alone doesn't prove we can pick it.
 

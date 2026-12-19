@@ -1,6 +1,6 @@
 # Ash と Satwik | ピッキング
 
-[English](README.md) · [検出テスト](testing.ja.md) · [担当](../team.ja.md) · [Thor](../setup/thor.ja.md)
+[English](README.md) · [寸法とローカル MuJoCo テスト](measurements.ja.md) · [検出テスト](testing.ja.md) · [担当](../team.ja.md) · [Thor](../setup/thor.ja.md)
 
 最初の目標は L1（かごから1個取り、机に置く）。表示番号が指定するのは行き先で、商品は自由に選べる。進入と持ち上げの経路が空いていれば、露出した硬い小箱を優先する。マスクの精度だけでは把持できるかは分からない。
 
