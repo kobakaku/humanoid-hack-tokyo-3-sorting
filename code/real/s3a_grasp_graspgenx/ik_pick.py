@@ -493,7 +493,10 @@ def run(a, cache=CACHE):
                          carry=carry["path"] if carry else np.zeros((0, 7)),
                          place=place["path"] if place else np.zeros((0, 7)), place_yaw=np.radians(place["yaw_deg"]) if place else 0.0,
                          place_xyz=np.array([float(v) for v in a.place.split(",")]) if place else np.zeros(0), item=key,
-                         rim=float(basket["rim"]) if basket else np.nan)
+                         rim=float(basket["rim"]) if basket else np.nan,
+                         item_box=np.r_[(np.percentile(it["pc"], 95, 0) + np.percentile(it["pc"], 5, 0)) / 2,
+                                        np.percentile(it["pc"], 95, 0) - np.percentile(it["pc"], 5, 0)],   # centre, size [m]: drawn by sim.py
+                         world=json.dumps(world))   # basket walls and the block under it, waist as at the frame: drawn by sim.py
                 Gt = G[:3, 3] + ikpick.grip.G["tcp_in_base"][0] * G[:3, 2]
                 res["plan"].update(tcp_xyz=Gt.round(3).tolist(), lift_m=log.get("lift_m"), turn=pick.get("turn"), turn_init=turn_init,
                                    place=({k: v for k, v in place.items() if k not in ("path", "tried")} | {"steps": len(place["path"])}) if place else None,

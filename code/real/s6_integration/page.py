@@ -94,20 +94,17 @@ table{border-collapse:collapse;width:100%}td{padding:2px 6px;border-bottom:1px s
 #htab tr{cursor:pointer}#htab tr:hover{background:#333}#htab tr.sel{background:#3a4250}a{color:#8cf}
 </style></head><body>
 <div id="taskbar" style="padding:6px 12px;background:#2a2f38;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+  <span id="simreal" style="display:inline-flex;border:1px solid #888;border-radius:6px;overflow:hidden;font-weight:700">
+   <button id="msim" onclick="setmode(1)" style="border:0;border-radius:0">Sim</button><button id="mreal" onclick="setmode(0)" style="border:0;border-radius:0">Real</button></span>
   <span id="task" style="font-size:24px;font-weight:700"></span>
-  <button class="plan" id="bstart" onclick="call('/api/conduct?do=start&frame='+encodeURIComponent(document.getElementById('frame').value))">Start task</button>
+  <span id="simimg">Image <select id="frame" onchange="call('/api/conduct?pick='+encodeURIComponent(this.value))" title="Sim: the recorded head frame the task plans from"></select></span>
+  <button class="plan" id="bstart" onclick="start()">Start task</button>
   <label style="cursor:pointer"><input type="checkbox" id="auto" onchange="call('/api/conduct?auto='+(this.checked?1:0))"> auto-start on new task</label>
   <span id="tchain"></span>
   <span id="boxes" style="font-size:13px"></span>
 </div>
 <div class="bar" id="ctls">
-  <span class="ctl">Item <select id="item"></select>
-  Basket <select id="boxmode" onchange="document.getElementById('box').style.display=this.value==='manual'?'':'none'"><option value="auto">from camera (SAM3)</option><option value="manual">manual (cardboard box etc.)</option></select>
-  <input id="box" size="24" style="display:none" title="cx,cy,lx,ly,rim,floor (pelvis frame, m)">
-  Image <select id="frame" title="live = take a new head frame; a recorded frame plans without the robot (Robot moves OFF)"><option value="">live camera</option></select>
-  <button class="plan" id="bplan" onclick="plan()">Plan</button></span>
- <span class="sep ctl"></span>
- <span class="ctl"><label style="cursor:pointer;font-weight:600"><input type="checkbox" id="mv" onchange="mode()" style="transform:scale(1.4);margin-right:6px">Robot moves</label>
+ <span class="ctl">
   <span id="bexec" style="display:none;font-weight:600"></span>
   <span id="bverd" style="display:none"><button onclick="call('/api/exec?do=held')">Held</button> <button onclick="call('/api/exec?do=empty')">Empty</button></span>
   <span id="bcount" class="dim"></span>
@@ -121,6 +118,14 @@ table{border-collapse:collapse;width:100%}td{padding:2px 6px;border-bottom:1px s
  <span id="atinit" title="both arms vs init.json (max joint error)"></span>
  <span style="flex:1"></span><span id="msg" class="nowc"></span><span id="low" class="dim"></span>
 </div>
+<details id="test" style="padding:2px 12px"><summary class="dim">Test (manual plan, no task)</summary>
+ <span class="ctl">Item <select id="item"></select>
+  Basket <select id="boxmode" onchange="document.getElementById('box').style.display=this.value==='manual'?'':'none'"><option value="auto">from camera (SAM3)</option><option value="manual">manual (cardboard box etc.)</option></select>
+  <input id="box" size="24" style="display:none" title="cx,cy,lx,ly,rim,floor (pelvis frame, m)">
+  <button class="plan" id="bplan" onclick="plan()">Plan</button>
+  <span id="planinfo" class="dim" style="font-size:12px"></span></span>
+</details>
+
 <div class="chainrow"><span class="lab"><span id="pname" class="dim"></span></span><div id="pchain" style="display:flex;flex-wrap:wrap;gap:2px"></div></div>
 <div id="warn" style="display:none;padding:6px 12px;background:#6a2a10;color:#fc8;font-size:18px;font-weight:600"></div>
 <div id="now"></div>
@@ -132,11 +137,13 @@ document.getElementById('v3').src=V3; document.getElementById('v3link').href=V3;
 let ver='', inited=false;
 function esc(s){return String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
 async function call(u){const r=await (await fetch(u)).json();document.getElementById('msg').textContent=r.result;setTimeout(()=>document.getElementById('msg').textContent='',4000);tick();}
-function plan(){const m=document.getElementById('boxmode').value;call('/api/plan?item='+encodeURIComponent(document.getElementById('item').value)+'&box='+encodeURIComponent(m==='auto'?'auto':document.getElementById('box').value)+'&frame='+encodeURIComponent(document.getElementById('frame').value));}
+function fr(){return window._sim?document.getElementById('frame').value:'';}
+function plan(){const m=document.getElementById('boxmode').value;call('/api/plan?item='+encodeURIComponent(document.getElementById('item').value)+'&box='+encodeURIComponent(m==='auto'?'auto':document.getElementById('box').value)+'&frame='+encodeURIComponent(fr()));}
+function start(){
+ if(!window._sim && !confirm('Real: Start task moves the robot. The arms go to the init pose, then from a new head frame the waist may turn to reach and the left arm grasps, lifts, checks the gripper, THE WAIST TURNS to the box (up to 45 deg before the grasp to reach), the gripper opens over the box, the waist turns back, and the arm returns to init and holds there. Stand clear of the arms and the waist. OK?')) return;
+ call('/api/conduct?do=start&frame='+encodeURIComponent(fr()));}
 function initf(a){ if(a==='release' && window._exec && ['path','moving','waiting','holding','releasing','checking','turning','opening','ret_init','ret_path'].includes(window._exec)) return call('/api/exec?do=release'); call('/api/init?do='+a);}
-function mode(){const m=document.getElementById('mv');
- if(m.checked && !confirm('Robot moves ON: Plan starts a loop. The arms go to the init pose, then from a new head frame the waist may turn to reach and the left arm grasps, lifts, checks the gripper, THE WAIST TURNS clockwise (up to 45 deg before the grasp to reach, then 90 deg to place), the gripper opens, the waist turns back, and the arm returns to init. Then the next grasp, until Release. Stand clear of the arms and the waist. OK?')){m.checked=false;return;}
- call('/api/mode?move='+(m.checked?1:0));}
+function setmode(sim){call('/api/mode?sim='+sim);}
 async function sel(n){await fetch('/api/select?a='+encodeURIComponent(n));tick();}
 function chain(id,steps){
  const mk={done:'✅',now:'<span class="spin">⏳</span>',fail:'❌',todo:''};
@@ -159,7 +166,8 @@ async function tick(){
  if(!inited){inited=true;
   document.getElementById('item').innerHTML=C.items.map(x=>'<option value="'+esc(x[0])+'">'+esc(x[1])+'</option>').join('');
   document.getElementById('box').value=C.box_default;
-  document.getElementById('frame').innerHTML+=(C.frames||[]).map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join('');
+  document.getElementById('frame').innerHTML=(C.frames||[]).map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join('');
+  if(C.frame_pick) document.getElementById('frame').value=C.frame_pick;
 }
  {document.getElementById('cinfo').title='';const v=!C.shown?'live':C.head_v;
   if(v!==ver){ver=v;if(v!=='live')document.getElementById('head').src='/head.jpg?v='+encodeURIComponent(v);}
@@ -176,8 +184,13 @@ async function tick(){
  document.getElementById('confirm').style.display=ist==='confirm'?'inline':'none';
  const I=C.init_info||{}; document.getElementById('cinfo').textContent=I.points? I.points+' pts · '+I.max_step_rad+' rad':'';
  window._exec=C.exec; const ex=C.exec;
- const mv=document.getElementById('mv'); if(document.activeElement!==mv) mv.checked=!!C.move;
- document.body.style.boxShadow=C.move?'inset 0 0 0 4px #c55a2a':'';
+ window._sim=!!C.sim;
+ {const on='background:#4a8af4;color:#fff', off='background:#333;color:#aaa', rl='background:#c55a2a;color:#fff';
+  document.getElementById('msim').style.cssText='border:0;border-radius:0;'+(C.sim?on:off);
+  document.getElementById('mreal').style.cssText='border:0;border-radius:0;'+(C.sim?off:rl);
+  document.getElementById('simimg').style.display=C.sim?'':'none';}
+ document.body.style.boxShadow=C.sim?'':'inset 0 0 0 4px #c55a2a';
+
  {const G=C.grip||{}, g=document.getElementById('grip'); g.innerHTML=G.state==='running'?'<span class="spin">⏳</span> '+esc(G.result):(G.state!=='idle'&&G.age<600)?'<span class="'+(G.state==='ok'?'ok':'fail')+'">'+esc(G.result)+'</span>':'';
   document.getElementById('bgrip').disabled=G.state==='running'||exa||['making','confirm','moving','holding','releasing','returning'].includes(ist)||C.exec==='waiting';}
  document.getElementById('bverd').style.display=ex==='checking'?'':'none';
@@ -185,8 +198,8 @@ async function tick(){
   if(hv && hc.dataset.v!=String(hv)){hc.dataset.v=String(hv); hc.src='/hand_check.png?v='+hv;}
   hc.style.borderColor=/held/.test(Y.verdict||'')?'#2a2':/empty/.test(Y.verdict||'')?'#c33':'#888';}
  {const Y=C.cycle||{}; document.getElementById('bcount').textContent=(Y.placed||Y.empty)?('placed '+Y.placed+' · empty '+Y.empty+(Y.verdict?' · last: '+Y.verdict:'')):'';}
- const be=document.getElementById('bexec'); be.style.display=(C.move||ex!=='idle')?'':'none';
- be.innerHTML= ex==='checking'?'<span class="spin">⏳</span> checking grasp': ex==='turning'?'<span class="spin">⏳</span> turning waist': ex==='opening'?'<span class="spin">⏳</span> opening': ex==='ret_init'?'<span class="spin">⏳</span> returning to init': ex==='ret_path'?'<span class="spin">⏳</span> returning': ex==='path'?'<span class="spin">⏳</span> '+esc(C.exec_reason||'making path'):ex==='waiting'?(C.job==='frame'||C.job==='loading'||C.job==='planning'?'<span class="spin">⏳</span> at init: planning':'at init: planning again soon (<b>Release</b> to stop)'+(C.exec_reason?' <span class="fail" title="'+esc(C.exec_reason)+'">❌ '+esc(C.exec_reason.slice(0,70))+'</span>':'')): ex==='moving'?'<span class="spin">⏳</span> moving': ex==='holding'?'<span class="ok">holding object</span>': ex==='releasing'?'releasing': ex==='failed'?'<span class="fail" title="'+esc(C.exec_reason)+'">❌ '+esc((C.exec_reason||'').slice(0,60))+'</span>':'';
+ const be=document.getElementById('bexec'); be.style.display=(ex!=='idle')?'':'none';
+ be.innerHTML= ex==='checking'?'<span class="spin">⏳</span> checking grasp': ex==='turning'?'<span class="spin">⏳</span> turning waist': ex==='opening'?'<span class="spin">⏳</span> opening': ex==='ret_init'?'<span class="spin">⏳</span> returning to init': ex==='ret_path'?'<span class="spin">⏳</span> returning': ex==='path'?'<span class="spin">⏳</span> '+esc(C.exec_reason||'making path'):ex==='waiting'?(C.exec_hold?'at init: holding, waiting for the next task'+(C.sim?' (Sim; <b>Release</b> ends the run)':' (<b>Release</b> returns, then weight 0)'):C.job==='frame'||C.job==='loading'||C.job==='planning'?'<span class="spin">⏳</span> at init: planning':'at init: planning again soon (<b>Release</b> to stop)'+(C.exec_reason?' <span class="fail" title="'+esc(C.exec_reason)+'">❌ '+esc(C.exec_reason.slice(0,70))+'</span>':'')): ex==='moving'?'<span class="spin">⏳</span> moving': ex==='holding'?'<span class="ok">holding object</span>': ex==='releasing'?'releasing': ex==='failed'?'<span class="fail" title="'+esc(C.exec_reason)+'">❌ '+esc((C.exec_reason||'').slice(0,60))+'</span>':'';
  document.getElementById('brel').textContent= ist==='confirm'?'Cancel': (ist==='moving'||ist==='returning'||['moving','path','checking','turning','opening','ret_init','ret_path','releasing'].includes(ex))?'Stop':'Release';
  document.getElementById('brel').style.background= (['moving','holding','returning'].includes(ist)||['moving','waiting','holding','checking','turning','opening','ret_init','ret_path','path'].includes(ex))?'#c33':'';
  document.getElementById('binit').innerHTML= ist==='making'?'<span class="spin">⏳</span> Init pose': ist==='moving'?'<span class="spin">⏳</span> Moving': ist==='holding'?'Holding': ist==='returning'?'<span class="spin">⏳</span> Returning':'Init pose';
@@ -196,7 +209,7 @@ async function tick(){
  const L=r.low||{};
  document.getElementById('low').innerHTML= L.age==null ? ' <span class="fail">no lowstate</span>' : (L.age<2?' robot connected':' <span class="fail">lowstate '+L.age+' s old</span>')+' · left hand '+(L.hand==null?'-':L.hand.toFixed(1)+' rad');
  document.getElementById('follow').textContent= r.follow ? '(latest)' : '(past run)';
- document.getElementById('htab').innerHTML=(r.follow?'':'<tr onclick="sel(\'latest\')"><td colspan=5><a>back to latest</a></td></tr>')+r.list.map(a=>'<tr class="'+(a.name===r.current?'sel':'')+'" onclick="sel(\''+a.name+'\')"><td>'+esc(a.name)+'</td><td>'+esc(a.target)+'</td><td class="'+(a.status==='ok'?'ok':a.status==='fail'?'fail':'nowc')+'">'+esc(a.status)+' '+esc(a.fail_stage||'')+'</td><td>'+esc((a.reason||'').slice(0,80))+'</td><td><a href="/files/'+a.name+'/" onclick="event.stopPropagation()">folder</a>'+(a.video?' <a href="/files/'+a.name+'/attempt.mp4" onclick="event.stopPropagation()">video</a>':'')+'</td></tr>').join('');
+ document.getElementById('htab').innerHTML=(r.follow?'':'<tr onclick="sel(\'latest\')"><td colspan=5><a>back to latest</a></td></tr>')+r.list.map(a=>'<tr class="'+(a.name===r.current?'sel':'')+'" onclick="sel(\''+a.name+'\')"><td>'+esc(a.name)+'</td><td>'+esc(a.target)+'</td><td class="'+(a.status==='ok'?'ok':a.status==='fail'?'fail':'nowc')+'">'+esc(a.status)+' '+esc(a.fail_stage||'')+'</td><td>'+esc((a.reason||'').slice(0,80))+'</td><td><a href="/files/'+a.name+'/" onclick="event.stopPropagation()">folder</a>'+(a.video?' <a href="/files/'+a.name+'/attempt.mp4" onclick="event.stopPropagation()">video</a>':'')+(a.sim_video||[]).map(v=>' <a href="/files/'+a.name+'/'+encodeURIComponent(v)+'" target="_blank" onclick="event.stopPropagation()">sim video</a>').join('')+'</td></tr>').join('');
  }catch(e){console.log(e)}
 }
 setInterval(tick,500);tick();
@@ -245,14 +258,18 @@ class H(BaseHTTPRequestHandler):
             if u.path in ("/api/init", "/api/plan", "/api/exec", "/api/mode", "/api/conduct"):
                 if not self._same_origin():  # only from a page served here
                     return self._send(403, json.dumps({"result": "use the page on this server"}).encode(), "application/json")
-                if u.path == "/api/mode":
-                    if EXEC.active() and qs.get("move", ["0"])[0] != "1":
-                        r = "Refused: Execute is running (Release first)"
+                if u.path == "/api/mode":   # the Sim | Real switch
+                    sim = qs.get("sim", ["1"])[0] != "0"
+                    if sim != MODE["sim"] and (EXEC.active() or JOB.active() or CONDUCT.controls()):
+                        r = "Refused: a run is up (Release first)"
                     else:
-                        MODE["move"] = qs.get("move", ["0"])[0] == "1"
-                        r = "Robot moves: " + ("ON" if MODE["move"] else "OFF")
+                        MODE["sim"] = sim
+                        r = "Mode: " + ("Sim" if sim else "Real (Start task moves the robot)")
                 elif u.path == "/api/conduct":   # the page's Start task button and the auto-start setting
-                    if "auto" in qs:
+                    if "pick" in qs:   # the Image chosen for Sim
+                        LAST_FRAME["name"] = Path(qs["pick"][0]).name or None
+                        r = "Image: " + str(LAST_FRAME["name"])
+                    elif "auto" in qs:
                         AUTO["on"] = qs["auto"][0] == "1"
                         r = "Auto-start on new task: " + ("ON" if AUTO["on"] else "OFF")
                     else:
@@ -264,9 +281,13 @@ class H(BaseHTTPRequestHandler):
                     box = qs.get("box", [""])[0].strip()
                     item, box = qs.get("item", [""])[0], (None if box in ("", "auto") else box)
                     fr = qs.get("frame", [""])[0].strip()
-                    if MODE["move"] and not fr and not EXEC.active():
-                        CONDUCT.owns = False   # the manual Plan button: the old cycle (plans again by itself), no task
-                    r = EXEC.plan(item, box) if MODE["move"] and not fr else JOB.start(item, box, frame=fr or None)
+                    real = not MODE["sim"] and not fr   # Test > Plan: Real = the robot cycle (plans again by itself), Sim = plan only
+                    if real and not EXEC.active():
+                        CONDUCT.owns = False   # no task
+                    if MODE["sim"] and not fr:
+                        r = "Refused: Sim plans from a recorded frame (Image)"
+                    else:
+                        r = EXEC.plan(item, box) if real else JOB.start(item, box, frame=fr or None)
                 else:
                     act = qs.get("do", [""])[0]
                     r = INIT.start() if act == "start" else INIT.confirm() if act == "confirm" else INIT.release() if act == "release" else "?"
@@ -291,6 +312,10 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps(CONDUCT.view(), ensure_ascii=False).encode(), "application/json")
             if u.path == "/boxes":
                 return self._send(200, json.dumps(boxes_view(), ensure_ascii=False).encode(), "application/json")
+            if u.path == "/sim_video.mp4":   # the MuJoCo video exec_pick --sim printed at the end
+                if not EXEC.video or not Path(EXEC.video).exists():
+                    return self._send(404, b"no sim video", "text/plain")
+                return self._send(200, Path(EXEC.video).read_bytes(), "video/mp4")
             if u.path == "/hand_check.png":   # exec_pick's gripper check picture of the last sent plan (hand_check.py)
                 f = hand_check_file()
                 if f is None:
@@ -386,7 +411,8 @@ def state():
     for p in reversed(attempts()):
         m = read_meta(p)
         lst.append({"name": p.name, "target": m.get("target_name"), "status": m.get("status"), "stage": m.get("stage"),
-                    "fail_stage": m.get("fail_stage"), "reason": m.get("reason"), "video": (p / "attempt.mp4").exists()})
+                    "fail_stage": m.get("fail_stage"), "reason": m.get("reason"), "video": (p / "attempt.mp4").exists(),
+                    "sim_video": [f.name for f in sorted(p.glob("sim_*.mp4"))]})
     low = {"age": None if LOW["q"] is None else round(time.time() - LOW["t"], 1), "hand": LOW["hand"],
            "waist": None if LOW["q"] is None else np.round(LOW["q"][12:15], 3).tolist()}
     others = busy_others(INIT, fresh=False)
@@ -404,7 +430,8 @@ def state():
     now += ["Other sender: " + o.split(" ", 1)[-1][:70] for o in others]
     ctl = {"init": INIT.state, "init_info": INIT.info, "init_log": INIT.log[-4:], "job": JOB.state, "job_reason": JOB.reason,
            "pick_chain": pc, "init_chain": INIT.chain(), "now": now or ["idle"], "items": [[x, ITEM_EN[x]] for x in ITEMS], "box_default": BOX_DEFAULT,
-           "others": others, "at_init": at_init, "move": MODE["move"], "exec": EXEC.state, "exec_ready": EXEC.ready(),
+           "others": others, "at_init": at_init, "sim": MODE["sim"], "exec_hold": CONDUCT.owns and not CONDUCT.controls(), "frame_pick": LAST_FRAME["name"] or newest_frame(),
+           "sim_video": (EXEC.video if EXEC.video and Path(EXEC.video).exists() else None), "exec": EXEC.state, "exec_ready": EXEC.ready(),
            "frames": [f.stem for f in sorted((DATA / "frames").glob("*.npz"), key=lambda f: f.stat().st_mtime, reverse=True)[:30]],
            "task": CONDUCT.view(), "boxes": boxes_view()["boxes"], "auto": AUTO["on"],
            "grip": {"state": GRIP.state, "result": GRIP.result, "age": time.time() - GRIP.t},

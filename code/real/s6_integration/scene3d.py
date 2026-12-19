@@ -49,19 +49,46 @@ class Scene3D:
             pass
 
     def update_live(self):
-        if LOW["q"] is None or LOW["t"] == self.t_live:
+        """The solid robot: the simulated joints during a Sim run (exec_pick --sim), else the G1 (rt/lowstate)."""
+        if EXEC.sim and EXEC.active():
+            S = read_sim_state()
+            src = {"q": S["q"], "t": S["t"], "hand": S["hand"], "t_hand": S["t"]}
+            self.update_item(S["item"] if S["t"] != self.t_live else False)
+        else:
+            src = LOW
+        if src["q"] is None or src["t"] == self.t_live:
             return
-        self.t_live = LOW["t"]
-        for n, v in zip(RA.G1_JOINTS, LOW["q"]):
+        self.t_live = src["t"]
+        for n, v in zip(RA.G1_JOINTS, src["q"]):
             if n + "_joint" in self.qlive:
                 self.qlive[n + "_joint"] = float(v)
-        h = LOW["hand"]
-        if h is not None and time.time() - LOW["t_hand"] < 2:
+        h = src["hand"]
+        if h is not None and time.time() - src["t_hand"] < 2:
             f = RA.Q_CLOSED + (RA.Q_OPEN - RA.Q_CLOSED) * min(1.0, max(0.0, h / 5.4))
             for n in self.qlive:
                 if n.startswith("left_dex1_finger"):
                     self.qlive[n] = f
         self.live.update_cfg(np.array([self.qlive[n] for n in self.names]))
+
+    def update_item(self, it):
+        """The simulated item as a box (orange while held). False: no change; None: none."""
+        if it is False:
+            return
+        h = getattr(self, "h_item", None)
+        if it is None:
+            if h is not None:
+                h.remove()
+                self.h_item = None
+            return
+        key = (tuple(np.round(it["size"], 3)), bool(it.get("held")))
+        if h is None or getattr(self, "item_key", None) != key:
+            if h is not None:
+                h.remove()
+            self.h_item = self.server.scene.add_box("/sim_item", dimensions=tuple(float(x) for x in it["size"]),
+                                                    color=(255, 150, 40) if it.get("held") else (240, 220, 60))
+            self.item_key = key
+        self.h_item.position = tuple(float(x) for x in it["pos"])
+        self.h_item.wxyz = tuple(float(x) for x in it["quat"])
 
     def _cfg(self):
         self.vu.update_cfg(np.array([self.q[n] for n in self.names]))

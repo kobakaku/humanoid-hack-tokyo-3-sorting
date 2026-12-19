@@ -22,6 +22,12 @@ head frame and the plan can be made with the arm already at init (moving the arm
                                            "opening" -> "returning to init" -> "returning the same way" -> weight 0
   SIGINT: weight -> 0 at once, at any stage.
 The right arm and the waist stay where they are at engage (ArmSdkSender holds the waist; a waist lean is not sent).
+
+--sim: the same flow on a simulated robot (sim.py): nothing is sent (no DDS, no rt/arm_sdk, no Dex1). It starts at the
+first point of --pre-path, or at --hold-pose (default: the saved init pose; waist 0) when there is no --pre-path, and follows the commands at the real
+timing. The grasp check always says held. A refused plan also prints "task: failed plan refused: <why>". The simulated
+joints go to --sim-state (sim.py says the format) and to live.json; after each task a MuJoCo video is rendered and
+"sim video: <mp4>" is printed when it is written.
 """
 import argparse, json, queue, shlex, sys, threading, time, subprocess
 from pathlib import Path
@@ -90,7 +96,8 @@ def check_plan(path, a):
               turn_init=json.loads(str(P["turn_init"])) if "turn_init" in P.files else None,
               place=place, place_yaw=place_yaw, carry=carry,
               place_xyz=[float(v) for v in P["place_xyz"]] if "place_xyz" in P.files and len(P["place_xyz"]) else None,
-              item=str(P["item"]) if "item" in P.files else None)
+              item=str(P["item"]) if "item" in P.files else None,
+              item_box=np.array(P["item_box"], float) if "item_box" in P.files else None)
     if abs(pl["reach_yaw"]) > 1e-6:
         pt = pl["pre_turn"]
         print(f"  reach yaw {np.degrees(pl['reach_yaw']):+.1f} deg (the waist turns there before the approach, and back after the return): " +
@@ -140,8 +147,15 @@ def main():
     ap.add_argument("--end-tol", type=float, default=0.35, help="rad: the last point of --pre-path may be this far from the plan start "
                     "(make_path's IK ends at init's wrist pose with slightly different joints: 0.08-0.20 rad seen); the gap is closed by a short joint move")
     ap.add_argument("--iface", default="enP2p1s0")
+    ap.add_argument("--sim", action="store_true", help="simulated robot (sim.py): sends nothing, needs no --go")
+    ap.add_argument("--sim-state", default=str(Path(__file__).resolve().parent / "out" / "sim_state.json"),
+                    help="--sim: json with the simulated joints and the held item, for the page")
+    ap.add_argument("--sim-out", default=str(Path(__file__).resolve().parent / "out" / "sim"),
+                    help="--sim: trace npz and mp4 of each task go here when the plan has no attempt folder")
     a = ap.parse_args()
-    if a.wait_plan and (a.plan or not a.pre_path or a.record):
+    if a.sim and not a.pre_path and not a.hold_pose:   # the simulated arm starts and waits at the saved init pose
+        a.hold_pose = str(Path(__file__).resolve().parents[1] / "s0b_teleop" / "poses" / "saved" / "init.json")
+    if a.wait_plan and (a.plan or not (a.pre_path or (a.sim and a.hold_pose)) or a.record):
         ap.error("--wait-plan takes --pre-path and no plan file / --record (the plan and its attempt folder come on stdin)")
     if not a.wait_plan and (not a.plan or a.hold_pose):
         ap.error("give a plan file (or --wait-plan); --hold-pose is for --wait-plan")
@@ -178,7 +192,7 @@ def main():
         if hp.get("dex1_left_q") is not None:
             hand_init = float(np.clip(hp["dex1_left_q"], 0.0, 5.4))
         hold = np.array(hp["left_arm_q_15_21"] if "left_arm_q_15_21" in hp else hp["q"][15:22], float)
-        herr = float(np.abs(pre[-1, LEFT] - hold).max())
+        herr = float(np.abs(pre[-1, LEFT] - hold).max()) if pre is not None else 0.0
         hout = bool(((hold < LIMITS[:, 0]) | (hold > LIMITS[:, 1])).any())
         print(f"  hold-pose {a.hold_pose}: {herr:.3f} rad from the end of --pre-path (tolerance {a.end_tol}), out of limits: {hout}")
         ok &= herr <= a.end_tol and not hout
@@ -199,14 +213,28 @@ def main():
     def ev(st, **kw):
         if rec["A"]:
             rec["A"].event(st, **kw)
-    if not a.go:
+    if not a.go and not a.sim:
         ev("dry-run", ok=ok, busy=bool(busy))
         print("dry run: nothing sent")
         return
-    if not ok or busy:
+    if not ok or (busy and not a.sim):
         sys.exit("refusing to send: fix the checks / stop the other senders first")
-    from real.arm_sdk import ARM_IDS, ArmSdkSender
-    s = ArmSdkSender(iface=a.iface, ramp_time=2.0, hand_side="left")
+    if a.sim:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from sim import ARM_IDS, SimSender
+        q29 = np.zeros(29)
+        if a.hold_pose:
+            q29 = np.array(json.load(open(a.hold_pose))["q"], float)
+        elif plan is not None:
+            q29[15:22] = plan["start"]
+        q29[12:15] = 0.0
+        if pre is not None:
+            q29[15:29] = np.where(np.isnan(pre[0]), q29[15:29], pre[0])
+        s = SimSender(q29, hand_init, state_file=a.sim_state)
+        print(f"sim: no robot, nothing sent; state -> {a.sim_state}", flush=True)
+    else:
+        from real.arm_sdk import ARM_IDS, ArmSdkSender
+        s = ArmSdkSender(iface=a.iface, ramp_time=2.0, hand_side="left")
     if not s.wait_state(3.0):
         sys.exit("no rt/lowstate")
     time.sleep(0.5)
@@ -226,8 +254,10 @@ def main():
     if pre is not None:
         sel = ~np.isnan(pre[0])
         err, what = float(np.abs(cur[sel] - pre[0][sel]).max()), "the first point of --pre-path (make the path again from the current pose)"
-    else:
+    elif plan is not None:
         err, what = float(np.abs(cur[LEFT] - plan["start"]).max()), "the plan start (move to init first, or give --pre-path)"
+    else:   # --sim --wait-plan without --pre-path: the simulated arm starts at --hold-pose
+        err, what = float(np.abs(cur[LEFT] - hold).max()), "--hold-pose"
     if err > a.start_tol:
         s.release()
         ev("refused", reason=f"arm {err:.2f} rad from the start")
@@ -260,6 +290,19 @@ def main():
 
     def say(text, stage=None, **kw):
         print(text, flush=True); ev(stage or text, **kw)
+        if a.sim:
+            rec.setdefault("sim_stages", []).append((time.monotonic() - s.t0, text))
+
+    def sim_video():
+        """--sim: the trace since the last video -> npz + mp4 (rendered in the background), in the attempt folder if there is one."""
+        if not a.sim:
+            return
+        i0, rec["sim_i0"] = rec.get("sim_i0", 0), len(s.rows)
+        d = Path(rec["A"].dir) if rec["A"] else Path(a.sim_out)
+        d.mkdir(parents=True, exist_ok=True)
+        stem = f"sim_{rec.get('item') or 'task'}_{time.strftime('%H%M%S')}"
+        if s.save_trace(i0, d / f"{stem}.npz", rec.get("sim_stages", []), rec.get("sim_plan")):
+            rec.setdefault("sim_render", []).append(s.start_render(d / f"{stem}.npz", d / f"{stem}.mp4"))
 
     def phase(name):
         """One of init / pick / check / carry / place / return: printed as "stage: <name>" when it changes (the conductor's stages)."""
@@ -273,6 +316,7 @@ def main():
             rec["in_task"] = False
             print(f"task: done {rec.get('item') or ''}".rstrip() if ok else f"task: failed {why}", flush=True)
             ev("task", result="done" if ok else "failed", why=why, item=rec.get("item"))
+            sim_video()
 
     def profile(t, L, v, tr=0.4):
         """Distance covered at time t along a move of length L: speed ramps to v over tr s and back. -> (dist, total time)"""
@@ -363,6 +407,9 @@ def main():
         """Is something in the gripper? The arm holds still (50 Hz) while the check runs. -> True / False"""
         say("checking grasp")
         hold_still(0.5)   # let the arm and the item settle before the picture
+        if a.sim:
+            say("grasp check: held (sim)", "grasp check", held=True, info="sim")
+            return True
         cmd = shlex.split(check_cmd)
         if cmd and check_auto:   # hand_check.py: points above the basket rim only; its picture goes into the attempt folder
             if pl["rim"] is not None:
@@ -560,14 +607,20 @@ def main():
                     print("plan refused: " + "; ".join(why), flush=True)
                     if A:
                         A.event("refused", reason="; ".join(why)[:200])
+                    if a.sim:
+                        print("task: failed plan refused: " + "; ".join(why), flush=True)
                     continue
                 rec["A"] = A
                 print(f"plan accepted: {pl['path']}", flush=True)
                 rec["in_task"], rec["item"] = True, pl["item"]
+                if a.sim:
+                    rec["sim_plan"] = pl["path"]
+                    s.set_item(pl["item_box"])
                 res = pick(pl)
                 if res == "empty":   # not the end of the task: the caller plans the same task again
                     rec["in_task"] = False
                     print("task: retry (nothing in the gripper)", flush=True); ev("task", result="retry", item=pl["item"])
+                    sim_video()
                 else:
                     task_end(rec["placed"], "" if rec["placed"] else ("no place target: dropped over the basket" if pl["place"] is None
                                                                        else "place skipped: dropped over the basket"))
@@ -579,12 +632,16 @@ def main():
                 rec["A"] = None   # one pick per task: back at init, waiting for the plan of the next task (or of the same one after "retry")
         else:
             rec["in_task"], rec["item"] = True, plan["item"]
+            if a.sim:
+                rec["sim_plan"] = plan["path"]
+                s.set_item(plan["item_box"])
             res = pick(plan)
             if a.cycle:
                 say(f"cycle done: {res}", "cycle done", result=res)
             if res == "empty":
                 rec["in_task"] = False
                 print("task: retry (nothing in the gripper)", flush=True); ev("task", result="retry", item=plan["item"])
+                sim_video()
             else:
                 task_end(rec["placed"], "" if rec["placed"] else "no place target or place skipped: dropped over the basket")
         if pre is not None:
@@ -599,6 +656,8 @@ def main():
         while s.busy():
             s.update(last["q"]); time.sleep(period)
         print("released (weight 0)", flush=True); ev("released")
+        for p in rec.get("sim_render", []):   # --sim: the last task's video is written before the process ends
+            p.wait()
 
 
 if __name__ == "__main__":

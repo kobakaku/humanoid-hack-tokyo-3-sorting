@@ -256,9 +256,9 @@ class PlanJob:
         self.out, self.attempt_dir, self.t_done, self.basket_none = None, None, 0, False
         self.at_init, self.tcp = at_init, None
         self.saved = None
-        if frame:   # plan from a recorded frame (no robot needed); never with the robot flow
-            if at_init or MODE["move"]:
-                return "Refused: a recorded frame is for planning only (Robot moves OFF)"
+        if frame:   # plan from a recorded frame (no robot needed): plan only, or the Sim run; never the Real run
+            if at_init and not EXEC.sim:
+                return "Refused: a recorded frame is for Sim or for planning only"
             f = DATA / "frames" / (Path(frame).name + ("" if frame.endswith(".npz") else ".npz"))
             if not f.exists():
                 return "Unknown frame"
@@ -371,7 +371,19 @@ class PlanJob:
         return self.state in ("frame", "loading", "planning")
 
 
-MODE = {"move": False}   # the page's "Robot moves" toggle; off = plan only
+MODE = {"sim": True}   # the page's Sim | Real switch. Sim: Start task runs exec_pick --sim on a recorded frame; Real: the robot
+SIM_STATE = DATA / "sim_state.json"   # exec_pick --sim writes the simulated joints here; the 3D view draws them
+SIM = {"q": None, "hand": None, "t": 0.0, "item": None}   # item: {pos, quat [w,x,y,z], size, held} (pelvis frame) or None
+
+
+def read_sim_state():
+    """The simulated robot for the 3D view (SIM["q"]: 29 joints, lowstate order), while a Sim run is up."""
+    try:
+        d = json.loads(SIM_STATE.read_text())
+        SIM.update(q=np.asarray(d["q"], float), hand=d.get("hand"), t=float(d["t"]), item=d.get("item"))
+    except Exception:
+        pass
+    return SIM
 
 
 class ExecJob:
@@ -384,6 +396,7 @@ class ExecJob:
         self.item, self.box, self.sent = None, None, None
         self.avoid, self.sent_tcp, self.placed, self.empty, self.verdict = [], None, 0, 0, ""
         self.sent_attempt, self.last_yaw, self.t_task = None, None, 0.0
+        self.sim, self.sim_frame, self.video = False, None, None   # Sim run: exec_pick --sim, plans from sim_frame
 
     def _follow_task(self):
         """While the conductor runs a task, the cycle plans that task's item."""
@@ -407,7 +420,7 @@ class ExecJob:
             time.sleep(3)
             if self.state == "waiting" and not JOB.active() and self.p is not None and self.p.poll() is None:
                 self._follow_task()
-                r = JOB.start(self.item, self.box, at_init=True)
+                r = JOB.start(self.item, self.box, at_init=True, frame=self.frame_arg())
                 print(time.strftime("%H:%M:%S"), "plan again ->", r, flush=True)
         if self.state == "waiting":
             threading.Thread(target=later, daemon=True).start()
@@ -425,14 +438,17 @@ class ExecJob:
         f = sorted(JOB.out.glob("ikplan_*.npz"))
         return f[0] if f else None
 
+    def frame_arg(self):
+        return self.sim_frame if self.sim else None
+
     def ready(self):
-        """None if Plan may start the robot flow, else why not (shown on the page)."""
-        if not MODE["move"]:
-            return "toggle is off"
+        """None if Start may start the robot flow (Real), else why not (shown on the page)."""
         if self.state == "waiting":
             return None
         if self.active():
             return "already moving"
+        if MODE["sim"]:
+            return None
         if LOW["q"] is None or time.time() - LOW["t"] > 2:
             return "no rt/lowstate"
         if LOW.get("t_hand") is None or time.time() - LOW["t_hand"] > 2:   # 20:26: the arm ran with no Dex1 service
@@ -444,27 +460,35 @@ class ExecJob:
             return "another sender is running: " + b[0][:80]
         return None
 
-    def plan(self, item, box):
-        """The Plan button with the toggle on."""
+    def plan(self, item, box, sim_frame=None):
+        """Start task (and, in Real, the Test section's Plan with the live camera). sim_frame: a Sim run on that frame."""
         if self.state == "waiting":   # already at init: plan again from a new frame
             if self.p is None or self.p.poll() is not None:
                 return "Refused: exec_pick is not running"
             self.item, self.box = item, box
-            return JOB.start(item, box, at_init=True)
+            if self.sim:
+                self.sim_frame = sim_frame or self.sim_frame
+            return JOB.start(item, box, at_init=True, frame=self.frame_arg())
         if item not in ITEMS:
             return "Unknown item"
+        sim = MODE["sim"]
+        if sim:
+            f = DATA / "frames" / (Path(sim_frame or "").name.removesuffix(".npz") + ".npz")
+            if not sim_frame or not f.exists():
+                return "Refused: Sim needs a recorded frame (Image)"
         why = self.ready()
-        if not why:
+        if not why and not sim:
             b = busy_others(INIT)   # the page's own init hold is released in _run()
             why = ("another sender is running: " + b[0][:80]) if b else None
         if why:
             return "Refused: " + why
+        self.sim, self.sim_frame, self.video = sim, (f.stem if sim else None), None
         self.item, self.box, self.sent = item, box, None
         self.log, self.reason, self.cancel = [], "", False
         self.avoid, self.sent_tcp, self.placed, self.empty, self.verdict = [], None, 0, 0, ""
         self._set("path")
         threading.Thread(target=self._run, daemon=True).start()
-        return "Moving to init, then planning there"
+        return "Sim: starting at init, then planning there" if sim else "Moving to init, then planning there"
 
     def _still(self, tol=0.003, timeout=10.0):
         t0 = time.time()
@@ -475,7 +499,22 @@ class ExecJob:
                 return True
         return False
 
+    def _run_sim(self):
+        """exec_pick --sim: the same stdin / stdout as the robot run, nothing sent to the robot."""
+        try:
+            SIM_STATE.unlink(missing_ok=True)
+            SIM.update(q=None, t=0.0, item=None)
+            cmd = [str(PY), "-u", "exec_pick.py", "--sim", "--hold-pose", str(INIT_POSE), "--wait-plan", "--cycle", "--sim-state", str(SIM_STATE)]
+            print(time.strftime("%H:%M:%S"), "exec:", " ".join(cmd), flush=True)
+            self.p = subprocess.Popen(cmd, cwd=str(MOVER), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+            self._set("moving")
+            self._read()
+        except Exception as e:
+            self._set("failed", repr(e)[:160])
+
     def _run(self):
+        if self.sim:
+            return self._run_sim()
         try:
             if INIT.state == "confirm":   # a path preview waiting for Move: drop it
                 INIT.release()
@@ -513,7 +552,7 @@ class ExecJob:
     def _plan_when_still(self):
         """At init: wait until arms and waist move < 0.003 rad over 0.5 s (10 s at most), then frame + plan."""
         t0 = time.time()
-        while time.time() - t0 < 10 and self.state == "waiting":
+        while not self.sim and time.time() - t0 < 10 and self.state == "waiting":
             q0 = LOW["q"][12:29].copy()
             time.sleep(0.5)
             if np.abs(LOW["q"][12:29] - q0).max() < 0.003:
@@ -521,7 +560,7 @@ class ExecJob:
         if self.state != "waiting":
             return
         self._follow_task()
-        r = JOB.start(self.item, self.box, at_init=True)
+        r = JOB.start(self.item, self.box, at_init=True, frame=self.frame_arg())
         print(time.strftime("%H:%M:%S"), "plan at init ->", r, flush=True)
         if not r.startswith("Planning"):
             self.reason = r
@@ -599,7 +638,11 @@ class ExecJob:
                 self._set("ret_path")
             elif line.startswith("released"):
                 self._set("released")
+            elif line.startswith("sim video:"):
+                self.video = line.split(":", 1)[1].strip()
         code = self.p.wait()
+        if self.sim and code == 0:   # the Sim run ends without a weight-0 step
+            self._set("released")
         if self.state != "released":
             self._set("failed", f"exec_pick.py exit {code}: " + (self.log[-1] if self.log else ""))
         CONDUCT.on_exec_end(self.state, self.reason or (self.log[-1] if self.log else ""))
@@ -614,10 +657,10 @@ class ExecJob:
             self.p.stdin.write("\n")
             self.p.stdin.flush()
             self._set("releasing")
-            return "Returning, then weight -> 0"
+            return "Sim: ending the run" if self.sim else "Returning, then weight -> 0"
         self.p.send_signal(signal.SIGINT)   # Stop at any other stage (returns included): weight -> 0 where the arm is
         self._set("releasing")
-        return "Stopped (weight -> 0 here)"
+        return "Sim: stopped" if self.sim else "Stopped (weight -> 0 here)"
 
     def active(self):
         return self.state == "path" or (self.p is not None and self.p.poll() is None)
@@ -723,6 +766,12 @@ R_LINK_OPT = np.array([[0, 0, 1, 0], [-1, 0, 0, 0], [0, -1, 0, 0], [0, 0, 0, 1.0
 _CAM = {}
 BOXES_FILE = DATA / "boxes.json"   # kept over a restart of the page
 BOXES = {}   # "3" -> {"xyz": [x, y, z] pelvis (centre of the opening, rim height), "t", "source", "given": {frame, xyz}}
+LAST_FRAME = {"name": None}   # the Image chosen on the page (Sim)
+
+
+def newest_frame():
+    f = sorted((DATA / "frames").glob("*.npz"), key=lambda f: f.stat().st_mtime)
+    return f[-1].stem if f else None
 AUTO = {"on": False}   # page setting "auto-start on new task" (default OFF: a person presses Start)
 MAX_EMPTY, MAX_PLAN_FAIL = 3, 5
 
@@ -867,7 +916,7 @@ class Conductor:
             self.next_id += 1
         self._save()
         print(time.strftime("%H:%M:%S"), "task", self.task["id"], item, "-> box", box, "from", self.task["source"], flush=True)
-        if AUTO["on"] and MODE["move"]:
+        if AUTO["on"]:
             r = self.start()
             print(time.strftime("%H:%M:%S"), "auto-start ->", r, flush=True)
         return 200, self.view()
@@ -920,17 +969,22 @@ class Conductor:
             return "Refused: the task is running"
         if t["state"] == "done":
             return "Refused: the task is done (POST the next task)"
-        if not MODE["move"]:   # plan only, nothing moves
-            r = JOB.start(t["item"], None, frame=frame or None)
-            self._set(stage="plan", note="planned only (Robot moves OFF)" if r.startswith("Planning") else r)
-            return r + " (Robot moves OFF: plan only)"
-        if frame:
-            return "Refused: a recorded frame is for planning only (Robot moves OFF)"
+        sim = MODE["sim"]
+        if sim and not frame:
+            frame = LAST_FRAME["name"] or newest_frame()   # auto-start: the Image last chosen on the page
+            if not frame:
+                return "Refused: Sim needs a recorded frame (Image)"
+        if not sim:
+            frame = None   # Real: always the live head camera
+        if EXEC.active() and EXEC.sim != sim:
+            return "Refused: a " + ("Sim" if EXEC.sim else "Real") + " run is up: Release it first"
         self.result = None
         t.update({"empties": 0, "plan_fails": 0, "error": None, "t_end": None, "note": ""})
         if EXEC.state == "waiting" and EXEC.p is not None and EXEC.p.poll() is None:   # held at init from the last task
             EXEC.item, EXEC.avoid = t["item"], []
-            r = JOB.start(t["item"], None, at_init=True)
+            if sim:
+                EXEC.sim_frame, EXEC.video = Path(frame).name.removesuffix(".npz"), None
+            r = JOB.start(t["item"], None, at_init=True, frame=EXEC.frame_arg())
             if not r.startswith("Planning"):
                 return r
             self.owns = True
@@ -942,8 +996,8 @@ class Conductor:
         t["t_start"] = time.time()
         self._set("running", "init")   # before EXEC.plan: its _read may already call at_init()
         self.owns = True
-        r = EXEC.plan(t["item"], None)
-        if not r.startswith("Moving"):
+        r = EXEC.plan(t["item"], None, sim_frame=frame)
+        if not (r.startswith("Moving") or r.startswith("Sim:")):
             t["t_start"], self.owns = None, False
             self._set("waiting", error=r)
             return r
@@ -969,6 +1023,8 @@ class Conductor:
                 self._set(stage=st)
         elif line.startswith("task: done"):
             self._set("done", "return")
+        elif line.startswith("task: failed plan refused"):   # sim only: the conductor retries refused plans (5 in a row fail), as in Real
+            pass
         elif line.startswith("task: failed"):
             self._set("failed", error=line[12:].strip() or "failed")
         elif line.startswith("task: retry"):
