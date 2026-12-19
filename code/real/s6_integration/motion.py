@@ -25,6 +25,10 @@ AIM_AZIMUTH = 0.35        # the waist is turned so the target sits this far to t
 YAW_RANGE = (-1.9, 1.9)   # waist yaw used [rad]
 LEANS = (0.0, 0.15, 0.3, 0.4)   # forward leans (waist pitch) tried in this order [rad]
 HAND_OPEN, HAND_CLOSED = 1.0, 0.0
+# Postures the arm can pass through when the straight way is blocked (zero is upper arm down, forearm forward):
+# arm out to the side, out to the side with the forearm up, forearm up in front, arm forward and up.
+VIA = ([0.2, 1.2, 0.0, 1.4, 0.0, 0.0, 0.0], [0.2, 1.2, 0.0, -0.9, 0.0, 0.0, 0.0], [0.2, 0.25, 0.0, -0.9, 0.0, 0.0, 0.0],
+       [-1.35, 0.57, -0.55, 1.0, 0.57, 0.19, -1.51])
 # Carry posture: the tool in the torso frame (waist at 0), high enough to pass over the box flaps.
 CARRY_TCP = np.array([0.29, 0.21, 0.42])
 CARRY_APPROACH = np.array([0.8, 0.0, -0.6])
@@ -214,6 +218,39 @@ class Planner:
         self.check_path(q7s, waists, hand, payload, skip, what=name)
         return Segment(name, q7s, waists, hand)
 
+    def route(self, qa, qb, waist, hand, payload=None, skip_first=(), name="move"):
+        """Joint moves from qa to qb: straight if that is clear, else by way of the postures in VIA (fewest moves first).
+
+        skip_first: cuboids left out of the check for the first move only (what the arm already touches at qa).
+        """
+        nodes = [np.asarray(qa, float)] + [np.asarray(v, float) for v in VIA] + [np.asarray(qb, float)]
+        goal = len(nodes) - 1
+        prev, frontier, edges = {0: None}, [0], {}
+        while frontier and goal not in prev:
+            nxt = []
+            for i in frontier:
+                for j in ([goal] + list(range(1, goal))):
+                    if j in prev:
+                        continue
+                    try:
+                        edges[(i, j)] = self.joints(nodes[i], nodes[j], waist, hand, payload, skip_first if i == 0 else (), name)
+                    except Rejected:
+                        continue
+                    prev[j] = i
+                    nxt.append(j)
+                    if j == goal:
+                        break
+                if goal in prev:
+                    break
+            frontier = nxt
+        if goal not in prev:
+            raise Rejected(f"{name}: no clear way, also not by way of the standard postures")
+        path, j = [], goal
+        while prev[j] is not None:
+            path.append(edges[(prev[j], j)])
+            j = prev[j]
+        return path[::-1]
+
     def line(self, q7, T0, T1, waist, hand, payload=None, skip=(), name="line", free_roll=False):
         """Straight tool move from pose T0 to T1 (same orientation), starting at arm angles q7."""
         dist = np.linalg.norm(T1[:3, 3] - T0[:3, 3])
@@ -297,26 +334,32 @@ class Planner:
     def _place(self, box, waist_now, payload, drop, lean):
         length = payload[0] if payload else 0.05
         waist = np.array([self.aim(box.center), lean])
-        z_over = box.rim_z + OVER_RIM + length
-        T_over = tool_pose([box.center[0], box.center[1], z_over], [0.0, 0.0, -1.0])
-        T_low = T_over.copy()
-        T_low[2, 3] = max(box.rim_z + drop + min(length, 0.10), box.rim_z + 0.02)
         segs = [self.turn(self.carry, waist_now, waist, HAND_CLOSED, payload, name="turn to box")]
-        q_over, last = None, None
         heading = waist[0] + AIM_AZIMUTH
-        for tilt in (0.0, 0.3, 0.6, 0.9):      # straight down first, then leaning forward
-            ax = np.array([np.sin(tilt) * np.cos(heading), np.sin(tilt) * np.sin(heading), -np.cos(tilt)])
-            T_over[:3, :3] = tool_pose([0, 0, 0], ax)[:3, :3]
-            T_low[:3, :3] = T_over[:3, :3]
-            try:
-                q_over = self.solve(T_over, waist, self.carry, "over the box", free_roll=True)
-                move = self.joints(self.carry, q_over, waist, HAND_CLOSED, payload, name="over the box")
-                low = self.line(q_over, T_over, T_low, waist, HAND_CLOSED, payload, name="lower", free_roll=True)
+        towards = -np.asarray(box.center, float) / max(np.linalg.norm(box.center), 1e-6)   # from the box to the robot
+        room = max(0.0, min(box.size) / 2 - 0.04)       # the release point may sit this far off the middle of the opening
+        found, last = None, None
+        for shift in sorted({0.0, min(0.03, room), room}):
+            xy = np.asarray(box.center, float) + towards * shift
+            for tilt in (0.0, 0.3, 0.6, 0.9, 1.2):      # straight down first, then leaning forward more and more
+                ax = np.array([np.sin(tilt) * np.cos(heading), np.sin(tilt) * np.sin(heading), -np.cos(tilt)])
+                reach = length * np.cos(tilt)           # how far the held item hangs below the tool
+                T_over = tool_pose([xy[0], xy[1], box.rim_z + OVER_RIM + reach], ax)
+                T_low = T_over.copy()
+                T_low[2, 3] = max(box.rim_z + drop + min(reach, 0.10), box.rim_z + 0.02)
+                try:
+                    q_over = self.solve(T_over, waist, self.carry, "over the box", free_roll=True)
+                    move = self.joints(self.carry, q_over, waist, HAND_CLOSED, payload, name="over the box")
+                    low = self.line(q_over, T_over, T_low, waist, HAND_CLOSED, payload, name="lower", free_roll=True)
+                    found = (q_over, move, low)
+                    break
+                except Rejected as e:
+                    last = e
+            if found:
                 break
-            except Rejected as e:
-                q_over, last = None, e
-        if q_over is None:
+        if not found:
             raise Rejected(f"place: {last}")
+        q_over, move, low = found
         segs += [move, low, Segment("release", low.q7[-1][None], waist[None], HAND_OPEN, pause=0.6)]
         segs += [self.joints(low.q7[-1], q_over, waist, HAND_OPEN, name="raise"), self.joints(q_over, self.carry, waist, HAND_OPEN, name="to carry")]
         return segs, waist

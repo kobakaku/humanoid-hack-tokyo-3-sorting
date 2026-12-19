@@ -29,7 +29,8 @@ BOX_MERGE = 0.08          # two sightings of a box closer than this are the same
 EMPTY_GAP = 0.004         # fingers closed tighter than this hold nothing [m]
 PILE_DROP = 0.012         # ... unless the pile under the grasp went down by this much [m]
 TRIES = 4                 # grasps tried for one order
-START_POSE = np.array([-1.35, 0.57, -0.55, 1.0, 0.57, 0.19, -1.51])   # arm forward and up: a safe way from hanging to carry
+SURE = 0.8                # an item's kind is trusted from this score on
+START_POSE = np.array([-1.35, 0.57, -0.55, 1.0, 0.57, 0.19, -1.51])   # arm forward and up (the replay starts here)
 
 
 class Sorter:
@@ -53,7 +54,7 @@ class Sorter:
         self.q7, self.waist = segments[-1].q7[-1].copy(), segments[-1].waist[-1].copy()
 
     def to_carry(self, go):
-        """From wherever the arm is to the carry posture, by way of START_POSE if the direct way is blocked.
+        """From wherever the arm is to the carry posture (motion.Planner.route finds a clear way).
 
         The arm may start touching the model of the robot's own legs (it hangs beside the thigh when Unitree holds it):
         whatever it touches at the start is left out of the check for the first move only.
@@ -68,11 +69,7 @@ class Sorter:
                 touching.append(c.name)
         if touching:
             self.log(f"  the arm starts next to: {', '.join(touching)}")
-        try:
-            segs = [P.joints(self.q7, P.carry, self.waist, motion.HAND_OPEN, skip=tuple(touching), name="to carry")]
-        except motion.Rejected:
-            segs = [P.joints(self.q7, START_POSE, self.waist, motion.HAND_OPEN, skip=tuple(touching), name="arm forward"),
-                    P.joints(START_POSE, P.carry, self.waist, motion.HAND_OPEN, name="to carry")]
+        segs = P.route(self.q7, P.carry, self.waist, motion.HAND_OPEN, skip_first=tuple(touching), name="to carry")
         self._play(segs, go)
 
     def face(self, yaw, go, hand=motion.HAND_OPEN, payload=None, name="turn"):
@@ -124,6 +121,7 @@ class Sorter:
             frame, items = self.look(go)
             basket = self.scene.basket
             grasps = grasping.find_grasps(frame, basket, items, kind)
+            grasps.sort(key=lambda g: g.item is None or g.item.score < SURE)   # items whose kind is doubtful come last
             payload = grasping.PAYLOAD[kind]
             top = max(basket.rim_z, max((i.top_z for i in items), default=basket.rim_z))
             plan, why = None, "no place to grip"
@@ -164,10 +162,17 @@ class Sorter:
         if box is None:
             raise motion.Rejected(f"box {number} has not been seen")
         segs, _ = self.planner.place(box, self.waist, payload)
+        if go:
+            gap = self.robot.hand_gap()
+            if gap is not None and gap < EMPTY_GAP / 2:
+                raise motion.Rejected("the item was lost on the way")
         self.log(f"place in box {number} at {box.center.round(3)}")
         self._play(segs, go)
 
     def run(self, orders, go):
+        # The basket is measured before the arm moves at all: it stands right in front of the hand.
+        if abs(self.waist[0] - self.basket_yaw) < 0.05:
+            self.look(go)
         self.to_carry(go)
         self.survey(go)
         done = 0

@@ -35,9 +35,10 @@ PRODUCT_NAMES = {
     "bag": ("ポテトチップス", "potato chips", "chips", "bag"),
     "caramel": ("ミルクキャラメル", "キャラメル", "milk caramel", "caramel"),
 }
-PRODUCT_LOOKS = ("can = a Pringles tube (a cylinder with a round lid), "
-                 "bag = a small yellow bag of potato chips, "
-                 "caramel = a small flat yellow box of Morinaga milk caramel")
+PRODUCT_LOOKS = ("can = a Pringles potato-crisp tube: a cylinder about 12 cm long with a round plastic lid, "
+                 "often green or red with a moustached face logo; "
+                 "bag = a small pillow-shaped bag of potato chips: yellow, shiny, crinkled film with sealed ends, about 16 x 21 cm; "
+                 "caramel = a small rigid flat cardboard box of Morinaga milk caramel: yellow-orange, about 9 x 4.5 x 2 cm")
 
 
 # ---------- vision LLM ----------
@@ -277,41 +278,49 @@ def read_box_numbers(frame, boxes):
 
 # ---------- the product of each item ----------
 
-def _crop(rgb, mask, pad=0.25, side=160):
-    """The part of the picture around a mask, with the rest of the picture dimmed so that the item stands out."""
+def _crop(rgb, mask, pad=0.6, side=256):
+    """The picture around a mask with the mask's outline drawn in magenta, so that the model sees the item in its
+    surroundings and still knows which one is meant."""
     v, u = np.nonzero(mask)
     h, w = mask.shape
-    dv, du = (v.max() - v.min()) * pad + 4, (u.max() - u.min()) * pad + 4
+    dv, du = (v.max() - v.min()) * pad + 12, (u.max() - u.min()) * pad + 12
     v0, v1 = int(max(0, v.min() - dv)), int(min(h, v.max() + dv + 1))
     u0, u1 = int(max(0, u.min() - du)), int(min(w, u.max() + du + 1))
-    crop = rgb[v0:v1, u0:u1].copy()
-    crop[~mask[v0:v1, u0:u1]] //= 3
-    s = side / max(crop.shape[:2])
-    return cv2.resize(crop, (max(1, round(crop.shape[1] * s)), max(1, round(crop.shape[0] * s))), interpolation=cv2.INTER_AREA)
+    s = side / max(v1 - v0, u1 - u0)
+    crop = cv2.resize(rgb[v0:v1, u0:u1], None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC)
+    m = cv2.resize(mask[v0:v1, u0:u1].astype(np.uint8), (crop.shape[1], crop.shape[0]), interpolation=cv2.INTER_NEAREST)
+    cv2.drawContours(crop, cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0], -1, (255, 0, 255), 2)
+    return crop
 
 
 def _kind_by_look(rgb, item):
-    """(kind, score) from colour and size alone. A guess: the can is the only product that is not yellow,
-    and the caramel box is the only yellow thing shorter than about 11 cm."""
+    """(kind, score) from colour and size alone. The can is the only product with a green body or a red lid;
+    the bag and the caramel box are both yellow, and only the length of the patch tells them apart, which is
+    weak when the patch is a part of an item."""
     if item.mask is None or not item.mask.any():
         return None, 0.0
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)[item.mask]
     vivid = hsv[(hsv[:, 1] > 80) & (hsv[:, 2] > 60)]
     if len(vivid) < 0.2 * len(hsv):
         return None, 0.0
-    yellow = ((vivid[:, 0] >= 18) & (vivid[:, 0] <= 38)).mean()   # OpenCV hue: yellow is about 30
+    hue = vivid[:, 0]                                             # OpenCV hue: red 0 / 180, yellow 30, green 60
+    green, red = ((hue >= 40) & (hue <= 90)).mean(), ((hue <= 6) | (hue >= 172)).mean()
+    if green > 0.3 or red > 0.4:
+        return "can", 0.7
     xy = item.points[:, :2] - item.points[:, :2].mean(0)
     length = 4.0 * np.sqrt(np.linalg.eigvalsh(np.cov(xy.T))[-1]) if len(xy) > 10 else 0.0   # ~ full length of the long side
-    if yellow < 0.35:
-        return "can", 0.6
     if length and length < 0.11:
-        return "caramel", 0.5
+        return "caramel", 0.4
     return "bag", 0.6 if length > 0.13 else 0.4
 
 
-def classify_items(rgb, items, batch=10):
-    """[(kind, score)] for each item, in order. The LLM names the product from a crop of each item; without it,
-    or where its answer is not usable, colour and size give a weaker guess."""
+def classify_items(rgb, items, batch=12):
+    """[(kind, score)] for each item, in order.
+
+    Colour decides the can (green body, red lid). For the rest the LLM names the product from a crop with the
+    item outlined; without the LLM, or where its answer is not usable, the length of the patch gives a weaker
+    guess. The score is high only where the LLM and the look agree.
+    """
     out = [_kind_by_look(rgb, it) for it in items]
     seen = [i for i, it in enumerate(items) if it.mask is not None and it.mask.any()]
     if not vlm_ready():
@@ -319,16 +328,24 @@ def classify_items(rgb, items, batch=10):
     for k in range(0, len(seen), batch):
         part = seen[k:k + batch]
         a = ask([_crop(rgb, items[i].mask) for i in part],
-                f"Each of the {len(part)} pictures shows one product from a shopping basket, with its surroundings dimmed. "
-                f"Products: {PRODUCT_LOOKS}. "
+                f"Each of the {len(part)} pictures shows part of a shopping basket; one product, or a visible part of it, "
+                f"is outlined in magenta. Name the outlined product. Products: {PRODUCT_LOOKS}. "
                 'Give {"kinds": [...]} with "can", "bag", "caramel" or null per picture, in order.', max_tokens=300)
         kinds = a.get("kinds") if a else None
         if not isinstance(kinds, list) or len(kinds) != len(part):
             continue
         for i, k_ in zip(part, kinds):
-            kind = _kind(k_)
-            if kind:
-                out[i] = (kind, 0.95 if kind == out[i][0] else 0.8)
+            kind, look = _kind(k_), out[i][0]
+            if kind is None:
+                continue
+            if kind == look:
+                out[i] = (kind, 0.95)
+            elif look == "can":                    # a green or red patch that the model calls something else
+                out[i] = ("can", 0.6)
+            elif kind == "can":                    # a yellow patch that the model calls a can
+                out[i] = (kind, 0.5)
+            else:
+                out[i] = (kind, 0.8)
     return out
 
 
