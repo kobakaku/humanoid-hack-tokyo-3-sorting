@@ -127,6 +127,11 @@ class RealG1(Robot):
     def q(self):
         return self.sender.measured_q(range(29))
 
+    def imu_rpy(self):
+        """Roll, pitch, yaw of the pelvis IMU [rad] from rt/lowstate, or None."""
+        msg = getattr(self.sender, "_state_msg", None)
+        return None if msg is None else np.array(msg.imu_state.rpy, float)
+
     def frame(self):
         rgb, depth, K, stamp = self.camera.read()
         q = self.q()

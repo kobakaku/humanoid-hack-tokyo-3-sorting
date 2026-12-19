@@ -453,12 +453,27 @@ class Sorter:
         return h0 is not None and h1 is not None and h0 - h1 > PILE_DROP
 
     def _stance(self, frame):
-        """Where the robot stands, from the floor seen in this frame: pelvis height and how level the camera model is."""
+        """Where the robot stands, from the floor seen in this frame: pelvis height, and whether the camera model holds.
+
+        The floor normal seen through the camera model is compared with "up" from the pelvis IMU, when the robot has one:
+        the pelvis itself may lean a few degrees under balance control without anything being wrong. Without an IMU
+        the floor normal is compared with the base z axis.
+        """
         floor = geometry.find_floor(frame)
-        if floor.count:
-            self.log(f"  floor: pelvis {-floor.z:.3f} m above it, tilt {np.degrees(floor.tilt):.1f} deg")
-            if np.degrees(floor.tilt) > MAX_TILT:
-                raise motion.Rejected(f"the floor looks tilted by {np.degrees(floor.tilt):.1f} deg: the camera pose is not what the joint angles say")
+        if not floor.count:
+            return floor
+        rpy = self.robot.imu_rpy() if hasattr(self.robot, "imu_rpy") else None
+        if rpy is not None:
+            r, p = rpy[0], rpy[1]
+            up = np.array([-np.sin(p), np.sin(r) * np.cos(p), np.cos(r) * np.cos(p)])     # gravity up, in the pelvis frame
+            off = float(np.degrees(np.arccos(np.clip(floor.normal @ up, -1, 1))))
+            lean = float(np.degrees(np.arccos(np.clip(up[2], -1, 1))))
+            self.log(f"  floor: pelvis {-floor.z:.3f} m above it, pelvis lean {lean:.1f} deg, camera model off by {off:.1f} deg")
+        else:
+            off = float(np.degrees(floor.tilt))
+            self.log(f"  floor: pelvis {-floor.z:.3f} m above it, tilt {off:.1f} deg")
+        if off > MAX_TILT:
+            raise motion.Rejected(f"the floor looks tilted by {off:.1f} deg against the pelvis: the camera pose is not what the joint angles say")
         return floor
 
     def _known_box(self, number):
