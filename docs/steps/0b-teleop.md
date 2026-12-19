@@ -54,8 +54,24 @@ cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/
 .conda-teleop/bin/python code/real/s0b_teleop/poses/goto_pose.py init --arms both --speed 0.3  # move
 ```
 
-- While the weight ramps up over 2 s the arm holds where it is. Then the joints move in a straight line (default 0.5 rad/s; the joint with the farthest to go sets the time) and the pose is held. Enter or Ctrl-C ramps the weight back to 0 over 2 s
+- While the weight ramps up over 2 s the arm holds where it is. Then the joints move in a straight line (default 0.5 rad/s; the joint with the farthest to go sets the time) and the pose is held
+- Enter goes back the same way to the starting pose, then ramps the weight to 0 over 2 s (`--no-return`: ramp down right there). Ctrl-C ramps down right where the arm is, at any time
 - `--arms left|right|both` (default left). The other arm and the waist hold where they were at the start. `--no-hand` leaves the gripper alone
 - `saved/init.json` is the initial pose: the left arm raised forward (`left_raised_1713`) with the right arm from `right_moved_1723`
 - In Regular mode (mode_machine 5) the arm stayed where it was after the weight went back to 0
-- Checked on the real G1 (2026-12-19): web teleop moves the left and the right arm. `goto_pose.py` reached all 14 joints within 0.02 rad of the saved values
+### To the initial pose (around the box in front, from the side)
+
+`make_path.py init` makes a path from the current arm to the initial pose and writes `saved/path_init.json` (read only, sends nothing). The left hand rises and goes out to the left, then swings in around the shoulder from the side into the initial pose. The right arm moves to the initial pose's right arm in a straight joint line over the same time. `goto_pose.py path_init` runs the path (both arms, as the path says, unless `--arms` is given). Enter goes back the same way before releasing.
+
+```bash
+cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/lib
+.conda-teleop/bin/python code/real/s0b_teleop/poses/make_path.py init                          # make the path (again after the arm moved)
+.conda-teleop/bin/python code/real/s0b_teleop/poses/render_path.py path_init --out /tmp/path_init.mp4  # watch it in MuJoCo
+.conda-teleop/bin/python code/real/s0b_teleop/poses/goto_pose.py path_init --speed 0.3          # move (about 12 s)
+```
+
+- `--side 60` (default) is the swing angle and `--top 0.05` the first rise height (m above the pelvis). `--side 0`: straight up, then a straight line forward. `--right hold`: leave the right arm
+- Each point's hand position is solved by damped least squares IK on the 7 left-arm joints. End error 0.1 mm, up to 1.8 cm off the path on the way, at most 0.28 rad joint change between points (2026-12-19, from the arms down). The elbow can differ from the saved joints by about 0.1 rad
+- Run on the real G1 (2026-12-19)
+
+ moves the left and the right arm. `goto_pose.py` reached all 14 joints within 0.02 rad of the saved values

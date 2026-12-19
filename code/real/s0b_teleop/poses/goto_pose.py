@@ -1,15 +1,16 @@
-"""Move the G1 arm to a pose saved by save_pose.py, over rt/arm_sdk, and hold it.
+"""Move the G1 arm through poses saved by save_pose.py, over rt/arm_sdk, and hold the last one.
 
-  goto_pose.py <name>             # left arm (and the left Dex1-1) to saved/<name>.json
-  goto_pose.py <name> --dry-run   # print the plan, send nothing
-  goto_pose.py <name> --arms both # both arms
+  goto_pose.py <name>                     # left arm (and the left Dex1-1) to saved/<name>.json; a make_path.py path: the arms it names
+  goto_pose.py <name> --dry-run           # print the plan, send nothing
+  goto_pose.py <name> --arms both         # both arms
+  goto_pose.py arms_up init --arms both   # via arms_up, then to init (waypoints, in order)
 
-The weight ramps 0 -> 1 holding the current arm (no motion), then the arm moves in a straight line in
-joint space at --speed rad/s (the joint that has farthest to go sets the time). The pose is held until
-Enter or Ctrl-C; then the weight ramps 1 -> 0 and Unitree's own arm control takes over again
-(the arm goes back to where Unitree's controller puts it).
-Only the arm(s) chosen by --arms move; the other arm and the waist are held where they are at the start.
-Do not run together with web_teleop.py, xr_teleoperate or hand.py: they send on the same topics.
+The weight ramps 0 -> 1 holding the current arm (no motion). Then the arm goes to each pose in turn,
+each leg a straight line in joint space at --speed rad/s (the joint that has farthest to go sets its time).
+The last pose is held until Enter or Ctrl-C. Enter first goes back the same way (every leg in reverse, so a
+make_path.py path is retraced) to where the arm was at the start, then the weight ramps 1 -> 0 and Unitree's own
+arm control takes over again from there (--no-return: ramp down at once). Ctrl-C at any time ramps down at once.
+Only the arm(s) chosen by --arms move; the other arm and the waist are held where they are at the start. Do not run together with web_teleop.py, xr_teleoperate or hand.py: they send on the same topics.
 """
 import argparse
 import json
@@ -28,51 +29,72 @@ LEFT = slice(0, 7)    # motor 15-21 inside ARM_IDS (15-28)
 RIGHT = slice(7, 14)  # motor 22-28
 
 
+def load(name):
+    """A saved pose, or the points of a path from make_path.py (each point becomes one leg)."""
+    path = Path(name) if name.endswith(".json") else HERE / "saved" / f"{name}.json"
+    pose = json.load(open(path))
+    if "path" not in pose:
+        return [pose]
+    n = len(pose["path"])
+    return [dict(pose, q=q, name=f"{pose['name']}[{k + 1}/{n}]", point=True) for k, q in enumerate(pose["path"])]
+
+
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("pose", help="name in saved/ (or a path to a json) written by save_pose.py")
-    p.add_argument("--arms", choices=["left", "right", "both"], default="left")
+    p.add_argument("poses", nargs="+", help="names in saved/ (or paths to json) written by save_pose.py, visited in order")
+    p.add_argument("--arms", choices=["left", "right", "both"], default=None, help="default: the path json's arms (make_path.py), else left")
     p.add_argument("--speed", type=float, default=0.5, help="max joint speed, rad/s")
     p.add_argument("--no-hand", action="store_true", help="leave the Dex1-1 alone")
     p.add_argument("--iface", default="enP2p1s0")
     p.add_argument("--hz", type=float, default=50.0)
+    p.add_argument("--no-return", action="store_true", help="on Enter, release at the pose instead of going back the same way first")
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
 
-    path = Path(args.pose) if args.pose.endswith(".json") else HERE / "saved" / f"{args.pose}.json"
-    pose = json.load(open(path))
-    target_all = np.array([pose["q"][i] for i in ARM_IDS])
+    poses = [p for n in args.poses for p in load(n)]
+    if args.arms is None:
+        args.arms = poses[0].get("arms", "left")
+        print(f"arms: {args.arms}")
 
     s = ArmSdkSender(iface=args.iface, ramp_time=2.0, hand_side="left")
     if not s.wait_state(3.0):
         sys.exit("no rt/lowstate: is the G1 LAN up?")
     time.sleep(0.5)
     start = s.measured_q(ARM_IDS)
-    target = start.copy()
-    if args.arms in ("left", "both"):
-        target[LEFT] = target_all[LEFT]
-    if args.arms in ("right", "both"):
-        target[RIGHT] = target_all[RIGHT]
-    hand_target = None if args.no_hand else pose.get("dex1_left_q")
     hand_now = s.measured_hand()
 
-    dist = np.abs(target - start)
-    duration = max(float(dist.max()) / args.speed, 0.5)
-    print(f"pose {pose['name']} saved {pose['time']}")
-    print("joint   now     target   diff")
-    for k, mid in enumerate(ARM_IDS):
-        if dist[k] > 1e-3:
-            print(f"  {mid:2d}  {start[k]:+.3f}  {target[k]:+.3f}  {target[k] - start[k]:+.3f}")
-    print(f"largest move {dist.max():.3f} rad -> {duration:.1f} s at {args.speed} rad/s")
-    print(f"Dex1-1 left: now {hand_now}, target {hand_target}")
+    # legs: (from q, to q, from hand, to hand, duration)
+    legs = []
+    q_prev, h_prev = start, hand_now
+    for pose in poses:
+        target_all = np.array([pose["q"][i] for i in ARM_IDS])
+        target = q_prev.copy()
+        if args.arms in ("left", "both"):
+            target[LEFT] = target_all[LEFT]
+        if args.arms in ("right", "both"):
+            target[RIGHT] = target_all[RIGHT]
+        h = h_prev if args.no_hand or pose.get("dex1_left_q") is None else pose["dex1_left_q"]
+        dist = np.abs(target - q_prev)
+        duration = max(float(dist.max()) / args.speed, 0.02 if pose.get("point") else 0.5)
+        legs.append((q_prev, target, h_prev, h, duration))
+        if pose.get("point"):
+            print(f"-> {pose['name']}  largest move {dist.max():.3f} rad, {duration:.2f} s")
+        else:
+            print(f"-> {pose['name']} (saved {pose['time']})")
+            print("   joint   from    to      diff")
+            for k, mid in enumerate(ARM_IDS):
+                if dist[k] > 1e-3:
+                    print(f"     {mid:2d}  {q_prev[k]:+.3f}  {target[k]:+.3f}  {target[k] - q_prev[k]:+.3f}")
+            print(f"   largest move {dist.max():.3f} rad -> {duration:.1f} s at {args.speed} rad/s; Dex1-1 left {h_prev} -> {h}")
+        q_prev, h_prev = target, h
     if args.dry_run:
         return
 
     period = 1.0 / args.hz
-    last = {"q": start, "h": hand_now}
+    last = {"q": start}
 
     def send(q, h):
-        last["q"], last["h"] = q, h
+        last["q"] = q
         s.update(q, h)
 
     try:
@@ -81,23 +103,37 @@ def main():
         while s.mode != "engaged":
             send(start, hand_now)
             time.sleep(period)
-        print("engaged; moving")
-        t0 = time.monotonic()
-        while True:
-            a = min(1.0, (time.monotonic() - t0) / duration)
-            q = start + a * (target - start)
-            h = None if hand_now is None or hand_target is None else hand_now + a * (hand_target - hand_now)
-            send(q, h)
-            if a >= 1.0:
-                break
-            time.sleep(period)
+        for (q0, q1, h0, h1, duration), pose in zip(legs, poses):
+            if not pose.get("point") or pose["name"].endswith("[1/" + pose["name"].split("/")[-1]):
+                print(f"engaged; moving to {pose['name']}")
+            t0 = time.monotonic()
+            while True:
+                a = min(1.0, (time.monotonic() - t0) / duration)
+                h = None if h0 is None or h1 is None else h0 + a * (h1 - h0)
+                send(q0 + a * (q1 - q0), h)
+                if a >= 1.0:
+                    break
+                time.sleep(period)
 
-        print("at the pose; holding. Press Enter (or Ctrl-C) to release.")
+        q_end, h_end = legs[-1][1], legs[-1][3]
+        print("at the pose; holding. Press Enter to go back the same way and release (Ctrl-C: release here).")
         done = threading.Event()
         threading.Thread(target=lambda: (sys.stdin.readline(), done.set()), daemon=True).start()
         while not done.is_set():
-            send(target, hand_target)
+            send(q_end, h_end)
             time.sleep(period)
+        if not args.no_return:
+            print("returning the same way")
+            for q0, q1, h0, h1, duration in reversed(legs):
+                t0 = time.monotonic()
+                while True:
+                    a = min(1.0, (time.monotonic() - t0) / duration)
+                    h = None if h0 is None or h1 is None else h1 + a * (h0 - h1)
+                    send(q1 + a * (q0 - q1), h)
+                    if a >= 1.0:
+                        break
+                    time.sleep(period)
+            print("back at the start")
     except KeyboardInterrupt:
         pass
     finally:
@@ -107,6 +143,7 @@ def main():
             s.update(last["q"])
             time.sleep(period)
         print("released (weight 0)")
+
 
 if __name__ == "__main__":
     main()
