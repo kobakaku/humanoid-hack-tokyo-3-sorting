@@ -62,7 +62,12 @@ ITEM_INSET = 0.02                # points closer than this to the opening edge b
 ITEM_ABOVE_RIM = 0.20            # items do not stick out above the rim more than this [m]
 DEPTH_STEP = 0.012               # a depth range this large within 5 pixels separates two items [m]
 SMOOTH_JOIN = 0.004              # two parts that meet with less depth difference than this are one surface [m]
+BOX_FACE_FLAT = 0.004            # a face of a caramel box is this flat as the camera sees it [m]
+BOX_FACES = (((0.065, 0.11), (0.035, 0.06)), ((0.065, 0.11), (0.016, 0.032)), ((0.035, 0.06), (0.016, 0.032)))   # its faces seen whole or nearly, with the depth's spill [m]
+BOX_FACE_STEP = 0.8              # and at least this share of its outline is a step of 1 cm or more
+BOX_FACE_RMS = 0.003             # and its points lie this close to one plane (the depth's own noise at 0.5 m is 1 to 2 mm) [m]
 CARAMEL_FLAT = 0.004             # the top of a caramel box is this flat as the camera sees it [m]
+PRINTED_VAL = 235                # printed card (the caramel box) is brighter than this; no cardboard is
 JOIN_SHARE = 0.25                # two patches of one colour are one item when they share this much of the smaller one's border
 MIN_CORE_PX = 120                # smallest patch of one colour that starts an item [pixels]
 MIN_ITEM_PX = 300                # smallest item that is reported [pixels]
@@ -767,7 +772,8 @@ def find_basket(frame, previous=None, floor=None, robot=None, size=None):
 # ---------- the items ----------
 
 def _colour_classes(rgb):
-    """Per pixel: 1 yellow, 2 green, 3 red, 0 anything else (white print, shadow, the basket)."""
+    """Per pixel: 1 yellow (also the orange of the caramel box), 2 green, 3 red, 0 anything else (white print,
+    shadow, the basket, cardboard)."""
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
     hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
     cls = np.zeros(hue.shape, np.uint8)
@@ -780,10 +786,10 @@ def _colour_classes(rgb):
 
 def _cardboard(rgb):
     """Pixels with the colour of plain cardboard (the walls of a carton): a dull orange, or a dark one in shadow.
-    The printed orange of a product is both strong and bright."""
+    Printed card (the caramel box) is brighter than any cardboard."""
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
     hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
-    return (hue >= 4) & (hue < 20) & (sat > 60) & ((sat < 200) | (val < 150))
+    return (hue >= 4) & (hue < 20) & (sat > 60) & ((sat < 200) | (val < 150)) & (val < PRINTED_VAL)
 
 
 def _depth_edges(depth):
@@ -923,6 +929,75 @@ def _join_smooth(lab, depth, kinds):
     return np.asarray(parent, lab.dtype)[lab]
 
 
+def _cut_box_faces(lab, points, rgb):
+    """Cut the flat faces of caramel boxes out of the patches they were joined to. A face of a box is flat to a
+    few millimetres, has the size of one of the box's faces and ends in a step on most of its outline; a bag
+    lying next to it is crumpled, larger, or goes on without a step. A face that lies level with what is around
+    it is not cut out: a bag taken for a caramel box is worse than a box that is missed. Returns the label picture
+    and the labels that are such faces."""
+    lab = lab.copy()
+    rng = np.random.default_rng(0)
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    d = np.nan_to_num(points[..., 2], nan=-9.0).astype(np.float32)          # height of each pixel's point
+    k7 = np.ones((7, 7), np.uint8)
+    jump = cv2.dilate(d, k7) - cv2.erode(np.where(d > -9.0, d, 9.0).astype(np.float32), k7) > 0.010
+    faces = set()
+    for i in np.unique(lab)[1:]:
+        mask = (lab == i) & np.isfinite(points[..., 2])
+        n = int(mask.sum())
+        if n < 2 * MIN_ITEM_PX:
+            continue
+        v, u = np.nonzero(mask)
+        p = points[v, u].astype(np.float64)
+        free = np.ones(n, bool)
+        for _ in range(3):                                 # up to three faces in one patch
+            idx = np.nonzero(free)[0]
+            if len(idx) < MIN_ITEM_PX:
+                break
+            best = None
+            for _ in range(60):
+                a, b, c = p[rng.choice(idx, 3, replace=False)]
+                nrm = np.cross(b - a, c - a)
+                if np.linalg.norm(nrm) < 1e-6:
+                    continue
+                nrm /= np.linalg.norm(nrm)
+                on = free & (np.abs((p - a) @ nrm) < BOX_FACE_FLAT)
+                if best is None or on.sum() > best[0].sum():
+                    best = (on, nrm, a)
+            if best is None or best[0].sum() < MIN_ITEM_PX // 2:
+                break
+            on, nrm, a = best
+            pic = np.zeros(mask.shape, np.uint8)
+            pic[v[on], u[on]] = 1
+            pic = cv2.morphologyEx(pic, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+            k, cc, stats, _ = cv2.connectedComponentsWithStats(pic)
+            if k < 2:
+                break
+            j = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+            part = cc == j
+            free &= ~part[v, u]
+            q = points[part].astype(np.float64)
+            e1 = np.cross(nrm, [0.0, 0.0, 1.0]) if abs(nrm[2]) < 0.9 else np.cross(nrm, [1.0, 0.0, 0.0])
+            e1 /= np.linalg.norm(e1)
+            e2 = np.cross(nrm, e1)
+            flat = np.stack([(q - a) @ e1, (q - a) @ e2], 1)
+            (_, (w, h), _) = cv2.minAreaRect(flat.astype(np.float32))
+            long, short = max(w, h), min(w, h)
+            fill = len(q) * 1.0 / max(1.0, cv2.contourArea(cv2.convexHull((flat / 0.002).astype(np.float32))))
+            rms = float(np.sqrt(np.mean(((q - q.mean(0)) @ nrm) ** 2)))
+            bright = np.median(hsv[..., 2][part]) > 200
+            fits = any(lo_l <= long <= hi_l and lo_s <= short <= hi_s for (lo_l, hi_l), (lo_s, hi_s) in BOX_FACES)
+            # a box is 22 mm thick, so its top face ends in a step on most of its outline; the panels of a bag go
+            # on into each other without one
+            ring = (cv2.dilate(part.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & ~part
+            stepped = jump[ring].mean() if ring.any() else 0.0
+            if fits and rms < BOX_FACE_RMS and bright and stepped >= BOX_FACE_STEP and part.sum() < 0.85 * (lab == i).sum():
+                new = int(lab.max()) + 1
+                lab[part] = new
+                faces.add(new)
+    return lab, faces
+
+
 def _cut_caramels(lab, hints, points):
     """Give each caramel box that the vision model outlined a patch of its own, whatever patches its print and the
     items around it had joined it to. Its top is flat: the plane through the middle of the outline that holds the
@@ -1040,6 +1115,7 @@ def find_items(frame, basket, hints=None, robot=None):
     reach = ((seen_from_above & (z > basket.floor_z)) | (around & ~within & (z > basket.rim_z - OVERHANG))).reshape(shape) | on_rim
     lab = _fill(_segments(frame, roi | (on_rim & classes), P), frame.depth, ((roi & near) | (reach & vivid)) & ~_cardboard(frame.rgb))
     lab = _join_smooth(lab, frame.depth, _colour_classes(frame.rgb))
+    lab, faces = _cut_box_faces(lab, P, frame.rgb)
     boxes = [h for h in hints or [] if not isinstance(h[1], np.ndarray)]
     lab, hinted = _apply_hints(_cut_caramels(lab, boxes, P), boxes)
     lab, outlined = _apply_outlines(lab, [h for h in hints or [] if isinstance(h[1], np.ndarray)], (roi | reach) & np.isfinite(P[..., 2]))
@@ -1050,7 +1126,7 @@ def find_items(frame, basket, hints=None, robot=None):
         if mask.sum() < MIN_ITEM_PX:
             continue
         pts = P[mask].astype(np.float64)
-        kind, score = (hinted[i], 0.8) if hinted.get(i) else _guess_kind(frame.rgb, mask, pts)
+        kind, score = (hinted[i], 0.8) if hinted.get(i) else ("caramel", 0.6) if i in faces else _guess_kind(frame.rgb, mask, pts)
         cx, cy = _local(pts[:, :2].mean(0), basket.center, basket.yaw)
         outside = abs(cx) > basket.size[0] / 2 or abs(cy) > basket.size[1] / 2
         if outside and i not in hinted and kind != "bag" and kind != "caramel":
