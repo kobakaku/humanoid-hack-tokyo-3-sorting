@@ -34,6 +34,7 @@ EMPTY_GAP = 0.004         # fingers closed tighter than this hold nothing [m]
 PILE_DROP = 0.012         # ... unless the pile under the grasp went down by this much [m]
 TRIES = 4                 # grasps tried for one order
 MOVES = 3                 # other items moved aside for one order
+REACH_TOL = 0.012         # the hand may end this far from a can or caramel grip before closing; further off it is blocked [m]
 SURE = 0.8                # an item's kind is trusted from this score on
 MAX_TILT = 5.0            # the floor may look this tilted before the camera pose is distrusted [deg] (on the gantry the pelvis hangs 2 to 3 deg off level)
 HAND_MISMATCH = 0.04      # the arm may be seen this far from where the joint angles put it [m]
@@ -309,6 +310,15 @@ class Sorter:
                       if not any(np.linalg.norm(g.T_base_tcp[:3, 3] - T[:3, 3]) < 0.025 and abs(g.T_base_tcp[:3, 1] @ T[:3, 1]) > 0.9 for T in missed)]
             grasps.sort(key=lambda g: g.item.score < SURE)          # items whose kind is doubtful come last
             plan, chosen, why = self._plan_first(grasps, kind)
+            if plan is None:                                        # the ordered item must be taken: push between the bags around it
+                deep = [g for g in grasping.find_grasps(frame, self.scene.basket, items, kind, buried=True)
+                        if not any(np.linalg.norm(g.T_base_tcp[:3, 3] - T[:3, 3]) < 0.025 and abs(g.T_base_tcp[:3, 1] @ T[:3, 1]) > 0.9 for T in missed)]
+                deep.sort(key=lambda g: g.item.score < SURE)
+                plan, chosen, why_deep = self._plan_first(deep, kind)
+                if plan is not None:
+                    self.log(f"  {kind}: taking it between the bags around it")
+                else:
+                    why = f"{why}; between the bags: {len(deep)} found, {why_deep}"
             if plan is None:
                 self.log(f"pick {kind}: no grasp that can be reached ({len(grasps)} found; {why})")
                 if moved >= MOVES or not self._move_aside(kind, frame, items, go):
@@ -356,7 +366,17 @@ class Sorter:
         if go and getattr(self.robot, "sees_arm", True):
             self._check_hand()
         lift = next(i for i, s in enumerate(plan) if s.name == "lift") + 1
-        self._play(plan[k:lift], go)
+        close = next(i for i, s in enumerate(plan) if s.name == "close")
+        self._play(plan[k:close], go)
+        if go and kind in ("can", "caramel"):                       # a rigid item gripped off its middle slips out in the lift
+            off = float(np.linalg.norm(self.arm.tcp(self.robot.q())[:3, 3] - tip))
+            if off > REACH_TOL:
+                self.log(f"  the hand stopped {off * 1000:.0f} mm from the grip (something is in the way): backing out without closing")
+                reach = plan[close - 1]
+                self._play([motion.Segment("back out", reach.q7[::-1], reach.waist[::-1], reach.hand)], go)
+                self.to_carry(go)
+                return False, f"hand stopped {off * 1000:.0f} mm off"
+        self._play(plan[close:lift], go)
         if go:                                                      # what is in the hand, seen right after the lift
             seen = self._seen_in_hand()
             gap = self.robot.hand_gap()

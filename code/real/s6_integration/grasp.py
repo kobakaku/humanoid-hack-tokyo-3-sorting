@@ -34,7 +34,9 @@ BOX_MATCH, BOX_GOES_ON = 0.70, 0.35            # a caramel box: this much of its
 BOX_SCORE = 0.55                               # fit minus what speaks against it: real boxes get 0.67 and more, flat bits of bags 0.5 and less
 BOX_TOL = 0.008                                # depth agreement on the box surface (the real camera is noisier than the simulated one) [m]
 NEAR = 110                                     # points used per place looked at
+BAG_DEPTH = 0.025                              # a pinch on a bag holds this much bag above the point between the pads, or counts as shallow [m]
 TOWARDS_LEFT = 0.45                            # largest leftward component of the approach, seen from the waist towards the item
+BURIED_SOFT, BURIED_HITS = 0.045, 0.18           # an ordered item with things around it: the fingers may push this deep into bags, and this share may be in the pile
 MAX_HITS = 0.09                                # share of the gripper points that may be inside the pile (loose items give way)
 ON_SHAPE = 0.006                               # a point this close to the fitted surface belongs to it [m]
 MIN_ON = 250                                   # fewest seen points a fitted shape must explain
@@ -416,7 +418,7 @@ def _rigid_candidates(kind, R, c):
         e1 /= np.linalg.norm(e1)
         e2 = np.cross(u, e1)
         closings = [np.cos(a) * e1 + np.sin(a) * e2 for a in np.linspace(0, np.pi, 12, endpoint=False)]
-        slides = [(u, s) for s in (-0.035, -0.015, 0.0, 0.015, 0.035)]
+        slides = [(u, s) for s in (-0.020, -0.010, 0.0, 0.010, 0.020)]   # the 64 mm pads stay on the 117 mm can
     else:
         closings = [R[:, 1], R[:, 2]]
         slides = [(R[:, 0], s) for s in (-0.025, 0.0, 0.025)]
@@ -458,8 +460,13 @@ def _bag_candidates(points, rng):
             a = np.cos(t) * down + np.sin(t) * across
             if a[2] > -np.cos(MAX_TILT):
                 continue
+            # how far the bag goes on above this point, towards the palm: the pads (32 mm each way) should hold bag over most of their length
+            r = pts - m
+            strip = (np.abs(r @ n) < 0.015) & (np.abs(r @ np.cross(n, a)) < 0.015)
+            above = float(np.percentile(r[strip] @ -a, 95)) if strip.sum() > 5 else 0.0
+            shallow = max(0.0, BAG_DEPTH - above)
             for half in (0.006, 0.016):                     # half the thickness is not known: the seen side to the middle
-                out.append((m - n * half, a, n, 0.4 * float(np.linalg.norm([(q - centre) @ across, (q - centre) @ down]))))
+                out.append((m - n * half, a, n, 0.4 * float(np.linalg.norm([(q - centre) @ across, (q - centre) @ down])) + 2.0 * shallow))
     return out
 
 
@@ -486,7 +493,8 @@ def _squeeze_candidates(points):
 class Pile:
     """Height of everything seen, on a grid, and which item is on top in each cell."""
 
-    def __init__(self, frame, basket, items):
+    def __init__(self, frame, basket, items, touch_soft=TOUCH_SOFT):
+        self.touch_soft = touch_soft
         pts, pix = frame.points()
         r = float(np.linalg.norm(basket.size)) / 2 + 0.12
         self.lo = np.asarray(basket.center) - r
@@ -533,7 +541,7 @@ class Pile:
         below = self.H[ij[..., 0], ij[..., 1]] - P[..., 2]
         own = mine[ij[..., 0], ij[..., 1]]
         soft = self.soft[ij[..., 0], ij[..., 1]]
-        hits = np.where(own, inside(P, below), below > np.where(soft, TOUCH_SOFT, TOUCH))
+        hits = np.where(own, inside(P, below), below > np.where(soft, self.touch_soft, TOUCH))
         under = (below > TOUCH) & own & ~hits
         b = self.basket
         c, s = np.cos(b.yaw), np.sin(b.yaw)
@@ -545,13 +553,18 @@ class Pile:
         return hits.mean(-1), under.mean(-1), wall
 
 
-def find_grasps(frame, basket, items=None, kind=None, limit=40):
-    """Grasps in the basket, best first. kind: only grasps on items of that kind."""
-    pile = Pile(frame, basket, items)
+def find_grasps(frame, basket, items=None, kind=None, limit=40, buried=False):
+    """Grasps in the basket, best first. kind: only grasps on items of that kind.
+
+    buried: for an item that must be taken although bags lie around or on it: the fingers may push further into the bags
+    (never into cans, caramel boxes or the basket), and smaller visible parts count.
+    """
+    pile = Pile(frame, basket, items, BURIED_SOFT if buried else TOUCH_SOFT)
+    max_hits = BURIED_HITS if buried else MAX_HITS
     rng = np.random.default_rng(0)
     found = []
     for index, item in enumerate(items or []):
-        if len(item.points) < 60 or item.kind is None or (kind is not None and item.kind != kind):
+        if len(item.points) < (30 if buried else 60) or item.kind is None or (kind is not None and item.kind != kind):
             continue
         jobs = []                                           # (style, candidates, inside, cells, covered, sure)
         if item.kind in ("can", "caramel"):
@@ -581,7 +594,7 @@ def find_grasps(frame, basket, items=None, kind=None, limit=40):
                 P = tool @ np.swapaxes(Ts[:, :3, :3], 1, 2) + (Ts[:, :3, 3] - Ts[:, :3, 0] * back)[:, None]
                 h, un, wl = pile.check(P, mine, inside)
                 hits, under, wall = np.maximum(hits, h), np.maximum(under, un), wall | wl
-            ok = ~wall & (hits <= (MAX_HITS if style != "squeeze" else 0.10))
+            ok = ~wall & (hits <= (max_hits if style != "squeeze" else max(0.10, max_hits)))
             for g in np.nonzero(ok)[0]:
                 p, a, close, off = cands[g]
                 tilt = float(np.arccos(np.clip(-a[2], -1, 1)))
