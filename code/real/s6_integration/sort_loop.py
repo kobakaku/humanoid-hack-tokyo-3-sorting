@@ -331,13 +331,13 @@ class Sorter:
                 why = str(e).split(" | ")[0]
         return None, None, why
 
-    def _take(self, plan, grasp, frame, kind, n, go):
+    def _take(self, plan, grasp, frame, kind, n, go, any_kind=False):
         """Play a pick. True if the hand holds something of the right width in the carry posture; opens the hand otherwise."""
         if self.recorder is not None:
             self.recorder.start(kind, style=grasp.style, attempt=n)
         held, why = False, "nothing in the hand"
         try:
-            held, why = self._take_once(plan, grasp, frame, kind, n, go)
+            held, why = self._take_once(plan, grasp, frame, kind, n, go, any_kind)
             return held
         except BaseException as e:
             why = f"{type(e).__name__}: {e}"
@@ -346,7 +346,7 @@ class Sorter:
             if self.recorder is not None:
                 self.recorder.stop(held, why)
 
-    def _take_once(self, plan, grasp, frame, kind, n, go):
+    def _take_once(self, plan, grasp, frame, kind, n, go, any_kind=False):
         tip = grasp.T_base_tcp[:3, 3]
         self.log(f"pick {kind} ({grasp.style}): grasp at {tip.round(3)}, try {n}")
         k = next(i for i, s in enumerate(plan) if s.name == "approach") + 1
@@ -361,9 +361,11 @@ class Sorter:
             if seen is not None and seen.holding is False and (gap is None or gap < 0.012):
                 self.log("  nothing in the hand (seen and felt): opening and trying again")
                 self._play([motion.Segment("open", self.q7[None], self.waist[None], motion.HAND_OPEN, pause=0.6)], go)
+                self.to_carry(go)
                 return False, "nothing in the hand (seen)"
-            if seen is not None and seen.holding and seen.kind not in (None, kind) and seen.score >= SURE:
+            if not any_kind and seen is not None and seen.holding and seen.kind not in (None, kind) and seen.score >= SURE:
                 self.log(f"  a {seen.kind} is in the hand, not a {kind}: putting it back")
+                self._play(plan[lift:], go)                         # to the carry posture: places start from there
                 self.let_go(go, grasping.PAYLOAD[seen.kind])
                 return False, f"held a {seen.kind}"
         self._play(plan[lift:], go)
@@ -439,7 +441,7 @@ class Sorter:
         away = lambda p: min([np.linalg.norm(p - g.item.center[:2])] + [np.linalg.norm(p - w) + 0.04 for w in wanted])
         spots = sorted((p for p in spots if away(p) > 0.10), key=lambda p: -away(p))
         self.log(f"  moving a {g.item.kind} aside")
-        if not self._take(plan, g, frame, g.item.kind, 1, go):
+        if not self._take(plan, g, frame, g.item.kind, 1, go, any_kind=True):     # whatever it is, it goes aside
             return True                                             # the pile has changed: look again
         self.let_go(go, grasping.PAYLOAD[g.item.kind], spots)
         return True
