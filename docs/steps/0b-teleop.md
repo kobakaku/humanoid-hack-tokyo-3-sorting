@@ -67,11 +67,11 @@ cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/
 cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/lib
 .conda-teleop/bin/python code/real/s0b_teleop/poses/make_path.py init                          # make the path (again after the arm moved)
 .conda-teleop/bin/python code/real/s0b_teleop/poses/render_path.py path_init --out /tmp/path_init.mp4  # watch it in MuJoCo
-.conda-teleop/bin/python code/real/s0b_teleop/poses/goto_pose.py path_init --speed 0.3          # move (about 15 s)
+.conda-teleop/bin/python code/real/s0b_teleop/poses/goto_pose.py path_init --speed 0.3          # move (about 17 s)
 ```
 
-- `--side 90` (default) is the swing angle and `--top 0.15` (default) the first rise height (m above the pelvis). `--side 0`: straight up, then a straight line forward. `--right hold`: leave the right arm
-- Each point's hand position is solved by damped least squares IK on the 7 left-arm joints. Hand error on the path 0.1 mm, at most 0.20 rad joint change between points (2026-12-19, from the arms down). The elbow can differ from the saved joints by about 0.1 rad
+- `--side 90` (default) is the swing angle and `--top 0.20` (default) the first rise height (m above the pelvis; from 0.25 up the path does not reach the initial pose). `--side 0`: straight up, then a straight line forward. `--right hold`: leave the right arm
+- Each point's hand position is solved by damped least squares IK on the 7 left-arm joints. Hand error on the path 0.1 mm, at most 0.19 rad joint change between points (2026-12-19, from the arms down). The elbow can differ from the saved joints by about 0.1 rad
 - Run on the real G1 (2026-12-19)
 
  moves the left and the right arm. `goto_pose.py` reached all 14 joints within 0.02 rad of the saved values

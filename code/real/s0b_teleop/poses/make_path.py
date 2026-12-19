@@ -8,7 +8,7 @@ for when a box is in front of the robot.
 With --side 0 the left wrist (L_ee of xr_teleoperate's G1_29_ArmIK model; pelvis frame, waist at 0) moves in straight lines:
   1. straight up from where it is now to the height --top (or --lift above the higher of the two hand heights),
   2. in a straight line to the target wrist position (or to above it, then 3. straight down, if --top is higher).
-By default (--side 90 --top 0.15) the hand comes in from the side instead: 1. up and out to the left, to a point --side degrees to the
+By default (--side 90 --top 0.20) the hand comes in from the side instead: 1. up and out to the left, to a point --side degrees to the
 left of the target on a circle around the left shoulder (seen from above, at the target's distance from the
 shoulder), 2. along that circle to the target, its height going from --top to the target's (a sideways swing).
 Each point (every --step m) is solved by damped least squares on the 7 left-arm joints, warm-started from the
@@ -63,7 +63,7 @@ def main():
     p.add_argument("target", help="saved pose name (or json path)")
     p.add_argument("--from-pose", default=None, help="start from a saved pose instead of the current arm")
     p.add_argument("--lift", type=float, default=0.0, help="with --top -1: m above the higher of the start and target wrist heights")
-    p.add_argument("--top", type=float, default=0.15, help="height (m, pelvis frame) to rise to first; overrides --lift")
+    p.add_argument("--top", type=float, default=0.20, help="height (m, pelvis frame) to rise to first; overrides --lift")
     p.add_argument("--up-rot", type=float, default=0.1, help="weight on keeping the hand's orientation while rising")
     p.add_argument("--damping", type=float, default=1e-2, help="IK damping: larger keeps joint changes between points smaller")
     p.add_argument("--pull", type=float, default=0.0, help="how strongly the elbow swivel is drawn to the saved joints on the way across")
