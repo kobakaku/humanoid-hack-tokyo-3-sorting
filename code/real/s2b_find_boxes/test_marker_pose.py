@@ -131,4 +131,4 @@ def test_config_rejects_box_calibration_overlap(tmp_path):
 
 def test_repo_config_loads():
     family, markers, _ = load_config()
-    assert family == "tag36h11" and markers[1] == (1, 0.08)
+    assert family == "DICT_4X4_50" and markers[1] == (1, 0.075)

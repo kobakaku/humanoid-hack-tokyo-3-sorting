@@ -1,17 +1,17 @@
 # Markers read by code/real/s2b_find_boxes/marker_pose.py.
-# size: side of the black square [m], measured on the print (docs/print/README.md).
+# size: side of the black square [m], measured on the print.
 # An ID appears once in the whole file; several IDs may share a box.
 
 # tag16h5, tag25h9, tag36h11, ... (pupil-apriltags) or DICT_4X4_50, DICT_APRILTAG_36h11, ... (cv2.aruco)
-family: tag36h11
+family: DICT_4X4_50   # drop-box sheet, marker ID = box number
 
 boxes:            # marker ID: {box: box number, size: m}
-  1: {box: 1, size: 0.080}
-  2: {box: 2, size: 0.080}
-  3: {box: 3, size: 0.080}
-  4: {box: 4, size: 0.080}
-  5: {box: 5, size: 0.080}
-  6: {box: 6, size: 0.080}
+  1: {box: 1, size: 0.075}
+  2: {box: 2, size: 0.075}
+  3: {box: 3, size: 0.075}
+  4: {box: 4, size: 0.075}
+  5: {box: 5, size: 0.075}
+  6: {box: 6, size: 0.075}
 
 calibration: {}   # marker ID: {size: m}, for the calibration sheet; no ID shared with boxes
 

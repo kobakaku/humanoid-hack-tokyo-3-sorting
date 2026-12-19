@@ -7,7 +7,7 @@
 | **🎯 What it makes possible** | Know where each numbered box is |
 | **📥 Input** | RGB from the head camera |
 | **📤 Output** | The position of each box, by number |
-| **🛠 Uses** | An [AprilTag](https://april.robotics.umich.edu/software/apriltag) on each box (36h11, ID = box number) |
+| **🛠 Uses** | An [ArUco](https://docs.opencv.org/4.x/d5/dae/tutorial_aruco_detection.html) marker on each box (DICT_4X4_50, 75 mm, ID = box number) |
 | **✅ Done when** | All 6 boxes are found every time |
 
 ![boxes found](../images/boxes_found.png)
@@ -26,7 +26,7 @@ In code: `MarkerPoser().detect(rgb, K, depth)` returns a list of `real.types.Mar
 
 Settings are in [`code/real/config/markers.yaml`](../../code/real/config/markers.yaml):
 
-- `family`: `tag36h11` (the printed tags) or an OpenCV ArUco dictionary such as `DICT_4X4_50`
+- `family`: an OpenCV ArUco dictionary such as `DICT_4X4_50` (the printed box markers) or an AprilTag family such as `tag36h11`
 - `boxes`: marker ID → box number and black-square side [m]. Several IDs may share a box; an ID may appear only once
 - `calibration`: IDs on the calibration sheet with their size; they must not be box IDs
 - The size cannot be seen in the image: a wrong size scales the distance by the same factor. With depth, a marker whose depth disagrees with its pose by more than `depth_tolerance` is flagged
