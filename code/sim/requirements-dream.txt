@@ -1,0 +1,3 @@
+-r requirements.txt
+dreamlabs==1.0.67
+dreamlabs-client==1.1.25

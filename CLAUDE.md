@@ -3,8 +3,8 @@
 ## Code
 - Write all comments, docstrings and commit messages in English.
 - Write docs (README and docs/) in both English (name.md) and Japanese (name.ja.md), linked to each other. Images in docs use English text only.
-- Only add what is needed to run on the robot or to calibrate. One-off checks, plots, renders, overnight runners and experiment history stay out of this repo.
-- Layout: `code/real/` is the system that runs on the G1; `docs/` holds the docs. `code/sim/` is a reference simulation kept out of git for now (in .gitignore).
+- Only add what is needed to run on the robot, to calibrate, or to reproduce the shared tabletop simulation. One-off checks, plots, renders, overnight runners and experiment history stay out of this repo.
+- Layout: `code/real/` is the system that runs on the G1; `docs/` holds the docs. `code/sim/` tracks the shared MuJoCo tabletop, its layout, package textures and reach check. Keep generated scenes and renders in `results/`, and other simulation experiments out of Git.
 - Directories in `code/real/` carry the step numbers of `docs/steps/` (`s0a_connect/` ... `s6_integration/`), one directory per step page. Code used by only one step goes in that step's directory. Code used by two or more steps (camera, hand, robot I/O) goes directly in `code/real/` and is imported as `real.<name>` with `code/` on `sys.path`. Nothing else carries stage numbers or experiment names; name things by what they do.
 - `code/real/` never imports `code/sim/` and runs without it. `code/sim/` may import `code/real/` steps to try them. Only `code/sim/` may read simulation ground truth.
 - Steps in `code/real/` pass data only through the types in `code/real/types.py`.
