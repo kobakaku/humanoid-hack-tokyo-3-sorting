@@ -1,0 +1,64 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G1 head camera</title>
+<style>
+  body { margin: 2vw auto; width: min(96vw, 1280px); background: #101417; color: #eee; font: 16px system-ui; }
+  header, footer { display: flex; justify-content: space-between; gap: 1em; margin: 1em 0; }
+  canvas { display: block; width: 100%; background: #202529; }
+  output { color: #ffca75; font-variant-numeric: tabular-nums; }
+  .live { color: #6fe5b4; }
+  footer { color: #bec9d0; font-size: 14px; }
+</style>
+<header><strong>G1 head camera</strong><output>Connecting…</output></header>
+<canvas width="1280" height="480"></canvas>
+<footer><span>Color</span><span>Depth · 0–3 m · black = no depth</span></footer>
+<script>
+const statusLine = document.querySelector('output');
+const ctx = document.querySelector('canvas').getContext('2d');
+let last = '', received = 0, count = 0, since = performance.now(), stale = false;
+
+function offline() {
+  statusLine.className = '';
+  statusLine.textContent = 'Reconnecting · 0 FPS';
+  received = count = 0;
+}
+setInterval(() => {
+  const now = performance.now();
+  if (received && now - received > 1500) offline();
+  if (received) {
+    statusLine.className = stale ? '' : 'live';
+    const fps = Math.round(count * 1000 / (now - since));
+    statusLine.textContent = `${stale ? 'Depth delayed' : 'Live'} · ${fps} FPS`;
+  }
+  since = now;
+  count = 0;
+}, 1000);
+
+// Keep the last good image visible and never queue frames behind a slow connection.
+async function watch() {
+  for (;;) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    try {
+      const response = await fetch('/frame.jpg', {
+        signal: controller.signal, cache: 'no-store', headers: {'X-Last-Frame': last}
+      });
+      if (!response.ok) throw new Error('Camera unavailable');
+      const image = await createImageBitmap(await response.blob());
+      ctx.drawImage(image, 0, 0);
+      image.close();
+      last = response.headers.get('X-Frame');
+      stale = response.headers.get('X-Depth-Stale') === '1';
+      received = performance.now();
+      count++;
+    } catch {
+      offline();
+      await new Promise(resolve => setTimeout(resolve, 500));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+watch();
+</script>
