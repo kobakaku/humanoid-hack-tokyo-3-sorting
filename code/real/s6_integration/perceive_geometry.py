@@ -9,8 +9,8 @@ Numbers on the labels and the final product of each item are read in perceive_vl
   find_boxes(frame)         -> list of Box, one per marker (number = marker ID) or white label (number is None) seen on a box
   find_items(frame, basket) -> list of Item, highest first
   shape_known(frame, item, items) -> whether that item's outline and depth are good enough to grasp by
-  number_in_row(boxes)      -> fills in the numbers of boxes whose label was not read, from two that were
-  expect_box(boxes, number) -> where a box that was not seen should stand, to look there
+  number_in_row(boxes)      -> fills in the number of a box whose label was not read, when only one number is left
+  expect_box(boxes, number) -> where a box that was not seen should stand, when the boxes stand in number order
 
 Sizes and heights are measured in every frame. Heights are taken from the floor seen in the same frame, and what
 a frame hides (the basket bottom under the pile, a box wall outside the picture) comes from what the same frame or
@@ -665,6 +665,28 @@ def _cut_sides(frame, center, yaw, size, rim_z, margin=8):
     return [cut[0:2], cut[2:4]]
 
 
+def _marker_points(frame):
+    """Where the box markers in the picture are: [n, 3] base-frame points of their centres (those with depth)."""
+    out = []
+    for quad in _markers(frame.rgb).values():
+        u, v = np.int32(np.round(quad.mean(0)))
+        z = frame.depth[max(0, v - 2):v + 3, max(0, u - 2):u + 3]
+        z = z[np.isfinite(z) & (z > 0)]
+        if len(z):
+            d = float(np.median(z))
+            cam = np.array([(u - frame.K[0, 2]) * d / frame.K[0, 0], (v - frame.K[1, 2]) * d / frame.K[1, 1], d, 1.0])
+            out.append((frame.T_base_cam @ cam)[:3])
+    return np.array(out).reshape(-1, 3)
+
+
+def _holds_box_marker(markers, center, yaw, size, around=0.06):
+    """True when a box marker is on or inside this opening: boxes carry markers, the basket does not."""
+    if not len(markers):
+        return False
+    lx, ly = _local(markers[:, :2], center, yaw)
+    return bool(((np.abs(lx) < size[0] / 2 + around) & (np.abs(ly) < size[1] / 2 + around)).any())
+
+
 def find_basket(frame, previous=None, floor=None, robot=None, size=None):
     """What the items come in, in front of the robot: a shopping basket or an open carton. None if there is none.
     In this order: the shopping basket of the event, by laying a rim of its known opening (BASKET_OPENING) over the
@@ -678,8 +700,10 @@ def find_basket(frame, previous=None, floor=None, robot=None, size=None):
     of its higher side. The result also carries
       clear_z   the top of standing flaps: the height to stay above when crossing the sides (else rim_z)
       fit       "walls", "size" or "outline": how it was found, the last being the least sure
-      partial   True when a side was out of the picture"""
+      partial   True when a side was out of the picture
+    Something that carries the marker of a box is the row of boxes, not the basket: None."""
     floor = floor or find_floor(frame)
+    markers_in = _marker_points(frame)
     frame = without_robot(white_balance(frame, floor), robot)
     P, vu = frame.points()
     h = floor.height(P)
@@ -710,6 +734,8 @@ def find_basket(frame, previous=None, floor=None, robot=None, size=None):
                       & _through_opening(P, frame.T_base_cam[:3, 3], center, yaw, known, rim_z))
             if inside.sum() > 200:
                 depth = float(np.clip(rim_z - np.percentile(P[inside, 2], 1), depth, BASKET_DEEPEST))
+            if _holds_box_marker(markers_in, center, yaw, known):
+                return None
             basket = Basket(center=center, yaw=yaw, size=np.array(known, float), rim_z=rim_z, floor_z=rim_z - depth)
             basket.clear_z, basket.fit, basket.partial, basket.doubted = rim_z, "size", in_view < 0.9, 0
             return basket
@@ -733,6 +759,8 @@ def find_basket(frame, previous=None, floor=None, robot=None, size=None):
         if found is None:
             return None
     center, yaw, inner, rim_z, clear_z = found
+    if _holds_box_marker(markers_in, center, yaw, inner):
+        return None
     # the bottom: the lowest point seen through the opening well inside it, if any item-free spot shows it
     lx, ly = _local(P[:, :2], center, yaw)
     inside = ((np.abs(lx) < inner[0] / 2 - 0.06) & (np.abs(ly) < inner[1] / 2 - 0.06) & (P[:, 2] < rim_z)
@@ -1361,15 +1389,24 @@ def _row_step(boxes):
     return None
 
 
-def number_in_row(boxes, count=6):
-    """Number the boxes whose label was not read from those whose label was: the boxes of one row stand in the
-    order of their numbers, one step apart. Needs two read numbers in the row; changes `boxes` in place and
-    returns how many numbers it filled in."""
+def number_in_row(boxes, count=6, ordered=False):
+    """Number the boxes whose label was not read; changes `boxes` in place and returns how many numbers it filled in.
+    The boxes need not stand in the order of their numbers, so by default only what cannot be otherwise is filled in:
+    when all `count` boxes are in `boxes` and a single one has no number, it gets the single number left over.
+    `ordered`: the boxes of one row are known to stand in the order of their numbers, one step apart; then an unread
+    box takes its number from two read ones in its row."""
+    used = {b.number for b in boxes if b.number is not None}
+    if not ordered:
+        unread = [b for b in boxes if b.number is None]
+        left = [n for n in range(1, count + 1) if n not in used]
+        if len(boxes) == count and len(unread) == 1 and len(left) == 1:
+            unread[0].number = left[0]
+            return 1
+        return 0
     row = _row_step(boxes)
     if row is None:
         return 0
     first, step = row
-    used = {b.number for b in boxes if b.number is not None}
     filled = 0
     for b in boxes:
         if b.number is not None:
@@ -1384,11 +1421,13 @@ def number_in_row(boxes, count=6):
     return filled
 
 
-def expect_box(boxes, number, per_row=None):
-    """Where the box with this number should stand, worked out from the read boxes: the same row continued, and
-    with `per_row` (boxes in one row) the rows behind it, each one box depth further back. This is not a
-    measurement: turn there, look, and take the box from find_boxes. None if it cannot be worked out."""
-    row = _row_step(boxes)
+def expect_box(boxes, number, per_row=None, ordered=False):
+    """Where the box with this number should stand, worked out from the read boxes; None if it cannot be worked out.
+    Only with `ordered` (the boxes are known to stand in the order of their numbers): the same row continued, and
+    with `per_row` (boxes in one row) the rows behind it, each one box depth further back. Without it a box that was
+    not read can stand anywhere among the others: None. This is not a measurement: turn there, look, and take the box
+    from find_boxes."""
+    row = _row_step(boxes) if ordered else None
     if row is None:
         return None
     first, step = row
