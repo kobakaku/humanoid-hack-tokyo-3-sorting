@@ -61,17 +61,17 @@ cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/
 - Regular（mode_machine 5）では、重みを 0 に戻しても腕はその場に残った
 ### 初期姿勢へ（前の箱をよけて横から回り込む）
 
-`make_path.py init` が、今の腕から初期姿勢までの道を作って `saved/path_init.json` に書く（読むだけ、何も送らない）。左手は上げながら左の外へ出て、肩のまわりを横から回り込んで初期姿勢に入る。右腕は同じ時間で初期姿勢の右腕へ関節を直線で動かす。`goto_pose.py path_init` がその道を動かす（`--arms` を付けなければ道に書いた両腕）。Enter で同じ道を逆に戻ってから離す。
+`make_path.py init` が、今の腕から初期姿勢までの道を作って `saved/path_init.json` に書く（読むだけ、何も送らない）。左手は上げながら体の真横へ出て、肩のまわりを 90 度回り込んで初期姿勢に入る。右腕は同じ時間で初期姿勢の右腕へ関節を直線で動かす。`goto_pose.py path_init` がその道を動かす（`--arms` を付けなければ道に書いた両腕）。Enter で同じ道を逆に戻ってから離す。
 
 ```bash
 cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/lib
 .conda-teleop/bin/python code/real/s0b_teleop/poses/make_path.py init                          # 道を作る（腕を動かしたら作り直す）
 .conda-teleop/bin/python code/real/s0b_teleop/poses/render_path.py path_init --out /tmp/path_init.mp4  # MuJoCo で動画にして見る
-.conda-teleop/bin/python code/real/s0b_teleop/poses/goto_pose.py path_init --speed 0.3          # 動かす（約 12 秒）
+.conda-teleop/bin/python code/real/s0b_teleop/poses/goto_pose.py path_init --speed 0.3          # 動かす（約 15 秒）
 ```
 
-- `--side 60`（既定）が回り込む角度、`--top 0.05` が最初に上げる高さ（骨盤から m）。`--side 0` で「まっすぐ上げてから前へ直線」、`--right hold` で右腕を動かさない
-- 各点の手の位置を左腕 7 関節の減衰付き最小二乗 IK で解く。着いた手の位置のずれ 0.1 mm、途中は道から最大 1.8 cm、点の間で関節が動く量は最大 0.28 rad（2026-12-19、腕を下ろした姿勢から）。ひじの角度は保存した関節と 0.1 rad ほど違うことがある
+- `--side 90`（既定）が回り込む角度、`--top 0.15`（既定）が最初に上げる高さ（骨盤から m）。`--side 0` で「まっすぐ上げてから前へ直線」、`--right hold` で右腕を動かさない
+- 各点の手の位置を左腕 7 関節の減衰付き最小二乗 IK で解く。手の位置のずれは道の上で 0.1 mm、点の間で関節が動く量は最大 0.20 rad（2026-12-19、腕を下ろした姿勢から）。ひじの角度は保存した関節と 0.1 rad ほど違うことがある
 - 実機の G1 で動かした（2026-12-19）
 
 左腕と右腕が動く。`goto_pose.py` で 14 関節とも保存した値から 0.02 rad 以内に着く
