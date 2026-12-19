@@ -1032,6 +1032,11 @@ def main():
     except KeyboardInterrupt:
         print("stopped by Ctrl-C")
         wait_for_person(a)
+    except Exception:                       # anything else (a camera that stops sending, a bug): hold the arm the same way
+        import traceback
+        traceback.print_exc()
+        print("stopped by the error above")
+        wait_for_person(a)
     finally:
         if a.go and not a.replay:
             robot.release()
