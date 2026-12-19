@@ -329,7 +329,7 @@ def _kind_by_look(rgb, item):
 _BOX = re.compile(r'\[\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*"([a-z]+)"')
 
 
-def locate_items(rgb, max_items=14):
+def locate_items(rgb, max_items=10):
     """[(kind, (u0, v0, u1, v1))] for the products the model sees in the picture, boxes in pixels of `rgb`;
     [] without the LLM. The boxes are rough: they say which patches of the picture belong to one product,
     not where its edges are, and the kind is a first reading (classify_items reads it again on the patch)."""
@@ -339,7 +339,7 @@ def locate_items(rgb, max_items=14):
                            f"Products: {PRODUCT_LOOKS}. "
                            'Answer with one line of JSON and nothing else: {"items": [[x1, y1, x2, y2, "bag"], ...]}, '
                            'one entry per product, the last element "can", "bag" or "caramel".', max_tokens=40 + 22 * max_items)
-    out = []
+    out, last = [], None
     # read entry by entry, so that an answer cut off at the token limit still gives its complete entries
     for x0, y0, x1, y1, label in _BOX.findall(text or ""):
         kind = _kind(label)
@@ -347,7 +347,11 @@ def locate_items(rgb, max_items=14):
         u0, u1 = sorted((float(x0) * w / BOX_GRID, float(x1) * w / BOX_GRID))
         v0, v1 = sorted((float(y0) * h / BOX_GRID, float(y1) * h / BOX_GRID))
         box = (round(max(0.0, u0)), round(max(0.0, v0)), round(min(w - 1.0, u1)), round(min(h - 1.0, v1)))
-        if kind is None or box[2] - box[0] < 8 or box[3] - box[1] < 8 or (box[2] - box[0]) * (box[3] - box[1]) > 0.5 * w * h:
+        # a model that has run out of products keeps writing the last box again, moved by a step: same size, same column or row
+        step = last is not None and abs((box[2] - box[0]) - (last[2] - last[0])) <= 3 and abs((box[3] - box[1]) - (last[3] - last[1])) <= 3 \
+            and (abs(box[0] - last[0]) <= 3 or abs(box[1] - last[1]) <= 3)
+        last = box
+        if step or kind is None or box[2] - box[0] < 8 or box[3] - box[1] < 8 or (box[2] - box[0]) * (box[3] - box[1]) > 0.5 * w * h:
             continue
         if any(_overlap(box, b) > 0.8 for _, b in out):          # the same product listed again
             continue

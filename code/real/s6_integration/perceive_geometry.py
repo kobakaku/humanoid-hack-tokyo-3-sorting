@@ -8,6 +8,8 @@ Numbers on the labels and the final product of each item are read in perceive_vl
   find_basket(frame)        -> Basket or None
   find_boxes(frame)         -> list of Box (number is None), one per white label that is seen on a box side
   find_items(frame, basket) -> list of Item, highest first
+  number_in_row(boxes)      -> fills in the numbers of boxes whose label was not read, from two that were
+  expect_box(boxes, number) -> where a box that was not seen should stand, to look there
 
 Sizes and heights are measured in every frame. Heights are taken from the floor seen in the same frame, and what
 a frame hides (the basket bottom under the pile, a box wall outside the picture) comes from what the same frame or
@@ -33,8 +35,11 @@ FLOOR_MIN_SHARE = 0.03           # the floor covers at least this share of the p
 BASKET_HEIGHT = (0.30, 1.20)     # the basket stands on something: its points are between these heights above the floor [m]
 BASKET_AHEAD = (0.05, 1.00)      # and this far in front of the pelvis [m]
 BASKET_SIDE = 0.60               # and within this distance to the left or right [m]
-BASKET_LONG = (0.30, 0.75)       # outer long side of a shopping basket [m]
-BASKET_SHORT = (0.20, 0.55)      # outer short side [m]
+BASKET_LONG = (0.15, 0.75)       # long side of what the items come in: a small carton up to a shopping basket [m]
+BASKET_SHORT = (0.10, 0.55)      # short side [m]
+WALL_UPRIGHT = 0.30              # a surface whose normal has less than this along z is a standing wall
+WALL_MIN_PX = 80                 # a wall is seen on at least this many pixels
+WALL_MEET = 0.04                 # two walls whose ends are this close meet in a corner [m]
 RIM_WIDTH = (0.005, 0.035)       # the rim lip is between these widths; the opening is smaller by it on each side [m]
 BASKET_DEPTH = 0.22              # inside depth used until a frame has shown the bottom [m]
 BASKET_DEEPEST = 0.35            # no hand basket is deeper than this [m]
@@ -209,16 +214,135 @@ def _through_opening(points, cam, center, yaw, size, rim_z, inset=0.0):
     return (np.abs(lx) < size[0] / 2 - inset) & (np.abs(ly) < size[1] / 2 - inset)
 
 
-def find_basket(frame, previous=None, floor=None):
-    """The basket in front of the robot, or None. It is the largest thing of basket size that stands above the
-    floor; its outline is the rectangle around its upper part. A basket that stands tilted gets the height of its
-    higher side. `previous` is the basket of an earlier look: its depth is kept while the pile hides the bottom."""
-    P, _ = frame.points()
-    h = (floor or find_floor(frame)).height(P)
-    P = P[(h > BASKET_HEIGHT[0]) & (h < BASKET_HEIGHT[1]) & (P[:, 0] > BASKET_AHEAD[0]) & (P[:, 0] < BASKET_AHEAD[1])
-          & (np.abs(P[:, 1]) < BASKET_SIDE)]
-    if len(P) < 500:
+def _normals(frame, window=5, step=3):
+    """Base-frame point and unit surface normal (turned towards the camera) of every pixel, from the depth
+    smoothed over `window` pixels. NaN at holes and where the surface breaks within `step` pixels."""
+    d = frame.depth.astype(np.float32)
+    ok = (d > 0.1).astype(np.float32)
+    share = cv2.blur(ok, (window, window))
+    smooth = Frame(rgb=frame.rgb, depth=np.where(share > 0.99, cv2.blur(d * ok, (window, window)) / np.maximum(share, 1e-6), 0),
+                   K=frame.K, T_base_cam=frame.T_base_cam, q=frame.q)
+    P = _point_image(smooth)
+    du, dv = np.full_like(P, np.nan), np.full_like(P, np.nan)
+    du[:, step:-step] = P[:, 2 * step:] - P[:, :-2 * step]
+    dv[step:-step] = P[2 * step:] - P[:-2 * step]
+    n = np.cross(du, dv)
+    length = np.linalg.norm(n, axis=2, keepdims=True)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        n = n / length
+        n[(np.linalg.norm(du, axis=2) > 0.03) | (np.linalg.norm(dv, axis=2) > 0.03)] = np.nan
+        n[((P - frame.T_base_cam[:3, 3]) * n).sum(2) > 0] *= -1
+    return P, n
+
+
+def _walls(along, across, z, facing):
+    """Standing planes among points whose normal is along one axis: where each plane is on that axis, which way
+    it faces (+1 or -1), how far it reaches across (`lo`, `hi`) and in height (`bottom`, `top`), and its points."""
+    out = []
+    for sign in (1, -1):
+        m = facing == sign
+        if m.sum() < WALL_MIN_PX:
+            continue
+        hist, edges = np.histogram(along[m], bins=np.arange(along[m].min() - 0.02, along[m].max() + 0.03, 0.01))
+        hist = np.convolve(hist, [1, 2, 1], "same") / 4.0
+        for i in range(len(hist)):
+            left = hist[i - 1] if i else 0
+            right = hist[i + 1] if i + 1 < len(hist) else 0
+            if hist[i] < max(WALL_MIN_PX / 2, 0.15 * hist.max()) or hist[i] < left or hist[i] <= right:
+                continue
+            k = m & (np.abs(along - (edges[i] + 0.005)) < 0.015)
+            if k.sum() >= WALL_MIN_PX:
+                lo, hi = np.percentile(across[k], [3, 97])
+                out.append(dict(at=float(np.median(along[k])), facing=sign, lo=float(lo), hi=float(hi),
+                                bottom=float(np.percentile(z[k], 3)), top=float(np.percentile(z[k], 97)),
+                                n=int(k.sum()), across=across[k], z=z[k]))
+    return out
+
+
+def _side(walls, guess, outward, lo, hi, top):
+    """Refine one side of the opening found from a corner: the wall on this side, seen from inside or outside,
+    that runs between `lo` and `hi` up to about `top`. `guess` is where the corner walls end; the real wall is
+    there or further out (a wall is not seen where the one in front of it hides it)."""
+    best = guess
+    for w in walls:
+        part = (w["across"] > lo) & (w["across"] < hi) & (w["z"] < top + 0.03) & (w["z"] > top - 0.25)
+        if part.sum() < WALL_MIN_PX or np.ptp(w["across"][part]) < 0.6 * (hi - lo):
+            continue
+        if (w["at"] - guess) * outward > -0.03 and (w["at"] - best) * outward > 0:
+            best = w["at"]
+    return best
+
+
+def _opening_from_walls(frame, floor):
+    """The opening of a box from the inside faces of its walls: two standing planes that face inwards and meet in
+    a corner give two sides, the far ends of those planes (or a wall found there) give the other two. This works
+    with flaps hanging, lying or standing around the opening, and with an arm over part of the box.
+    Returns (centre, yaw, [long, short], rim_z, clear_z) or None. `clear_z` is the top of the highest standing flap."""
+    P, n = _normals(frame)
+    h = floor.height(np.nan_to_num(P, nan=-9.0))
+    m = (np.isfinite(n[..., 0]) & (h > BASKET_HEIGHT[0]) & (h < BASKET_HEIGHT[1]) & (P[..., 0] > BASKET_AHEAD[0])
+         & (P[..., 0] < BASKET_AHEAD[1]) & (np.abs(P[..., 1]) < BASKET_SIDE) & (np.abs(n[..., 2]) < WALL_UPRIGHT))
+    if m.sum() < 4 * WALL_MIN_PX:
         return None
+    p, n = P[m].astype(np.float64), n[m].astype(np.float64)
+    az = np.arctan2(n[:, 1], n[:, 0])
+    turn = np.arctan2(np.sin(4 * az).sum(), np.cos(4 * az).sum()) / 4      # the walls stand square to each other
+    u, v = np.array([np.cos(turn), np.sin(turn)]), np.array([-np.sin(turn), np.cos(turn)])
+    a, b, nu, nv = p[:, :2] @ u, p[:, :2] @ v, n[:, :2] @ u, n[:, :2] @ v
+    mu, mv = np.abs(nu) > 0.8, np.abs(nv) > 0.8
+    Wu = _walls(a[mu], b[mu], p[mu, 2], np.sign(nu[mu]))
+    Wv = _walls(b[mv], a[mv], p[mv, 2], np.sign(nv[mv]))
+    best = None
+    for wu in Wu:
+        for wv in Wv:
+            if min(wu["top"], wv["top"]) - max(wu["bottom"], wv["bottom"]) < 0.03:      # not at one height: not one box
+                continue
+            for end_a, face_a in ((wv["lo"], 1), (wv["hi"], -1)):
+                for end_b, face_b in ((wu["lo"], 1), (wu["hi"], -1)):
+                    if (abs(wu["at"] - end_a) > WALL_MEET or abs(wv["at"] - end_b) > WALL_MEET
+                            or wu["facing"] != face_a or wv["facing"] != face_b):
+                        continue
+                    if best is None or wu["n"] + wv["n"] > best[0]:
+                        best = (wu["n"] + wv["n"], wu, wv, face_a, face_b)
+    if best is None:
+        return None
+    _, wu, wv, face_a, face_b = best
+    top = min(wu["top"], wv["top"])
+    # the far ends: the longest reach of the walls on this axis that belong to the box, or a wall found there
+    reach_b = [w for w in Wu if abs(w["at"] - wu["at"]) < 0.05] + [wu]
+    reach_a = [w for w in Wv if abs(w["at"] - wv["at"]) < 0.05] + [wv]
+    a0, a1 = (wu["at"], max(w["hi"] for w in reach_a)) if face_a == 1 else (min(w["lo"] for w in reach_a), wu["at"])
+    b0, b1 = (wv["at"], max(w["hi"] for w in reach_b)) if face_b == 1 else (min(w["lo"] for w in reach_b), wv["at"])
+    if face_a == 1:
+        a1 = _side(Wu, a1, 1, b0, b1, top)
+    else:
+        a0 = _side(Wu, a0, -1, b0, b1, top)
+    if face_b == 1:
+        b1 = _side(Wv, b1, 1, a0, a1, top)
+    else:
+        b0 = _side(Wv, b0, -1, a0, a1, top)
+    size = np.array([a1 - a0, b1 - b0])
+    if not (BASKET_SHORT[0] < size.min() < BASKET_SHORT[1] and BASKET_LONG[0] < size.max() < BASKET_LONG[1]):
+        return None
+    # standing flaps go on above a wall: the highest plane that stands on one of the four sides
+    # (followed upwards from the rim without a gap, so that an arm held over the box is not taken for a flap)
+    clear = top
+    for walls, sides, lo, hi in ((Wu, (a0, a1), b0, b1), (Wv, (b0, b1), a0, a1)):
+        for w in walls:
+            if min(abs(w["at"] - s) for s in sides) > 0.05:
+                continue
+            z = np.sort(w["z"][(w["across"] > lo - 0.02) & (w["across"] < hi + 0.02) & (w["z"] > top - 0.03)])
+            if len(z) >= WALL_MIN_PX:
+                gap = np.nonzero(np.diff(z) > 0.03)[0]
+                clear = max(clear, float(z[gap[0]] if len(gap) else z[-1]))
+    yaw = turn if size[0] >= size[1] else turn + np.pi / 2
+    yaw = (yaw + np.pi / 2) % np.pi - np.pi / 2
+    return u * (a0 + a1) / 2 + v * (b0 + b1) / 2, float(yaw), np.sort(size)[::-1], float(top), float(clear)
+
+
+def _opening_from_outline(P):
+    """The opening of a basket from its outline seen from above: the largest thing of basket size, the rectangle
+    around its upper part, less the rim lip. Returns (centre, yaw, [long, short], rim_z) or None."""
     group, area = _blobs(P[:, :2])
     best = None
     for k in np.argsort(area[1:])[::-1] + 1:
@@ -238,15 +362,40 @@ def find_basket(frame, previous=None, floor=None):
     rim_z = float(np.percentile(best[ring, 2], 90))
     # the walls lean out towards the top, so the outline of the upper part is the outline of the rim
     center, yaw, size = _rect(best[best[:, 2] > rim_z - 0.06, :2])
-    inner = size - 2 * _lip_width(best, center, yaw, size)
-    # the bottom: the lowest point seen well inside the opening, if any item-free spot shows it
-    lx, ly = _local(best[:, :2], center, yaw)
-    inside = ((np.abs(lx) < inner[0] / 2 - 0.06) & (np.abs(ly) < inner[1] / 2 - 0.06)
-              & _through_opening(best, frame.T_base_cam[:3, 3], center, yaw, inner, rim_z))
+    return center, yaw, size - 2 * _lip_width(best, center, yaw, size), rim_z
+
+
+def find_basket(frame, previous=None, floor=None):
+    """What the items come in, in front of the robot: a shopping basket or an open carton. None if there is none.
+    A carton is found from the inside faces of its walls, so flaps around the opening do not count; a basket,
+    whose lattice walls give no clean faces, from its outline seen from above. A basket that stands tilted gets
+    the height of its higher side. `previous` is the result of an earlier look: its depth is kept while the pile
+    hides the bottom. With standing flaps the result carries `clear_z`, the height to stay above when crossing
+    the sides; without them `clear_z` equals `rim_z`."""
+    floor = floor or find_floor(frame)
+    P, _ = frame.points()
+    h = floor.height(P)
+    P = P[(h > BASKET_HEIGHT[0]) & (h < BASKET_HEIGHT[1]) & (P[:, 0] > BASKET_AHEAD[0]) & (P[:, 0] < BASKET_AHEAD[1])
+          & (np.abs(P[:, 1]) < BASKET_SIDE)]
+    if len(P) < 500:
+        return None
+    found = _opening_from_walls(frame, floor)
+    if found is None:
+        found = _opening_from_outline(P)
+        if found is None:
+            return None
+        found += (found[3],)
+    center, yaw, inner, rim_z, clear_z = found
+    # the bottom: the lowest point seen through the opening well inside it, if any item-free spot shows it
+    lx, ly = _local(P[:, :2], center, yaw)
+    inside = ((np.abs(lx) < inner[0] / 2 - 0.06) & (np.abs(ly) < inner[1] / 2 - 0.06) & (P[:, 2] < rim_z)
+              & _through_opening(P, frame.T_base_cam[:3, 3], center, yaw, inner, rim_z))
     depth = previous.rim_z - previous.floor_z if previous is not None else BASKET_DEPTH
     if inside.sum() > 200:                                 # deeper than known so far: the bottom shows now
-        depth = float(np.clip(rim_z - np.percentile(best[inside, 2], 1), depth, BASKET_DEEPEST))
-    return Basket(center=center, yaw=yaw, size=inner, rim_z=rim_z, floor_z=rim_z - depth)
+        depth = float(np.clip(rim_z - np.percentile(P[inside, 2], 1), depth, BASKET_DEEPEST))
+    basket = Basket(center=center, yaw=yaw, size=inner, rim_z=rim_z, floor_z=rim_z - depth)
+    basket.clear_z = clear_z
+    return basket
 
 
 # ---------- the items ----------
@@ -511,6 +660,62 @@ def find_boxes(frame, floor=None):
     return sorted(boxes, key=lambda b: np.linalg.norm(b.center - cam_xy))
 
 
+def _row_step(boxes):
+    """One numbered box and the step from a box to the next number, from the two read boxes furthest apart in one
+    row. None when fewer than two numbers are read or they do not stand one box apart per number along the row."""
+    read = [b for b in boxes if b.number is not None]
+    pairs = [(np.linalg.norm(q.center - p.center), p, q) for i, p in enumerate(read) for q in read[i + 1:] if q.number != p.number]
+    for _, p, q in sorted(pairs, key=lambda t: -t[0]):
+        step = (q.center - p.center) / (q.number - p.number)
+        along = np.array([np.cos(p.yaw), np.sin(p.yaw)])
+        pitch = np.linalg.norm(step)
+        if 0.6 * p.size[0] < pitch < 1.8 * p.size[0] and abs(step @ along) > 0.94 * pitch:
+            return p, step
+    return None
+
+
+def number_in_row(boxes, count=6):
+    """Number the boxes whose label was not read from those whose label was: the boxes of one row stand in the
+    order of their numbers, one step apart. Needs two read numbers in the row; changes `boxes` in place and
+    returns how many numbers it filled in."""
+    row = _row_step(boxes)
+    if row is None:
+        return 0
+    first, step = row
+    used = {b.number for b in boxes if b.number is not None}
+    filled = 0
+    for b in boxes:
+        if b.number is not None:
+            continue
+        k = (b.center - first.center) @ step / (step @ step)
+        off_row = np.linalg.norm(b.center - first.center - k * step)
+        n = first.number + int(round(k))
+        if abs(k - round(k)) < 0.3 and off_row < 0.4 * first.size[1] and 1 <= n <= count and n not in used:
+            b.number = n
+            used.add(n)
+            filled += 1
+    return filled
+
+
+def expect_box(boxes, number, per_row=None):
+    """Where the box with this number should stand, worked out from the read boxes: the same row continued, and
+    with `per_row` (boxes in one row) the rows behind it, each one box depth further back. This is not a
+    measurement: turn there, look, and take the box from find_boxes. None if it cannot be worked out."""
+    row = _row_step(boxes)
+    if row is None:
+        return None
+    first, step = row
+    back = np.array([-np.sin(first.yaw), np.cos(first.yaw)]) * (first.size[1] + 2 * BOX_WALL)
+    rows = 0
+    if per_row:
+        start = min(b.number for b in boxes if b.number is not None)
+        start -= (start - 1) % per_row                     # first number of the row that was read
+        rows = (number - start) // per_row
+        number -= rows * per_row
+    return Box(number=number + rows * (per_row or 0), center=first.center + (number - first.number) * step + rows * back,
+               yaw=first.yaw, size=first.size.copy(), rim_z=first.rim_z, floor_z=first.floor_z)
+
+
 # ---------- try it on a recorded frame ----------
 
 def _corners(center, yaw, size, z):
@@ -553,7 +758,8 @@ def main():
           + (f"{floor.count} pixels" if floor.count else "not in view: standing height assumed"))
     if basket:
         print(f"basket: center {basket.center} yaw {np.degrees(basket.yaw):.1f} deg opening {basket.size} "
-              f"rim {above(basket.center, basket.rim_z):.3f} m bottom {above(basket.center, basket.floor_z):.3f} m above the floor")
+              f"rim {above(basket.center, basket.rim_z):.3f} m (flaps up to {above(basket.center, basket.clear_z):.3f} m) "
+              f"bottom {above(basket.center, basket.floor_z):.3f} m above the floor")
     for b in boxes:
         print(f"box: center {b.center} yaw {np.degrees(b.yaw):.1f} deg opening {b.size} "
               f"top {above(b.center, b.rim_z):.3f} m bottom {above(b.center, b.floor_z):.3f} m above the floor")

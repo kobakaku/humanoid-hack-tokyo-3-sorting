@@ -16,6 +16,7 @@ import numpy as np
 from kinematics import LEFT_ARM, MOTORS, pose, tool_pose
 
 MARGIN = 0.012            # required distance between the robot spheres and the scene [m]
+PAYLOAD_MARGIN = -0.010   # what the hand holds may brush a wall this deep: a hanging bag gives way, the arm must not [m]
 STEP = 0.03               # largest joint change between two samples of a path [rad]
 LINE_STEP = 0.01          # sample spacing of straight tool moves [m]
 MAX_JUMP = 0.35           # largest joint change between two samples of a straight move: more means another IK branch
@@ -190,10 +191,21 @@ class Planner:
     def check(self, q7, waist, hand, payload=None, skip=(), what=""):
         q = self._full(q7, waist)
         P, R = spheres(self.arm, q, hand, payload)
-        d, who = clearance(P, R, self.world, self.arm.fk(q, "torso_link"), skip)
+        n = len(P) - (0 if payload is None else self._payload_spheres(payload))
+        T_torso = self.arm.fk(q, "torso_link")
+        d, who = clearance(P[:n], R[:n], self.world, T_torso, skip)
         if d < self.margin:
             raise Rejected(f"{what}: {d * 1000:.0f} mm from {who}")
+        if n < len(P):
+            dp, who = clearance(P[n:], R[n:], self.world, T_torso, skip)
+            if dp < PAYLOAD_MARGIN:
+                raise Rejected(f"{what}: the held item is {dp * 1000:.0f} mm from {who}")
         return d
+
+    @staticmethod
+    def _payload_spheres(payload):
+        length, radius = payload
+        return max(1, int(np.ceil(length / max(radius, 0.02)))) + 1
 
     def check_path(self, q7s, waists, hand, payload=None, skip=(), what=""):
         worst = np.inf
