@@ -24,6 +24,7 @@ PAYLOAD = {"can": (0.12, 0.045), "bag": (0.21, 0.06), "caramel": (0.09, 0.03), N
 
 CELL = 0.005                                   # cell of the height map [m]
 TOUCH = 0.006                                  # the gripper may brush the pile this deep [m]
+TOUCH_SOFT = 0.020                             # ... and press this deep into a chips bag, whose film gives way [m]
 WALL_GAP = 0.006                               # gripper to basket wall [m]
 WALL_LEAN = 0.20                               # the walls come in by this much per metre below the rim
 MAX_TILT = 0.95                                # approach at most this far from straight down [rad]
@@ -225,6 +226,7 @@ def _rigid_candidates(kind, R, c):
     else:
         closings = [R[:, 1], R[:, 2]]
         slides = [(R[:, 0], s) for s in (-0.025, 0.0, 0.025)]
+        # a box lying flat is only 22 mm high: the pads may hold its upper part only
     for close in closings:
         f1 = np.array([0, 0, -1.0]) + close[2] * close      # the most downward direction square to the closing one
         if np.linalg.norm(f1) < 0.3:
@@ -236,7 +238,7 @@ def _rigid_candidates(kind, R, c):
             if a[2] > -np.cos(MAX_TILT):
                 continue
             for d, s in slides:
-                for lift in (0.0, 0.012):                   # the pads may stop this much short of the middle of the item
+                for lift in ((0.0, 0.012) if kind == "can" else (0.0, 0.008, 0.016)):   # the pads may stop this much short of the middle
                     out.append((c + d * s - a * lift, a, close, abs(s) + lift))
     return out
 
@@ -320,6 +322,8 @@ class Pile:
             H[fill] = best[fill]
         H[np.isinf(H)] = basket.floor_z
         self.H, self.n, self.basket = H, n, basket
+        kinds = np.array([it.kind == "bag" for it in (items or [])] + [False])
+        self.soft = kinds[self.owner]                # cells where a bag is on top (owner -1 takes the last entry: not soft)
 
     def cells_on(self, sd, R, c):
         """Cells whose top lies on a fitted shape."""
@@ -334,7 +338,8 @@ class Pile:
         ij = np.clip(np.floor((P[..., :2] - self.lo) / CELL).astype(int), 0, self.n - 1)
         below = self.H[ij[..., 0], ij[..., 1]] - P[..., 2]
         own = mine[ij[..., 0], ij[..., 1]]
-        hits = np.where(own, inside(P, below), below > TOUCH)
+        soft = self.soft[ij[..., 0], ij[..., 1]]
+        hits = np.where(own, inside(P, below), below > np.where(soft, TOUCH_SOFT, TOUCH))
         under = (below > TOUCH) & own & ~hits
         b = self.basket
         c, s = np.cos(b.yaw), np.sin(b.yaw)
