@@ -9,7 +9,7 @@
 [Thor の接続先](../setup/thor.ja.md)を確認するか、会場の IP をチャットで聞く。ハッカソン用アカウントとプロジェクト内だけを使う。Thor 上で sudo、パッケージ変更、エージェント実行は禁止。実行コードの配備は `git pull` のみ。
 
 ```sh
-ssh user@192.168.35.52
+ssh user@192.168.179.41
 cd /home/user/humanoid-hack-tokyo-3-sorting
 source .venv/bin/activate
 git rev-parse --short HEAD

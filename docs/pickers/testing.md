@@ -9,7 +9,7 @@ No robot is needed. The shared fixture is `logs/sam-eval-km70hyqw/` on Thor, **n
 Use the [current Thor address](../setup/thor.md) or ask in chat for its venue IP. Only use the hackathon account and project directory. No sudo, package changes or agents on Thor. Deploy production code by `git pull` only.
 
 ```sh
-ssh user@192.168.35.52
+ssh user@192.168.179.41
 cd /home/user/humanoid-hack-tokyo-3-sorting
 source .venv/bin/activate
 git rev-parse --short HEAD
