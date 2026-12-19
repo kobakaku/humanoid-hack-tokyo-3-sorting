@@ -62,6 +62,8 @@ BOX_RIM_BAND = 0.10              # the walls are looked for in this band below t
 BOX_HALF_SEARCH = 0.45           # side walls are looked for this far to each side of the label [m]
 BOX_MAX_DEPTH = 0.60             # the back wall is looked for up to this far behind the label [m]
 BOX_WALL = 0.005                 # cardboard thickness taken off the opening on each side [m]
+BOX_WALL_PX = 20                 # a wall line seen from above holds at least this many points per 5 mm
+                                 # (a partition seen edge-on is far weaker than a side seen broadside)
 BOX_DEPTH_GUESS = 0.24           # opening depth used when no box in view shows its back wall [m]
 
 RES = 0.01                       # cell of the top-down map [m]
@@ -548,13 +550,13 @@ def _peaks(values, lo, hi, step=0.005):
     """Positions where many values pile up (walls seen from above), strongest first: [(position, count)]."""
     hist, edges = np.histogram(values, bins=np.arange(lo, hi + step, step))
     hist = np.convolve(hist, [1, 2, 1], "same") / 4.0
-    if hist.max() < 8:
+    if hist.max() < BOX_WALL_PX:
         return []
     out = []
     for i in range(len(hist)):
         left = hist[i - 1] if i else 0
         right = hist[i + 1] if i + 1 < len(hist) else 0
-        if hist[i] >= max(8, 0.08 * hist.max()) and hist[i] >= left and hist[i] > right:
+        if hist[i] >= BOX_WALL_PX and hist[i] >= left and hist[i] > right:
             out.append((float(edges[i] + step / 2), float(hist[i])))
     return sorted(out, key=lambda p: -p[1])
 

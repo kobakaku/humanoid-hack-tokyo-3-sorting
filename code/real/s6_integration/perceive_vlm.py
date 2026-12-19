@@ -8,7 +8,7 @@ is not set, late or wrong. The display has no fallback: without the LLM `read_or
   VLM_BASE_URL   e.g. https://<pod>-8000.proxy.runpod.net/v1 (empty: no LLM)
   VLM_MODEL      model name served there
   VLM_API_KEY    key for the endpoint, if it wants one
-  VLM_TIMEOUT    seconds to wait for one answer (default 6)
+  VLM_TIMEOUT    seconds to wait for one answer (default 6; locate_items waits at least 20)
 
   python code/real/s6_integration/perceive_vlm.py view_rgb.png     # labels and order read from one picture
 """
@@ -28,6 +28,7 @@ from scene_types import KINDS
 BASE_URL = os.environ.get("VLM_BASE_URL", "").rstrip("/")
 MODEL = os.environ.get("VLM_MODEL", "")
 TIMEOUT_S = float(os.environ.get("VLM_TIMEOUT", "6"))
+LOCATE_TIMEOUT_S = 20.0    # listing boxes is a long answer: about 9 s on an A40
 NUMBERS = (1, 2, 3, 4, 5, 6)
 BOX_GRID = 1000.0          # Qwen3-VL gives box corners on a 0..1000 grid over the picture
 
@@ -59,8 +60,9 @@ def _jpeg_url(rgb, long_side=768):
     return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
 
 
-def ask_text(images, prompt, max_tokens=200):
-    """Send pictures and a question; return the answer's text, or None on any failure."""
+def ask_text(images, prompt, max_tokens=200, timeout=None):
+    """Send pictures and a question; return the answer's text, or None on any failure (also when it takes
+    longer than `timeout` seconds, VLM_TIMEOUT if not given)."""
     if not vlm_ready():
         return None
     content = [{"type": "image_url", "image_url": {"url": _jpeg_url(im)}} for im in images]
@@ -71,7 +73,7 @@ def ask_text(images, prompt, max_tokens=200):
                                  {"Content-Type": "application/json", "User-Agent": "perceive-vlm",   # some proxies refuse urllib's default agent
                                   "Authorization": "Bearer " + os.environ.get("VLM_API_KEY", "none")})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
+        with urllib.request.urlopen(req, timeout=timeout or TIMEOUT_S) as r:
             return json.load(r)["choices"][0]["message"]["content"] or ""
     except Exception as e:  # late or unreachable: the caller falls back
         print(f"perceive_vlm: no answer ({type(e).__name__}: {e})", file=sys.stderr)
@@ -338,7 +340,8 @@ def locate_items(rgb, max_items=10):
                            f"Find the products you can see in the basket, the ones on top first, at most {max_items}. "
                            f"Products: {PRODUCT_LOOKS}. "
                            'Answer with one line of JSON and nothing else: {"items": [[x1, y1, x2, y2, "bag"], ...]}, '
-                           'one entry per product, the last element "can", "bag" or "caramel".', max_tokens=40 + 22 * max_items)
+                           'one entry per product, the last element "can", "bag" or "caramel".',
+                    max_tokens=40 + 22 * max_items, timeout=max(TIMEOUT_S, LOCATE_TIMEOUT_S))
     out, last = [], None
     # read entry by entry, so that an answer cut off at the token limit still gives its complete entries
     for x0, y0, x1, y1, label in _BOX.findall(text or ""):
