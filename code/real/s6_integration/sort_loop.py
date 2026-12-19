@@ -207,7 +207,7 @@ class Sorter:
             self.log(f"pick {kind}: grasp at {tip.round(3)}, opening {chosen.width * 1000:.0f} mm, try {attempt + 1}")
             k = next(i for i, s in enumerate(plan) if s.name == "approach") + 1
             self._play(plan[:k], go)                      # the hand is now over the basket, in the camera's view
-            if go:
+            if go and getattr(self.robot, "sees_arm", True):
                 self._check_hand()
             self._play(plan[k:], go)
             if not go or self._holding(frame, tip):
@@ -371,6 +371,8 @@ class Replay(Robot):
     Frames are <dir>/<name>_rgb.png + <name>_depth.npz; the frame whose name ends in yaw<degrees> nearest to the
     current waist yaw is shown (a name without it counts as yaw 0).
     """
+    sees_arm = False        # the recorded pictures do not show the arm where the replayed joints put it
+
     def __init__(self, arm, folder):
         import re
         from pathlib import Path
