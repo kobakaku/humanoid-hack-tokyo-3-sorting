@@ -287,6 +287,8 @@ def build(layout=None):
                   specular="0 0 0", castshadow="false")
     with tempfile.TemporaryDirectory() as tmp:
         files = register(scene, Path(tmp), PRODUCTS)
+    # The head camera sees the caramel box orange (hue 15-20), not as yellow as the bags; the shared texture is yellower.
+    files["caramel.png"] = (HERE / "textures/caramel_orange.png").read_bytes()
     _basket(world, L)
     boxes = _case_and_boxes(scene, world, L, files)
     names = _products(world, L)
