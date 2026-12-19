@@ -34,6 +34,7 @@ EMPTY_GAP = 0.004         # fingers closed tighter than this hold nothing [m]
 PILE_DROP = 0.012         # ... unless the pile under the grasp went down by this much [m]
 TRIES = 4                 # grasps tried for one order
 MOVES = 3                 # other items moved aside for one order
+PLAN_FIRST = 16           # grasps tried by the planner for one look, best first (each takes seconds when none can be reached)
 REACH_TOL = 0.020         # the hand may end this far from a can or caramel grip before closing; further off it is blocked [m]
 SURE = 0.8                # an item's kind is trusted from this score on
 MAX_TILT = 5.0            # the floor may look this tilted before the camera pose is distrusted [deg] (on the gantry the pelvis hangs 2 to 3 deg off level)
@@ -310,12 +311,12 @@ class Sorter:
             grasps = [g for g in grasping.find_grasps(frame, self.scene.basket, items, kind)
                       if not any(np.linalg.norm(g.T_base_tcp[:3, 3] - T[:3, 3]) < 0.025 and abs(g.T_base_tcp[:3, 1] @ T[:3, 1]) > 0.9 for T in missed)]
             grasps.sort(key=lambda g: g.item.score < SURE)          # items whose kind is doubtful come last
-            plan, chosen, why = self._plan_first(grasps, kind)
+            plan, chosen, why = self._plan_first(grasps[:PLAN_FIRST], kind)
             if plan is None and not deep_tried:                     # the ordered item must be taken: push between the bags around it (once)
                 deep = [g for g in grasping.find_grasps(frame, self.scene.basket, items, kind, buried=True)
                         if not any(np.linalg.norm(g.T_base_tcp[:3, 3] - T[:3, 3]) < 0.025 and abs(g.T_base_tcp[:3, 1] @ T[:3, 1]) > 0.9 for T in missed)]
                 deep.sort(key=lambda g: g.item.score < SURE)
-                plan, chosen, why_deep = self._plan_first(deep, kind)
+                plan, chosen, why_deep = self._plan_first(deep[:PLAN_FIRST // 2], kind)
                 if plan is not None:
                     deep_tried = True
                     self.log(f"  {kind}: taking it between the bags around it")

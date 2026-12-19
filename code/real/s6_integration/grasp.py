@@ -367,7 +367,7 @@ def find_caramels(frame, basket, items, spacing=12):
         inside = (np.abs(c * d[:, 0] + s * d[:, 1]) < basket.size[0] / 2 - 0.005).all() and (np.abs(-s * d[:, 0] + c * d[:, 1]) < basket.size[1] / 2 - 0.005).all()
         if not inside:
             continue                                        # a box that would stick into the basket wall is the wall
-        if not (by_colour or (orange >= 0.5 and yellow <= 0.3)):
+        if not (by_colour or (orange >= 0.5 and yellow <= 0.3) or (orange >= 0.35 and yellow <= 0.12)):   # the box's label is partly white
             continue                                        # white parts (labels) and yellow-orange bag print are not enough
         mask = np.zeros(frame.depth.shape, bool)
         mask[pix[on, 0], pix[on, 1]] = True
