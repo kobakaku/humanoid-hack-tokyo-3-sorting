@@ -528,16 +528,18 @@ def _colour_classes(rgb):
     hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
     cls = np.zeros(hue.shape, np.uint8)
     cls[(hue >= 12) & (hue <= 38) & (sat > 80) & (val > 80)] = 1
-    cls[(hue < 20) & (sat < 200) & (cls == 1)] = 0         # cardboard is a dull orange
     cls[(hue > 38) & (hue <= 95) & (sat > 60) & (val > 40)] = 2
     cls[((hue < 12) | (hue >= 165)) & (sat > 150) & (val > 60)] = 3    # printed red; cardboard in a cold light is paler
+    cls[_cardboard(rgb)] = 0
     return cls
 
 
 def _cardboard(rgb):
-    """Pixels with the dull orange of plain cardboard (the walls of a carton)."""
+    """Pixels with the colour of plain cardboard (the walls of a carton): a dull orange, or a dark one in shadow.
+    The printed orange of a product is both strong and bright."""
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
-    return (hsv[..., 0] >= 4) & (hsv[..., 0] < 20) & (hsv[..., 1] > 60) & (hsv[..., 1] < 200)
+    hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    return (hue >= 4) & (hue < 20) & (sat > 60) & ((sat < 200) | (val < 150))
 
 
 def _depth_edges(depth):
@@ -737,11 +739,35 @@ def _apply_hints(lab, hints):
     return lab, kinds
 
 
+def _apply_outlines(lab, outlines, area):
+    """Make each item that a segmentation model outlined pixel by pixel one patch, in place of the patches found
+    here: the model's outline is the better one. `area` is where items can be. Returns the label picture and
+    the kind of each new label."""
+    lab, kinds = lab.copy(), {}
+    covered = np.zeros(lab.shape, bool)
+    for kind, mask in sorted(outlines, key=lambda h: -int(np.count_nonzero(h[1]))):     # small ones on top of large ones
+        m = np.asarray(mask, bool) & area
+        if m.sum() < MIN_ITEM_PX:
+            continue
+        new = int(lab.max()) + 1
+        lab[m] = new
+        kinds[new] = kind
+        covered |= m
+    if kinds:                                              # what is left of a patch that an outline took most of
+        before = np.bincount(lab.ravel())
+        for i in np.unique(lab[cv2.dilate(covered.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0]):
+            if i and i not in kinds and before[i] < MIN_ITEM_PX * 4:
+                lab[lab == i] = 0
+    return lab, kinds
+
+
 def find_items(frame, basket, hints=None):
     """The items seen inside the basket, highest first. Each is one patch of the picture; two items that lie flush
     against each other with the same colour come out as one.
-    `hints`: items a vision model outlined in the picture, [(kind, (u0, v0, u1, v1)), ...]. The patches inside one
-    outline become one item of that kind; where and how high it is still comes from the depth."""
+    `hints`: items a vision model found in the picture, [(kind, where), ...]; kind may be None.
+    where = (u0, v0, u1, v1), a rough pixel box: the patches inside it become one item of that kind.
+    where = a mask [H, W] bool, an outline pixel by pixel (SAM): it becomes the item as it is.
+    Where and how high an item is always comes from the depth."""
     if basket is None:
         return []
     frame = white_balance(frame)
@@ -766,19 +792,23 @@ def find_items(frame, basket, hints=None):
     reach = ((seen_from_above & (z > basket.floor_z)) | (around & ~within & (z > basket.rim_z - OVERHANG))).reshape(shape) | on_rim
     lab = _fill(_segments(frame, roi | (on_rim & classes), P), frame.depth, ((roi & near) | (reach & vivid)) & ~_cardboard(frame.rgb))
     lab = _join_smooth(lab, frame.depth, _colour_classes(frame.rgb))
-    lab, hinted = _apply_hints(_cut_caramels(lab, hints or [], P), hints or [])
+    boxes = [h for h in hints or [] if not isinstance(h[1], np.ndarray)]
+    lab, hinted = _apply_hints(_cut_caramels(lab, boxes, P), boxes)
+    lab, outlined = _apply_outlines(lab, [h for h in hints or [] if isinstance(h[1], np.ndarray)], (roi | reach) & np.isfinite(P[..., 2]))
+    hinted.update(outlined)
     items = []
     for i in np.unique(lab)[1:]:
         mask = lab == i
         if mask.sum() < MIN_ITEM_PX:
             continue
         pts = P[mask].astype(np.float64)
-        kind, score = (hinted[i], 0.8) if i in hinted else _guess_kind(frame.rgb, mask, pts)
+        kind, score = (hinted[i], 0.8) if hinted.get(i) else _guess_kind(frame.rgb, mask, pts)
         cx, cy = _local(pts[:, :2].mean(0), basket.center, basket.yaw)
         outside = abs(cx) > basket.size[0] / 2 or abs(cy) > basket.size[1] / 2
         if outside and i not in hinted and kind != "bag" and kind != "caramel":
             continue                                       # print or a reflection on a flap
         items.append(Item(kind=kind, points=pts, mask=mask, score=score))
+        items[-1].outlined = i in outlined
     return sorted(items, key=lambda it: -it.top_z)
 
 
@@ -808,6 +838,8 @@ def shape_known(frame, item, items):
     another way to grasp (a learned policy, a second look from another angle) uses it when this is False.
     The outline share alone does not tell; small patches are mostly pieces of something larger."""
     depth, outline = measured(frame, item, items)
+    if getattr(item, "outlined", False):                   # the outline came from a segmentation model
+        return depth >= KNOWN_DEPTH
     return len(item.points) >= KNOWN_PX and depth >= KNOWN_DEPTH and outline >= KNOWN_OUTLINE
 
 
@@ -915,11 +947,13 @@ def _box_from_label(label, card, cam_xy):
                 depth=depth, rim_z=rim_z, floor_z=floor_z, inside=inside, number=None)
 
 
-def find_boxes(frame, floor=None):
+def find_boxes(frame, floor=None, marker_size=None):
     """The boxes whose label or marker is in view, nearest first. `yaw` is the direction along the side that faces
     the camera, with the box on its left; `center` and `size` describe the opening at the top. A box whose other
     wall is hidden gets the depth of the boxes beside it. A marker gives the box its number; it may be of any size
-    and hang on the outside of the near wall or on the inside of the far wall."""
+    and hang on the outside of the near wall or on the inside of the far wall. Where a box is comes from the depth,
+    not from the marker's size; with `marker_size` (edge of the black square [m]) a marker whose edge measures more
+    than a fifth off is left out, as a misreading or a patch with wrong depth."""
     floor = floor or find_floor(frame)
     markers = _markers(frame.rgb)
     frame = white_balance(frame, floor)
@@ -946,6 +980,11 @@ def find_boxes(frame, floor=None):
         label = P[(patch > 0) & up].astype(np.float64)
         if len(label) < 50:
             continue
+        if marker_size:
+            corner = [np.nanmedian(P[max(0, int(v) - 1):int(v) + 2, max(0, int(u) - 1):int(u) + 2].reshape(-1, 3), 0) for u, v in quad]
+            edge = np.nanmean([np.linalg.norm(corner[k] - corner[(k + 1) % 4]) for k in range(4)])
+            if not abs(edge - marker_size) < 0.2 * marker_size:
+                continue
         found = _box_from_label(label, card, cam_xy)
         if found is not None:
             seen.append(dict(found, number=number))

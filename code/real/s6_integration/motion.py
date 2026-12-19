@@ -42,6 +42,10 @@ ARM_SPHERES = [
     ("left_wrist_yaw_link", (0.0, 0.0, 0.0), 0.040),
     ("left_dex1_base_link", (0.0, 0.0, 0.0), 0.042), ("left_dex1_base_link", (0.045, 0.0, 0.0), 0.042),
 ]
+# The right arm is held where it is, but it turns with the waist: it must clear the scene too (not the body it hangs beside).
+RIGHT_SPHERES = [("right_elbow_link", (0.0, 0.0, 0.0), 0.045), ("right_elbow_link", (0.05, 0.0, -0.005), 0.042),
+                 ("right_wrist_roll_link", (0.0, 0.0, 0.0), 0.040), ("right_wrist_yaw_link", (0.0, 0.0, 0.0), 0.040),
+                 ("right_wrist_yaw_link", (0.06, 0.0, 0.0), 0.045), ("right_wrist_yaw_link", (0.12, 0.0, 0.0), 0.040)]
 FINGER_X = (0.090, 0.115, 0.140)   # along the approach axis, in left_dex1_base_link
 FINGER_R = 0.012
 GAP_OPEN, GAP_CLOSED = 0.090, 0.006
@@ -199,6 +203,10 @@ class Planner:
         d, who = clearance(P[:n], R[:n], self.scene_world, T_torso, skip)
         if d < self.margin:
             raise Rejected(f"{what}: {d * 1000:.0f} mm from {who}")
+        right = np.array([(self.arm.fk(q, link) @ np.append(p, 1.0))[:3] for link, p, _ in RIGHT_SPHERES])
+        dr, who_r = clearance(right, np.array([r for _, _, r in RIGHT_SPHERES]), self.scene_world, T_torso, skip)
+        if dr < self.margin:
+            raise Rejected(f"{what}: right arm {dr * 1000:.0f} mm from {who_r}")
         db, who = clearance(P[:n], R[:n], self.body_world, T_torso, skip)
         if db < BODY_MARGIN:
             raise Rejected(f"{what}: {db * 1000:.0f} mm from {who}")
@@ -381,8 +389,8 @@ class Planner:
         room = max(0.0, min(box.size) / 2 - 0.04)       # the release point may sit this far off the middle of the opening
         deep = np.array([-np.sin(box.yaw), np.cos(box.yaw)])       # along the longer side of the opening there is more room
         deep = deep * (np.sign(deep @ towards) or 1.0)
-        long_room = 0.03 if flat else box.size[1] / 2 - 0.05
-        offsets = [np.zeros(2), towards * min(0.03, room), towards * room] + ([deep * long_room] if long_room > room else [])
+        long_room = 0.03 if flat else box.size[1] / 2 - 0.045
+        offsets = [np.zeros(2), towards * min(0.03, room), towards * room] + ([deep * long_room / 2, deep * long_room] if long_room > room else [])
         found, last = None, None
         for off in offsets:
             xy = np.asarray(box.center, float) + off
