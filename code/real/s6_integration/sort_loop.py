@@ -48,6 +48,8 @@ LAST_STEP = 0.10          # the last walk to the table is at most this long: an 
 TURN_ROOM = 0.10          # step back this far from the basket before the feet turn on the spot: the chair is close to the legs [m]
 STANCE_OK = 0.03          # close enough to the wanted place in front of a box [m]
 LOOK_LEANS = (0.0, 0.2, 0.35)   # trunk leans tried to get the box labels into the picture [rad]
+ORDER_TIME = 70.0         # no new order with less time than this left [s]
+PLACE_TIME = 25.0         # no place into a box with less time than this left: the item goes back into the basket [s]
 PER_ROW = 3               # boxes in one row on the table
 MAX_OPENING = 0.55        # a basket opening longer than this is a wrong measurement [m]
 LOOK_SETTLE = 0.8         # stand still this long before a picture of the basket [s]
@@ -60,7 +62,9 @@ START_POSE = np.array([-1.35, 0.57, -0.55, 1.0, 0.57, 0.19, -1.51])   # arm forw
 
 class Sorter:
     def __init__(self, robot, arm, basket_yaw=0.0, box_yaws=(-0.5, -1.0, -1.5), log=print):
-        self.robot, self.arm, self.log = robot, arm, log
+        self.robot, self.arm, self._print = robot, arm, log
+        self.deadline = None        # end of the allowed time on the robot's clock, or None
+        self.spent = {}             # seconds spent per kind of work
         self.basket_yaw, self.box_yaws = basket_yaw, box_yaws
         self.scene = Scene()
         self.guessed = set()             # box numbers that stand in the map only because of the order of the row
@@ -72,6 +76,27 @@ class Sorter:
         q = robot.q()
         self.q7, self.waist, self.hand = q[LEFT_ARM].copy(), np.array([q[12], q[14]]), motion.HAND_OPEN
         self.planner = motion.Planner(arm, motion.world_of(self.scene), q)
+
+    def now(self):
+        clock = getattr(self.robot, "now", None)
+        return clock() if clock else time.monotonic()
+
+    def left(self):
+        return np.inf if self.deadline is None else self.deadline - self.now()
+
+    def log(self, text):
+        if self.deadline is None:
+            self._print(text)
+        else:
+            s = max(0, int(self.left()))
+            self._print(f"[{s // 60}:{s % 60:02d} left] {text}")
+
+    def timed(self, what, fn, *a, **k):
+        t0 = self.now()
+        try:
+            return fn(*a, **k)
+        finally:
+            self.spent[what] = self.spent.get(what, 0.0) + self.now() - t0
 
     def _replan(self):
         self.planner = motion.Planner(self.arm, motion.world_of(self.scene), self.robot.q())
@@ -111,7 +136,7 @@ class Sorter:
             self._play([self.planner.turn(self.q7, self.waist, np.array([self.waist[0], 0.0]), hand, payload, name="upright")], go)
         self.log(f"walk: {dx:+.2f} m ahead, {dy:+.2f} m left, turn {np.degrees(dyaw):+.0f} deg")
         if go:
-            self.robot.walk(dx, dy, dyaw, self.q7, self.waist, hand)
+            self.timed("walk", self.robot.walk, dx, dy, dyaw, self.q7, self.waist, hand)
             self.walked = True
         c, s = np.cos(-dyaw), np.sin(-dyaw)
         def moved(p):
@@ -181,6 +206,9 @@ class Sorter:
             self.log(f"box {b.number}: centre {b.center.round(3)}, {np.hypot(*b.center):.2f} m from the waist, top {b.rim_z + PELVIS_Z:.2f} m above the floor")
 
     def look(self, go, locate=False):
+        return self.timed("look", self._look, go, locate)
+
+    def _look(self, go, locate=False):
         """Face the basket and measure it and the pile. Returns (frame, items)."""
         if self.scene.basket is not None:                           # it may have moved in the base frame: the feet stepped
             self.basket_yaw = float(np.clip(np.arctan2(*self.scene.basket.center[::-1]), -WAIST_COVERS, WAIST_COVERS))
@@ -655,10 +683,12 @@ class Sorter:
         """One order. True if the item was let go over its box."""
         t0 = time.time()
         try:
-            payload = self.pick(kind, go)
+            payload = self.timed("pick", self.pick, kind, go)
             if payload is None:
                 return False
-            self.place(number, payload, go, flat=kind == "bag")
+            if self.left() < PLACE_TIME:
+                raise motion.Rejected(f"only {self.left():.0f} s left: not enough to put it in the box")
+            self.timed("place", self.place, number, payload, go, flat=kind == "bag")
             self.log(f"{kind} -> box {number}: done in {time.time() - t0:.0f} s")
             return True
         except motion.Rejected as e:
@@ -692,16 +722,26 @@ class Sorter:
 
     def run(self, orders, go):
         self.start(go)
-        done = sum(self.one(kind, number, go) for kind, number in orders)
+        done = 0
+        for kind, number in orders:
+            if self.left() < ORDER_TIME:
+                self.log(f"only {self.left():.0f} s left: no new order")
+                break
+            done += self.one(kind, number, go)
         self.finish(go)
+        self.report(done)
         return done
+
+    def report(self, done):
+        parts = ", ".join(f"{k} {v:.0f} s" for k, v in sorted(self.spent.items(), key=lambda kv: -kv[1]))
+        self._print(f"{done} done; time spent: {parts}")
 
     def run_display(self, go, seconds, display_yaw):
         """Read the display, do the order, look at the display again, until the time is up. The same number never comes twice in a row."""
         end = time.time() + seconds
         self.start(go)
         done, last = 0, None
-        while time.time() < end:
+        while time.time() < end and self.left() >= ORDER_TIME:
             self.face(display_yaw, go, name="look at the display")
             kind, number = vlm.read_order(self.robot.frame().rgb)
             if kind is None or number is None or number == last:
@@ -711,6 +751,7 @@ class Sorter:
             if self.one(kind, number, go):
                 done, last = done + 1, number
         self.finish(go)
+        self.report(done)
         return done
 
 
@@ -771,7 +812,8 @@ def main():
     ap.add_argument("--record", default=None, help="keep every grasp as an episode under this folder (for training a policy)")
     ap.add_argument("--sam", action="store_true", help="outline the items with the SAM3 server on Thor")
     ap.add_argument("--no-walk", action="store_true", help="never move the feet (only what the waist and arm reach)")
-    ap.add_argument("--minutes", type=float, default=5.0, help="without --orders: follow the display for this long")
+    ap.add_argument("--minutes", type=float, default=5.0, help="time allowed (also with --orders); without --orders: follow the display this long")
+    ap.add_argument("--start-on-enter", action="store_true", help="the clock starts when Enter is pressed (at the judge's signal), not at the first motion")
     ap.add_argument("--display-yaw", type=float, default=0.0, help="waist yaw that faces the display, deg")
     ap.add_argument("--stage", choices=["all", "carry", "pick"], default="all",
                     help="carry: only raise the arm to the carry posture, wait for Enter, and take it back; "
@@ -804,6 +846,9 @@ def main():
         sorter.recorder = Recorder(robot, a.record, hand_rad=robot_io.HAND_RAD, gap_per_rad=robot_io.HAND_GAP_PER_RAD)
     if a.go and not a.replay:
         robot.engage()
+    if a.start_on_enter and a.go and not a.replay:
+        input("Enter starts the clock. ")
+    sorter.deadline = sorter.now() + 60 * a.minutes
     try:
         if a.stage == "carry":
             sorter.stage_carry(go, (lambda: input("in the carry posture. Enter takes the arm back. ")) if a.go and not a.replay else (lambda: None))
