@@ -11,7 +11,27 @@ python -m pip install -r code/sim/requirements.txt
 python code/sim/test_benchmark.py
 ```
 
-## Replay the six reaches
+## Pick, verify, turn and place
+
+```sh
+mjpython code/sim/chair_pick.py --box 5 --view
+python code/sim/chair_pick.py --suite
+```
+
+Use `python` instead of `mjpython` on Linux. The default replays a recorded VLM **selection**, not a recorded trajectory. The simulation starts facing the chair, renders head RGB-D and finds exposed narrow carton tops using metric depth. The recorded choice is accepted only for the expected pair of image regions. See `results/chair-pick/choices.png`. A rendering backend is required even without the viewer.
+
+For live selection on Apple Silicon, use a separate simulation environment with the base requirements and the following optional dependencies. Point `MODEL` at a local MLX-format Qwen3.5-0.8B-bf16 model directory. No model weights are included.
+
+```sh
+python -m pip install mlx-vlm==0.4.4 transformers==5.27.1 torch==2.16.0 torchvision==0.29.2
+HF_HUB_OFFLINE=1 mjpython code/sim/chair_pick.py --vlm "$MODEL" --suite --view
+```
+
+The VLM picks a label from the annotated image. Local IK controls approach and closure. Both pads must hold the same carton and a test lift must raise it at least 3 cm before the handoff. The arm returns to a fixed elevated carry pose. The waist turns to the requested heading with the arm targets held constant, then stays there for the box approach. The gripper opens only after the object and arm settle over the opening. The simulation checks slip, collisions, final containment and the other 19 products. The right arm remains parked relative to the torso.
+
+This is a staged 20-product fixture with exposed cartons on cans, simplified contact parameters and simulated grasp feedback. `--suite` uses **one** selection and resets the same fixture for each box. It tests six destinations, not six independent perception trials or random pile pickup. The viewer shows successful simulated trajectories only. No hardware is connected.
+
+## Replay the six empty-hand reaches
 
 On macOS use `mjpython` for `--view`. On Linux use `python` instead. Without `--view`, the reach check needs no display and prints results per box.
 

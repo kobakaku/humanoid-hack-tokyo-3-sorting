@@ -20,7 +20,7 @@ The [chair_layout estimates](../../code/sim/config/layout-estimate.json) put a 4
 
 `chair` leaves the top clear for L1. `chair-boxes` adds six 25 cm square boxes with 25 cm rims (17 cm with `--folded`). Looking from the G1, the near row is 1–3 from left to right and the far row is 4–6. This numbering is provisional. `--centered` moves the case 24 cm to the G1's left to align its center with the pelvis, and moves the chair 18 cm back to clear the case. The basket center is then 46 cm left and 6 cm behind the pelvis. These previews are separate from the scored benchmark.
 
-Planned handoff: the VLM-guided picker selects and lifts one product, verifies retention and returns to a repeatable home pose with both arms roughly straight. After waist yaw toward the case, a separate placement routine stops above a clear patch and releases while stationary. The preview does not implement the pick, loaded home pose or release. The six-bin benchmark is separate.
+Use the [loaded transfer simulation](../simulation.md#pick-verify-turn-and-place) for VLM selection, a verified test lift, a repeatable elevated home pose, waist yaw and stationary release into the requested box. The `venue.py` viewer only previews the scene. The six-bin benchmark is separate.
 
 ## Work together
 

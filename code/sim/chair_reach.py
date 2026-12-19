@@ -252,7 +252,7 @@ class Reach:
         ), f"yaw {np.degrees(path[0, 0]):.0f} deg, error {err * 1000:.2f} mm"
 
 
-def replay(m, frames):
+def replay(m, frames, phases=None, policy="Empty hand"):
     from mujoco import viewer
 
     keys = SimpleQueue()
@@ -284,8 +284,10 @@ def replay(m, frames):
                     t, paused = len(frames[box]) / 50, True
             if t > len(frames[box]) / 50 + 3:
                 box, t = boxes[(boxes.index(box) + 1) % len(boxes)], 0
+            index = min(len(frames[box]) - 1, round(t * 50))
+            phase = f"\n{phases[box][index]}" if phases else ""
             with window.lock():
-                d.qpos[:] = frames[box][min(len(frames[box]) - 1, round(t * 50))]
+                d.qpos[:] = frames[box][index]
                 mj.mj_forward(m, d)
                 m.geom_rgba[:] = colors
                 for tail in ("floor", "side1", "side-1", "end1", "end-1"):
@@ -296,7 +298,7 @@ def replay(m, frames):
                 (
                     int(mj.mjtFont.mjFONT_SHADOW),
                     None,
-                    f"Empty hand | Box {box} | 2x replay\n1-6 box   E endpoint   R restart   Space pause",
+                    f"{policy} | Box {box} | 2x replay{phase}\n1-6 box   E endpoint   R restart   Space pause",
                     None,
                 )
             )

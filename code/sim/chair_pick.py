@@ -1,0 +1,384 @@
+"""Offline chair pick, verified lift, fixed home, waist turn and stationary box release."""
+
+import argparse
+from pathlib import Path
+
+import mujoco as mj
+import numpy as np
+from chair_reach import CLEARANCE, TOLERANCE, Reach, build, replay
+from g1 import ROOT
+from pick_policy import Rejected, select
+from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation
+
+# Left-arm joints in URDF order. Home keeps the payload above the upright rims.
+HOME = np.array([-2.07, 0.27, -0.4, 1.2, 0.4, 1.42, -0.8])
+VIA = np.array([-0.378, 0.778, -0.534, 1.248, -0.063, 1.491, -0.438])
+PICK_SEED = np.array([-0.8, 0.42, -0.7, 0.74, 0.52, 0.62, -1.12])
+BOX_YAWS = (0, 0, -35, -20, -20, -35)
+OPEN, CLOSED = 0.0245, -0.0102
+
+
+def practice_scene():
+    """Stage exposed cartons for a repeatable handoff test, retaining 20 free products."""
+    m = build(centered=True)
+    key = m.key("inspect")
+    groups = {
+        kind: [i for i in range(m.nbody) if m.body(i).name.startswith(kind + "_")]
+        for kind in ("caramel", "can", "chips")
+    }
+    floor = m.geom("basket_floor")
+    base = floor.pos + [0, 0, floor.size[2]]
+
+    def place(kind, index, offset, angles=(0, 0, 0)):
+        body = m.body(groups[kind][index])
+        start = m.jnt_qposadr[body.jntadr[0]]
+        key.qpos[start : start + 3] = base + offset
+        key.qpos[start + 3 : start + 7] = Rotation.from_euler(
+            "xyz", angles, degrees=True
+        ).as_quat(scalar_first=True)
+
+    for i in range(3):
+        x, y = -0.089, (i - 1) * 0.147
+        place("caramel", i, [x, y, 0.0111], (0, 0, 90))
+        place("can", i, [x, y, 0.0807])
+        place("can", i + 3, [x, y, 0.1978])
+        place("caramel", i + 3, [x, y, 0.279], (90, 0, 90))
+    for i in range(8):
+        place(
+            "chips",
+            i,
+            [0.063, 0.11 if i % 2 else -0.11, 0.0202 + 0.0403 * (i // 2)],
+            (0, 0, 90),
+        )
+
+    # These contact assumptions are local to the loaded trial, not hardware values.
+    m.opt.cone = mj.mjtCone.mjCONE_ELLIPTIC
+    m.opt.impratio = 30
+    for i in range(m.ngeom):
+        if m.geom(i).name.startswith("bin_"):
+            # The thin cardboard floor must arrest the drop before the underlying case.
+            m.geom_solref[i] = [0.004, 1]
+            m.geom_priority[i] = 1
+    for pad in ("pad1", "pad2"):
+        i = m.body(pad).geomadr[0]
+        m.geom_solref[i] = [0.005, 1]
+        m.geom_priority[i] = 1
+        m.geom_condim[i] = 4
+        m.geom_friction[i] = [1.1, 0.005, 0.0001]
+    d = mj.MjData(m)
+    mj.mj_resetDataKeyframe(m, d, key.id)
+    mj.mj_forward(m, d)
+    if any(c.dist < -1e-6 for c in d.contact):
+        raise Rejected("Initial scene overlap")
+    return m
+
+
+class Transfer(Reach):
+    def ik(self, seed, pos, axis, jaws=None):
+        """Fit the whole gripper frame for pickup; allow free roll for placement."""
+        m, d = self.m, self.d
+        q = seed.copy()
+        J = np.zeros((6, m.nv))
+        base = m.body("left_dex1_base_link").id
+        if jaws is not None:
+            orient = np.column_stack((axis, jaws, np.cross(axis, jaws)))
+
+        def fk(x):
+            q[1:] = x
+            d.qpos[self.q] = q
+            mj.mj_kinematics(m, d)
+            mj.mj_comPos(m, d)
+            mj.mj_camlight(m, d)
+            return d.site_xpos[self.tip], d.xmat[base].reshape(3, 3)
+
+        def error(x):
+            p, rot = fk(x)
+            if jaws is not None:
+                return np.r_[
+                    p - pos, 0.15 * Rotation.from_matrix(rot @ orient.T).as_rotvec()
+                ]
+            return np.r_[p - pos, 0.115 * (rot[:, 0] - axis), 0.005 * (x - seed[1:])]
+
+        def jac(x):
+            _, rot = fk(x)
+            mj.mj_jacSite(m, d, J[:3], J[3:], self.tip)
+            if jaws is not None:
+                return np.vstack((J[:3, self.arm], 0.15 * J[3:, self.arm]))
+            return np.vstack(
+                (
+                    J[:3, self.arm],
+                    0.115 * np.cross(J[3:, self.arm].T, rot[:, 0]).T,
+                    0.005 * np.eye(7),
+                )
+            )
+
+        fit = least_squares(
+            error,
+            seed[1:],
+            jac=jac,
+            bounds=(self.lo[1:], self.hi[1:]),
+            gtol=1e-7,
+            max_nfev=45 if jaws is not None else 120,
+        )
+        residual = error(fit.x)
+        angle = np.linalg.norm(residual[3:6]) / (0.15 if jaws is not None else 0.115)
+        if np.linalg.norm(residual[:3]) > TOLERANCE or angle > 0.05235:
+            raise Rejected("No matching gripper pose")
+        return q
+
+    def pickup_path(self, choice):
+        seed = np.r_[self.start[0], PICK_SEED]
+        poses = []
+        for height in (0, 0.08, 0.18, 0.24):
+            target = choice.center + [0, 0, height]
+            seed = self.ik(seed, target, np.array([0.0, 0.0, -1.0]), choice.jaws)
+            poses.append(seed)
+        return poses
+
+    def placement(self, box):
+        # This part is independent of the image, pickup pixel and VLM answer.
+        turned = np.r_[np.deg2rad(BOX_YAWS[box - 1]), HOME]
+        target = self.targets[box].copy()
+        target[2] += 0.01
+        if box <= 3:
+            target[:2] = self.m.geom(f"bin_{box - 1}_floor").pos[:2]
+            target[1] += -0.03 if box < 3 else 0.03
+        direction = target - self.pelvis
+        direction[2] = 0
+        direction /= np.linalg.norm(direction)
+        tilt = np.deg2rad(20 if box <= 3 else 50)
+        axis = direction * np.sin(tilt) - [0, 0, np.cos(tilt)]
+        return turned, self.ik(turned, target, axis), target
+
+
+class Trial:
+    """Use simulated contacts for verification. Neither arm nor product is teleported."""
+
+    def __init__(self, planner):
+        self.plan = planner
+        self.m = m = planner.m
+        self.d = d = mj.MjData(m)
+        mj.mj_resetDataKeyframe(m, d, m.key("inspect").id)
+        mj.mj_step(m, d, nstep=2500)
+        mj.mj_forward(m, d)
+        self.pads = {m.body("pad1").id, m.body("pad2").id}
+        self.products = set(m.jnt_bodyid[m.jnt_type == mj.mjtJoint.mjJNT_FREE])
+        self.obj = None
+        self.holding = self.lifted = False
+        self.dofs = m.jnt_dofadr[m.actuator_trnid[planner.controls, 0]]
+        self.stable = self.lost = self.drift = 0
+        self.frames = []
+        self.labels = []
+
+    def relative(self):
+        tcp = self.d.site("left_tcp")
+        return tcp.xmat.reshape(3, 3).T @ (self.d.xpos[self.obj] - tcp.xpos)
+
+    def monitor(self, gripping):
+        m, d = self.m, self.d
+        touches = {}
+        pairs = d.contact.geom
+        for a, b in m.geom_bodyid[pairs[self.plan.robot[pairs].any(axis=1)]]:
+            if b in self.pads:
+                a, b = b, a
+            if not gripping or a not in self.pads or b not in self.products:
+                raise Rejected("Unexpected arm or hand contact")
+            touches.setdefault(b, set()).add(a)
+        if len(touches) > 1 or (
+            touches and self.obj is not None and self.obj not in touches
+        ):
+            raise Rejected("Multiple or changed products in fingers")
+        both = bool(touches) and next(iter(touches.values())) == self.pads
+        if both and self.obj is None:
+            self.obj = next(iter(touches))
+        self.stable = self.stable + m.opt.timestep if both else 0
+        if self.holding:
+            if self.lifted:
+                bodies = m.geom_bodyid[pairs]
+                for a, b in bodies[(bodies == self.obj).any(axis=1)]:
+                    if (b if a == self.obj else a) not in self.pads:
+                        raise Rejected("Payload hit an obstacle during transfer")
+            self.lost = 0 if both else self.lost + m.opt.timestep
+            self.drift = max(
+                self.drift, np.linalg.norm(self.relative() - self.reference)
+            )
+            if self.lost >= 0.025 or self.drift > 0.01:
+                raise Rejected("Grip lost or payload slipped")
+        if d.warning.number.any() or not np.isfinite(d.qpos).all():
+            raise Rejected("Unstable physics")
+
+    def move(self, phase, pose, gap, seconds, gripping=False):
+        m, d = self.m, self.d
+        start = d.ctrl.copy()
+        goal = start.copy()
+        goal[self.plan.controls] = pose
+        for i in (1, 2):
+            goal[m.actuator(f"left_dex1_finger_joint_{i}").id] = gap
+        n = round(seconds / m.opt.timestep)
+        for k in range(n):
+            t = (k + 1) / n
+            d.ctrl[:] = start + (goal - start) * t**3 * (10 + t * (-15 + 6 * t))
+            mj.mj_step(m, d)
+            self.monitor(gripping)
+            if k % 10 == 0:
+                if any(
+                    mj.mj_geomDistance(m, d, a, b, 0.01, None) < CLEARANCE
+                    for a, b in self.plan.pairs
+                ):
+                    raise Rejected("Arm self-clearance failed")
+                self.frames.append(d.qpos.copy())
+                self.labels.append(phase)
+        mj.mj_forward(m, d)
+
+    def verify_close(self):
+        if self.obj is None or self.stable < 0.1:
+            raise Rejected("No stable two-finger grasp")
+        if not self.m.body(self.obj).name.startswith("caramel_"):
+            raise Rejected("Unexpected product")
+        self.reference = self.relative()
+        self.holding = True
+        self.initial_height = self.d.xpos[self.obj, 2]
+
+    def verify_lift(self):
+        if (
+            not self.holding
+            or self.stable < 0.1
+            or self.d.xpos[self.obj, 2] < self.initial_height + 0.03
+        ):
+            raise Rejected("Lift did not confirm the grasp")
+        self.lifted = True
+
+    def verify_pose(self, target):
+        self.verify_lift()
+        if (
+            np.max(abs(self.d.qpos[self.plan.q] - target)) > 0.01
+            or np.max(abs(self.d.qvel[self.dofs])) > 0.01
+        ):
+            raise Rejected("Arm or waist did not settle at the handoff pose")
+
+    def extent(self):
+        rotation = self.d.xmat[self.obj].reshape(3, 3)
+        return abs(rotation) @ self.m.geom_size[self.m.body(self.obj).geomadr[0]]
+
+    def inside_opening(self, box):
+        floor = self.m.geom(f"bin_{box - 1}_floor")
+        wall = self.m.geom(f"bin_{box - 1}_side1")
+        inside = floor.size[:2] - 2 * wall.size[0]
+        return np.all(
+            abs(self.d.xpos[self.obj, :2] - floor.pos[:2]) + self.extent()[:2]
+            < inside - 0.005
+        )
+
+    def release_ready(self, box, target):
+        d = self.d
+        self.verify_lift()
+        v = self.m.body(self.obj).dofadr[0]
+        if not (
+            self.stable >= 0.2
+            and self.inside_opening(box)
+            and np.linalg.norm(d.site_xpos[self.plan.tip] - target) < TOLERANCE
+            and np.linalg.norm(d.qvel[v : v + 3]) < 0.01
+            and np.linalg.norm(d.qvel[v + 3 : v + 6]) < 0.2
+            and np.max(abs(d.qvel[self.dofs])) < 0.01
+        ):
+            raise Rejected("Not stationary, held and clear over the requested box")
+
+    def verify_result(self, box):
+        m, d = self.m, self.d
+        floor = m.geom(f"bin_{box - 1}_floor")
+        wall = m.geom(f"bin_{box - 1}_side1")
+        basket = m.geom("basket_floor")
+        z = d.xpos[self.obj, 2]
+        half = self.extent()[2]
+        v = m.body(self.obj).dofadr[0]
+        others = d.xpos[list(self.products - {self.obj})]
+        if not (
+            self.inside_opening(box)
+            and z + half < wall.pos[2] + wall.size[2]
+            and z - half >= floor.pos[2] + floor.size[2] - 0.001
+            and np.linalg.norm(d.qvel[v : v + 3]) < 0.03
+            and np.linalg.norm(d.qvel[v + 3 : v + 6]) < 0.5
+            and np.all(abs(others[:, :2] - basket.pos[:2]) < basket.size[:2])
+            and np.all(others[:, 2] > basket.pos[2])
+        ):
+            raise Rejected("Placement or settling check failed")
+
+    def run(self, box, choice):
+        p = self.plan
+        pick, lift, high, above = p.pickup_path(choice)
+        via = np.r_[p.start[0], VIA]
+        home = np.r_[p.start[0], HOME]
+        self.move("Face chair / select carton", p.start, OPEN, 0.3)
+        self.move("Approach", via, OPEN, 1.55)
+        self.move("Approach", above, OPEN, 1.7)
+        self.move("Lower", lift, OPEN, 1.0)
+        self.move("Align", pick, OPEN, 0.8)
+        self.move("Align", pick, OPEN, 0.3)
+        self.move("Close", pick, CLOSED, 0.5, True)
+        self.move("Verify two-pad contact", pick, CLOSED, 0.3, True)
+        self.verify_close()
+        self.move("Test lift", lift, CLOSED, 0.85, True)
+        self.verify_lift()
+        self.move("Grasp verified / clear basket", high, CLOSED, 0.8, True)
+        self.move("Return to home", home, CLOSED, 1.8, True)
+        self.move("Home", home, CLOSED, 0.3, True)
+        self.verify_pose(home)
+        turned, end, target = p.placement(box)
+        self.move("Turn to boxes", turned, CLOSED, 2.2, True)
+        self.move("Settle yaw", turned, CLOSED, 0.3, True)
+        self.verify_pose(turned)
+        self.move("Move over box", end, CLOSED, 1.6, True)
+        self.move("Stop and check clearance", end, CLOSED, 0.4, True)
+        self.release_ready(box, target)
+        self.holding = False
+        self.move("Release", end, OPEN, 0.4, True)
+        self.move("Settle", end, OPEN, 1.4)
+        self.verify_result(box)
+        self.labels[-1] = "Placement verified"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    dest = ap.add_mutually_exclusive_group()
+    dest.add_argument("--box", type=int, choices=range(1, 7), default=5)
+    dest.add_argument("--suite", action="store_true")
+    ap.add_argument("--view", action="store_true")
+    ap.add_argument(
+        "--vlm",
+        type=Path,
+        help="Local MLX vision model directory. Omit to replay the recorded decision.",
+    )
+    args = ap.parse_args()
+    m = practice_scene()
+    planner = Transfer(m)
+    folder = ROOT / "results/chair-pick"
+    policy = "Local VLM" if args.vlm else "Recorded VLM choice"
+    try:
+        name, choice = select(m, planner.d, folder, args.vlm)
+    except Rejected as exc:
+        raise SystemExit(f"Stopped before pickup: {exc}") from exc
+    print(f"{policy}: {name} at {choice.pixel} | {folder / 'choices.png'}", flush=True)
+    histories, labels = {}, {}
+    boxes = range(1, 7) if args.suite else [args.box]
+    for box in boxes:
+        trial = Trial(planner)
+        try:
+            trial.run(box, choice)
+        except Rejected as exc:
+            print(f"Box {box}: STOP: {exc}", flush=True)
+            continue
+        print(
+            f"Box {box}: placed | drift {trial.drift * 1000:.2f} mm | {trial.d.time - 5:.2f} s",
+            flush=True,
+        )
+        histories[box], labels[box] = trial.frames, trial.labels
+    print(f"Verified placements: {len(histories)}/{len(boxes)}", flush=True)
+    if args.view and histories:
+        replay(m, histories, labels, policy)
+    if len(histories) != len(boxes):
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

@@ -11,7 +11,27 @@ python -m pip install -r code/sim/requirements.txt
 python code/sim/test_benchmark.py
 ```
 
-## 6 個の箱への到達を再生する
+## 把持・確認・旋回・配置
+
+```sh
+mjpython code/sim/chair_pick.py --box 5 --view
+python code/sim/chair_pick.py --suite
+```
+
+Linux では `mjpython` の代わりに `python` を使う。既定では記録済みの VLM の**選択結果**だけを使い、軌道は毎回計算する。椅子を向いた姿勢から頭部 RGB-D を描画し、深度から露出した小箱の細い上面を検出する。記録した選択結果は想定した 2 領域が見つかったときだけ使用する。画像は `results/chair-pick/choices.png` に保存する。画面を開かない場合も描画環境が必要。
+
+Apple Silicon で毎回推論するには、別のシミュレーション環境に基本パッケージと以下の追加パッケージを入れる。`MODEL` にローカルの MLX 形式 Qwen3.5-0.8B-bf16 のディレクトリを指定する。重みは同梱しない。
+
+```sh
+python -m pip install mlx-vlm==0.4.4 transformers==5.27.1 torch==2.16.0 torchvision==0.29.2
+HF_HUB_OFFLINE=1 mjpython code/sim/chair_pick.py --vlm "$MODEL" --suite --view
+```
+
+VLM は候補を示した画像からラベルを選び、ローカルの逆運動学と制御で接近・把持する。同じ小箱に両指が接触し、試しに 3 cm 以上持ち上げられた場合のみ、腕を共通の高い搬送姿勢に戻す。腕の目標角を保って腰を指定の向きまで回し、そのヨー角を固定して箱へ接近する。商品と腕が開口部の上で静止してから指を開く。滑り、衝突、箱内での静止、残り 19 個の位置を確認する。右腕は胴体に対して固定する。
+
+缶の上に小箱を載せた 20 個の練習配置で、接触特性は簡略化し、把持確認にはシミュレーションの状態を使う。`--suite` は **1 回**の選択結果を共有し、箱ごとに同じ初期配置に戻す。確認するのは 6 通りの行き先であり、独立した 6 回の認識やランダムな山からの把持ではない。ビューアーには成功した軌道のみ表示する。実機には接続しない。
+
+## 何も持たずに 6 個の箱への到達を再生する
 
 `--view` を使うときは macOS では `mjpython`、Linux では `python` で実行する。`--view` なしの到達確認では画面は不要で、箱ごとの結果を表示する。
 

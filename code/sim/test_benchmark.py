@@ -6,13 +6,15 @@ import tempfile
 import unittest
 from argparse import Namespace
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import mujoco as mj
 import numpy as np
 from benchmark import Episode, make_scene, orientation
 from chair import yaw_preview
+from chair_pick import HOME, OPEN, Transfer, Trial, practice_scene
 from dream_sim import decode, feed
+from pick_policy import Candidate, Rejected
 
 
 class ChairLayout(unittest.TestCase):
@@ -87,6 +89,49 @@ class ChairLayout(unittest.TestCase):
             )
             self.assertTrue((d.xpos[products, 2] > basket.pos[2]).all())
             self.assertFalse(d.warning.number.any())
+
+
+class LoadedTransfer(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.planner = Transfer(practice_scene())
+        # Substitute a camera estimate to keep these physics checks independent of OpenGL and MLX.
+        cls.choice = Candidate(
+            (147, 364), np.array([0.36916, 0.58992, 0.73554]), np.array([1.0, 0.0, 0.0])
+        )
+
+    def test_no_contact_blocks_home_and_turn(self):
+        trial = Trial(self.planner)
+        with (
+            patch("chair_pick.CLOSED", OPEN),
+            self.assertRaisesRegex(Rejected, "two-finger"),
+        ):
+            trial.run(5, self.choice)
+        self.assertNotIn("Return to home", trial.labels)
+        self.assertNotIn("Turn to boxes", trial.labels)
+        self.assertNotIn("Release", trial.labels)
+
+    def test_hold_home_turn_release(self):
+        trial = Trial(self.planner)
+        trial.run(5, self.choice)
+        self.assertEqual(trial.labels[-1], "Placement verified")
+        self.assertLess(trial.drift, 0.01)
+        phases = [
+            "Test lift",
+            "Home",
+            "Turn to boxes",
+            "Settle yaw",
+            "Move over box",
+            "Release",
+        ]
+        indices = [trial.labels.index(name) for name in phases]
+        self.assertEqual(indices, sorted(indices))
+        joints = np.asarray(trial.frames)[:, self.planner.q]
+        np.testing.assert_allclose(joints[indices[2], 1:], HOME, atol=0.01)
+        self.assertLess(np.max(abs(joints[indices[2] : indices[3], 1:] - HOME)), 0.01)
+        self.assertLess(np.ptp(joints[indices[4] :, 0]), 0.01)
+        with self.assertRaises(Rejected):
+            trial.verify_result(6)
 
 
 class Sorting(unittest.TestCase):
