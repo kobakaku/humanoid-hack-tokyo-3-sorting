@@ -1,4 +1,4 @@
-"""Local, robot-free MuJoCo layout preview. Dimensions in the input JSON are cm."""
+"""Offline MuJoCo layout preview. Dimensions in the input JSON are cm."""
 
 import argparse
 import json
@@ -9,6 +9,7 @@ import mujoco as mj
 import numpy as np
 from PIL import Image
 from products import basket_details, decorate, register
+from scipy.spatial.transform import Rotation
 
 root = Path(__file__).resolve().parents[2]
 config = json.loads((root / "code/sim/config/layout-estimate.json").read_text())
@@ -35,9 +36,19 @@ parser.add_argument(
     help="Repeatable package rotations and position jitter",
 )
 parser.add_argument(
-    "--layout", choices=["venue", "practice", "line", "arc"], default="arc"
+    "--layout",
+    choices=["venue", "practice", "line", "arc", "chair", "chair-boxes"],
+    default="arc",
+)
+parser.add_argument(
+    "--centered",
+    action="store_true",
+    help="Center the case in front of the G1 and move the chair back 18 cm",
 )
 args = parser.parse_args()
+on_chair = args.layout in ("chair", "chair-boxes")
+if args.centered and not on_chair:
+    parser.error("--centered requires --layout chair or chair-boxes")
 output = args.output
 output.mkdir(parents=True, exist_ok=True)
 scene = ET.Element("mujoco", model="Pickers tabletop")
@@ -75,7 +86,7 @@ def block(name, pos, dims, color):
     )
 
 
-def container(name, x, y, width, depth, height, thick, bottom, color):
+def container(name, x, y, h, width, depth, height, thick, bottom, color):
     block(name + "_floor", (x, y, h + bottom / 2), (width, depth, bottom), color)
     for sign in (-1, 1):
         block(
@@ -92,33 +103,56 @@ def container(name, x, y, width, depth, height, thick, bottom, color):
         )
 
 
-table = config["table"]
-w, d = table["measured_width_depth"]
-h = table["measured_height"]
-block("table", (0, 0, h - 2), (w, d, 4), ".34 .43 .29")
+# Box centers use the near-right corner of the support; world XY uses its center.
 b = config["destination_boxes"]
 bw, bd = b["reported_width"], b["assumed_depth"]
 bh = b["reported_wall_height"] + (b["flap_length"] if args.upright else 0)
-x0, y0 = b["estimated_first_center"]
 basket = config["basket"]
 ow, od, oh = basket["venue_dimensions"]
-if args.layout != "venue":
-    layout = config[args.layout + "_layout"]
-    centers = layout["box_centers"]
-    x, y = layout["basket_center"]
+if on_chair:
+    import chair
+
+    layout = config["chair_layout"].copy()
+    if args.centered:
+        layout.update(config["chair_centered"])
+    w, d, h = layout["case_width_depth_height"]
+    centers = layout["box_centers"] if args.layout == "chair-boxes" else []
+    footprints = []
+    x, y, support = chair.furniture(world, layout, (ow, od))
+    ow, od = od, ow
+    world.find("camera[@name='overview']").attrib.update(
+        pos="1.6 -1.93 1.85", xyaxes=".85 .53 0 -.24 .39 .89", fovy="36"
+    )
+    world.find("camera[@name='top']").attrib.update(
+        pos=".24 .2 2.9", xyaxes="-1 0 0 0 -1 0", fovy="38"
+    )
 else:
-    centers = [
-        (x0 + i * (bw + b["assumed_gap"]), y0 + j * (bd + b["assumed_gap"]))
-        for j in range(b["rows"])
-        for i in range(b["columns"])
-    ]
-    x, y = basket["estimated_center"]
-assert len(centers) == 6
-footprints = [(x, y, ow, od)] + [(cx, cy, bw, bd) for cx, cy in centers]
+    table = config["table"]
+    w, d = table["measured_width_depth"]
+    h = table["measured_height"]
+    block("table", (0, 0, h - 2), (w, d, 4), ".34 .43 .29")
+    if args.layout != "venue":
+        layout = config[args.layout + "_layout"]
+        centers = layout["box_centers"]
+        x, y = layout["basket_center"]
+    else:
+        x0, y0 = b["estimated_first_center"]
+        centers = [
+            (x0 + i * (bw + b["assumed_gap"]), y0 + j * (bd + b["assumed_gap"]))
+            for j in range(b["rows"])
+            for i in range(b["columns"])
+        ]
+        x, y = basket["estimated_center"]
+    footprints = [(x, y, ow, od)]
+    x, y, support = x - w / 2, d / 2 - y, h
+
+assert len(centers) == (0 if args.layout == "chair" else 6)
+footprints.extend((cx, cy, bw, bd) for cx, cy in centers)
 for k, (cx, cy, width, depth) in enumerate(footprints):
     assert width / 2 <= cx <= w - width / 2 and depth / 2 <= cy <= d - depth / 2
     for px, py, pw, pd in footprints[:k]:
         assert abs(cx - px) >= (width + pw) / 2 or abs(cy - py) >= (depth + pd) / 2
+
 # Rows sampled from docs/print/apriltag_36h11_1-10_80mm.pdf (IDs 1–6).
 # Each byte is one 8-cell row, most significant bit at viewer left; 1 = white.
 TAG_ROWS = (
@@ -156,28 +190,30 @@ def tag_panel(tag_id, x, y, z):
 
 
 for k, (cx, cy) in enumerate(centers):
-    container(f"bin_{k}", cx - w / 2, d / 2 - cy, bw, bd, bh, 0.35, 0.4, ".65 .41 .21")
+    container(
+        f"bin_{k}", cx - w / 2, d / 2 - cy, h, bw, bd, bh, 0.35, 0.4, ".65 .41 .21"
+    )
     tag_panel(k + 1, cx - w / 2, d / 2 - cy + bd / 2, h + bh - 6)
 
-ET.SubElement(
-    world,
-    "camera",
-    name="tags",
-    pos="0 1.5 2.65",
-    xyaxes="-1 0 0 0 -.79 .61",
-    fovy="34",
-)
-print(args.layout, "max center depth (cm):", max(cy for _, cy in centers))
-x, y = x - w / 2, d / 2 - y
+if centers:
+    ET.SubElement(
+        world,
+        "camera",
+        name="tags",
+        pos="0 1.5 2.65",
+        xyaxes="-1 0 0 0 -.79 .61",
+        fovy="34",
+    )
+    print(args.layout, "max center depth (cm):", max(cy for _, cy in centers))
 wall = basket["assumed_wall"]
 iw, idp, ih = ow - 2 * wall, od - 2 * wall, oh - basket["assumed_floor"]
-container("basket", x, y, ow, od, oh, wall, oh - ih, ".85 .79 .63")
-basket_details(world, x, y, h, ow, od, oh, wall)
+container("basket", x, y, support, ow, od, oh, wall, oh - ih, ".85 .79 .63")
+basket_details(world, x, y, support, ow, od, oh, wall)
 ET.SubElement(
     world,
     "camera",
     name="basket",
-    pos=cm((x, y, h + 84)),
+    pos=cm((x, y, support + 84)),
     xyaxes="1 0 0 0 1 0",
     fovy="43",
 )
@@ -248,12 +284,18 @@ for k, (kind, dx, dy, shape, size, mass, color) in enumerate(items):
         dx, dy = (k - 18.5) * 19, 0
     dx, dy = np.array([dx, dy]) + rng.uniform(-0.55, 0.55, 2)
     yaw = rng.uniform(-8, 8) if kind == "chips" else rng.uniform(-45, 45)
+    orientation = {"euler": f"{roll} 0 {yaw}"}
+    if on_chair:
+        # Rotate the entire pack, including the two horizontal cans, with the basket.
+        dx, dy = -dy, dx
+        rot = Rotation.from_euler("ZXZ", [90, roll, yaw], degrees=True)
+        orientation = {"quat": " ".join(map(str, rot.as_quat(scalar_first=True)))}
     body = ET.SubElement(
         world,
         "body",
         name=f"{kind}_{k}",
-        pos=cm((x + dx, y + dy, h + oh - ih + levels[k])),
-        euler=f"{roll} 0 {yaw}",
+        pos=cm((x + dx, y + dy, support + oh - ih + levels[k])),
+        **orientation,
     )
     ET.SubElement(body, "freejoint")
     ET.SubElement(
@@ -265,40 +307,119 @@ for k, (kind, dx, dy, shape, size, mass, color) in enumerate(items):
         rgba=color + (" 0" if kind == "chips" else " 1"),
     )
     decorate(body, kind, products)
-mode = args.layout + "-" + ("upright" if args.upright else "standard")
+mode = args.layout + ("-centered" if args.centered else "")
+metadata = {}
+if centers:
+    mode += "-upright" if args.upright else "-standard"
+    metadata = {"centers": centers, "rim_height_cm": h + bh}
+if on_chair:
+    chair.robot(scene, layout, files)
+    metadata.update(
+        layout,
+        box_centers=centers,
+        basket_center_xy_cm=[x, y],
+        basket_rim_cm=support + oh,
+    )
 (output / (mode + ".xml")).write_text(ET.tostring(scene, encoding="unicode"))
-(output / (mode + ".json")).write_text(
-    json.dumps({"centers": centers, "rim_height_cm": h + bh})
-)
+(output / (mode + ".json")).write_text(json.dumps(metadata))
 if args.export_only:
     raise SystemExit(0)
 model = mj.MjModel.from_xml_string(ET.tostring(scene, encoding="unicode"), assets=files)
 data = mj.MjData(model)
+if on_chair:
+    mj.mj_resetDataKeyframe(model, data, model.key("inspect").id)
 mj.mj_forward(model, data)
-assert all(c.dist >= -1e-6 for c in data.contact), "Initial product overlap"
+assert all(c.dist >= -1e-6 for c in data.contact), "Initial scene overlap"
 mj.mj_step(model, data, nstep=2500)
 assert np.isfinite(data.qpos).all() and data.time > 4.99
 inside = sum(
-    abs(px * 100 - x) < iw / 2 and abs(py * 100 - y) < idp / 2 and pz * 100 > h
-    for px, py, pz in data.xpos[1:]
+    abs(px * 100 - x) < iw / 2 and abs(py * 100 - y) < idp / 2 and pz * 100 > support
+    for px, py, pz in data.xpos[
+        model.jnt_bodyid[model.jnt_type == mj.mjtJoint.mjJNT_FREE]
+    ]
 )
-print(f"{inside}/{len(items)} product centers over basket footprint; {bh} cm rim")
+print(
+    f"{inside}/{len(items)} product centers over basket footprint; basket rim {support + oh:g} cm above floor"
+)
 if args.view:
     import time
+    from threading import Event
 
     import mujoco.viewer
 
-    with mujoco.viewer.launch_passive(model, data) as viewer:
+    toggle = Event()
+    head = Event()
+    turn = None
+
+    def keypress(key):
+        if on_chair and key == ord("Y"):
+            toggle.set()
+        if on_chair and key == ord("H"):
+            head.set()
+
+    with mujoco.viewer.launch_passive(model, data, key_callback=keypress) as viewer:
         viewer.cam.type = mj.mjtCamera.mjCAMERA_FREE
         viewer.cam.lookat[:] = [0, 0, 0.82]
         viewer.cam.azimuth, viewer.cam.elevation, viewer.cam.distance = 90, -45, 2.15
+        if on_chair:
+            print(
+                "Y: turn empty-handed between basket and case | H: head / free camera"
+            )
+            head_id = model.camera("head").id
+            viewer.cam.lookat[:] = [0.24, 0.2, 0.6]
+            viewer.cam.azimuth, viewer.cam.elevation, viewer.cam.distance = (
+                121,
+                -26,
+                2.4,
+            )
+            yaw = data.actuator("waist_yaw").ctrl
+            basket_yaw = np.radians(layout["basket_yaw_deg"])
         while viewer.is_running():
             start = time.monotonic()
-            mj.mj_step(model, data, nstep=10)
+            if on_chair:
+                in_head = (
+                    viewer.cam.type == mj.mjtCamera.mjCAMERA_FIXED
+                    and viewer.cam.fixedcamid == head_id
+                )
+                if head.is_set():
+                    head.clear()
+                    in_head = not in_head
+                    viewer.cam.type = (
+                        mj.mjtCamera.mjCAMERA_FIXED
+                        if in_head
+                        else mj.mjtCamera.mjCAMERA_FREE
+                    )
+                    viewer.cam.fixedcamid = head_id if in_head else -1
+                viewer.opt.geomgroup[3] = not in_head
+                if toggle.is_set():
+                    toggle.clear()
+                    goal = 0 if yaw[0] > basket_yaw / 2 else basket_yaw
+                    turn = chair.yaw_preview(yaw[0], goal, model.opt.timestep)
+            if turn is None:
+                mj.mj_step(model, data, nstep=10)
+            else:
+                for _ in range(10):
+                    value = next(turn, None)
+                    if value is None:
+                        turn = None
+                        break
+                    yaw[0] = value
+                    mj.mj_step(model, data)
             viewer.sync()
             time.sleep(max(0, 10 * model.opt.timestep - (time.monotonic() - start)))
 else:
+    cameras = ["overview", "top", "basket"]
+    options = mj.MjvOption()
+    if on_chair:
+        options.geomgroup[3] = 1
+    if centers:
+        cameras.append("tags")
     with mj.Renderer(model, 800, 1200) as renderer:
-        for camera in ("overview", "top", "basket", "tags"):
-            renderer.update_scene(data, camera=camera)
+        for camera in cameras:
+            renderer.update_scene(data, camera=camera, scene_option=options)
             Image.fromarray(renderer.render()).save(output / f"{mode}-{camera}.png")
+    if on_chair:
+        options.geomgroup[3] = 0  # Exclude the simplified head shell around the lens.
+        with mj.Renderer(model, 480, 640) as renderer:
+            renderer.update_scene(data, camera="head", scene_option=options)
+            Image.fromarray(renderer.render()).save(output / f"{mode}-head.png")

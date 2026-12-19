@@ -9,6 +9,18 @@
   "practice_layout": {"basket_center": [82, 20], "box_centers": [[15, 15], [41, 15], [123, 15], [15, 41], [41, 41], [123, 41]]},
   "line_layout": {"basket_center": [82, 20], "box_centers": [[24, 54], [50, 54], [76, 54], [102, 54], [128, 54], [154, 54]]},
   "arc_layout": {"basket_center": [82, 20], "box_centers": [[16, 19], [43, 43], [70, 57], [97, 57], [124, 43], [151, 19]]},
+  "chair_layout": {
+    "frame": "Estimates in cm. Pelvis relative to case center on ground, +X robot left, +Y toward robot. Seat offset from pelvis: left, forward. Chair faces robot.",
+    "case_width_depth_height": [91, 66, 73],
+    "pelvis_xyz": [24, 53, 80],
+    "seat_left_forward": [46, 12],
+    "seat_width_depth_height": [48, 42, 45],
+    "back_top": 80,
+    "pitch_deg": 9,
+    "basket_yaw_deg": 72,
+    "box_centers": [[77.5, 14], [51.5, 14], [25.5, 14], [77.5, 40], [51.5, 40], [25.5, 40]]
+  },
+  "chair_centered": {"pelvis_xyz": [0, 53, 80], "seat_left_forward": [46, -6]},
   "robot_to_table_distance": null,
   "head_camera_pose": null,
   "sources": ["frames/venue-10s.jpg", "frames/venue-6s.jpg", "docs/event/README.md", "HHT3 organizer item list DOCX"]

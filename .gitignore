@@ -10,6 +10,8 @@ __pycache__/
 /sim-ref/
 /code/sim/*
 !/code/sim/venue.py
+!/code/sim/chair.py
+!/code/sim/chair_reach.py
 !/code/sim/products.py
 !/code/sim/reach.py
 !/code/sim/g1.py

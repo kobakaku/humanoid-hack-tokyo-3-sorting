@@ -45,8 +45,8 @@ def quat(r):
     return vec(np.roll(r.as_quat(), 1))
 
 
-def add_robot(scene, position, pitch):
-    """Pelvis fixed, heading along world -Y. Only the left arm and fingers are actuated."""
+def add_robot(scene, position, pitch, *, waist_yaw=False):
+    """Fixed pelvis facing -Y, left arm and fingers, optional waist yaw."""
     joints = {j.get("name"): j for j in urdf().findall("joint")}
     actuators = ET.SubElement(scene, "actuator")
 
@@ -103,9 +103,10 @@ def add_robot(scene, position, pitch):
         pos=vec(position),
         euler="0 0 -90",
     )
-    torso = link(
-        link(link(pelvis, "waist_yaw"), "waist_roll"), "waist_pitch", np.radians(pitch)
-    )
+    waist = link(pelvis, "waist_yaw")
+    if waist_yaw:
+        drive(waist, "waist_yaw")
+    torso = link(link(waist, "waist_roll"), "waist_pitch", np.radians(pitch))
     geom(torso, type="box", size=".062 .089 .13", pos="0 0 .14", rgba=".84 .86 .88 1")
     cam = link(torso, "d435")
     ET.SubElement(cam, "camera", name="head", xyaxes="0 -1 0 0 0 1", fovy="42.5")

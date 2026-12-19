@@ -4,6 +4,24 @@
 
 Our first milestone is L1: pick one item from the basket and place it on the table. The display selects the destination, not the item. Prefer an exposed rigid box when the approach and lift are clear. A good mask alone doesn't prove we can pick it.
 
+## Practice scenes: basket on the left chair
+
+With the [simulation environment](measurements.md) active, run:
+
+```sh
+python code/sim/venue.py --layout chair --seed 4
+mjpython code/sim/venue.py --layout chair --seed 4 --view
+mjpython code/sim/venue.py --layout chair-boxes --centered --seed 4 --view
+```
+
+Use `python` for the viewer on Linux. The first run fetches the pinned G1 URDF if missing. The first command writes `results/venue/chair.xml` (start from keyframe `inspect`), layout JSON and overview, top, basket and head PNGs. In the viewer, **H** switches between the head and free cameras; **Y** turns the empty-handed torso between the basket and the black case. Only the left hand has a gripper. The right arm stays fixed relative to the torso, and the legs are visual only.
+
+The [chair_layout estimates](../../code/sim/config/layout-estimate.json) put a 47 × 32 × 25 cm basket on a 45 cm seat to the G1's left. The 91 × 66 × 73 cm case has a clear top, without the six bins. The 72° view angle, offsets and heights are simulation assumptions, not calibrated motion targets. The chair, basket and case are fixed; only the products and upper body move.
+
+`chair` leaves the top clear for L1. `chair-boxes` adds six 25 cm square boxes with 25 cm rims (17 cm with `--folded`). Looking from the G1, the near row is 1–3 from left to right and the far row is 4–6. This numbering is provisional. `--centered` moves the case 24 cm to the G1's left to align its center with the pelvis, and moves the chair 18 cm back to clear the case. The basket center is then 46 cm left and 6 cm behind the pelvis. These previews are separate from the scored benchmark.
+
+Planned handoff: the VLM-guided picker selects and lifts one product, verifies retention and returns to a repeatable home pose with both arms roughly straight. After waist yaw toward the case, a separate placement routine stops above a clear patch and releases while stationary. The preview does not implement the pick, loaded home pose or release. The six-bin benchmark is separate.
+
 ## Work together
 
 Use `pickers/ash-satwik` for shared plans and agreed interfaces. On your laptop, from an existing clone:

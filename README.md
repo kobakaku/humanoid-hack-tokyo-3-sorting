@@ -9,7 +9,7 @@
 [![Robot](https://img.shields.io/badge/Robot-Unitree%20G1%20%2B%20Dex1--1-2da44e)](docs/steps/0a-connect.md)
 [![Compute](https://img.shields.io/badge/Compute-Jetson%20Thor-76b900)](docs/README.md)
 
-[日本語](README.ja.md) · [Docs](docs/README.md) · [Team](docs/team.md)
+[日本語](README.ja.md) · [Docs](docs/README.md) · [Run the MuJoCo simulation](docs/simulation.md) · [Team](docs/team.md)
 
 <img src="docs/images/grasp_pair.png" width="720" alt="Grasping in simulation">
 
@@ -41,6 +41,7 @@
 ## 🗂️ Repository layout
 
 ```
+code/sim/    offline MuJoCo scenes and left-hand reach checks
 code/real/   the system that runs on the G1, one directory per step
   s0a_connect/  s0b_teleop/  s0c_calibration/
   s1_read_number/  s2a_find_items/  s2b_find_boxes/

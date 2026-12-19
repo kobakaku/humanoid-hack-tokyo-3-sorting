@@ -1,5 +1,7 @@
 """Offline scoring and Dream adapter tests. The first run fetches the pinned G1 URDF."""
 
+import subprocess
+import sys
 import tempfile
 import unittest
 from argparse import Namespace
@@ -9,7 +11,82 @@ from unittest.mock import Mock
 import mujoco as mj
 import numpy as np
 from benchmark import Episode, make_scene, orientation
+from chair import yaw_preview
 from dream_sim import decode, feed
+
+
+class ChairLayout(unittest.TestCase):
+    def scene(self, layout, name, *options):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).with_name("venue.py")),
+                    "--layout",
+                    layout,
+                    *options,
+                    "--export-only",
+                    "--output",
+                    tmp,
+                ],
+                check=True,
+            )
+            return mj.MjModel.from_xml_path(str(Path(tmp) / f"{name}.xml"))
+
+    def test_centered_boxes(self):
+        m = self.scene("chair-boxes", "chair-boxes-centered-upright", "--centered")
+        table, seat = m.geom("table"), m.geom("chair_seat")
+        self.assertAlmostEqual(table.pos[0], m.body("pelvis").pos[0])
+        self.assertGreater(seat.pos[1] - seat.size[1], table.pos[1] + table.size[1])
+        floors = [m.geom(f"bin_{i}_floor") for i in range(6)]
+        for i, floor in enumerate(floors):
+            self.assertAlmostEqual(
+                floor.pos[2] - floor.size[2], table.pos[2] + table.size[2]
+            )
+            self.assertTrue(
+                (
+                    abs(floor.pos[:2] - table.pos[:2]) + floor.size[:2]
+                    <= table.size[:2]
+                ).all()
+            )
+            self.assertEqual(m.geom(f"tag_{i + 1}_paper").contype[0], 0)
+        for row in (floors[:3], floors[3:]):
+            self.assertGreater(row[0].pos[0], row[1].pos[0])
+            self.assertGreater(row[1].pos[0], row[2].pos[0])
+        self.assertGreater(floors[0].pos[1], floors[3].pos[1])
+
+    def test_left_basket_and_empty_turn(self):
+        m = self.scene("chair", "chair")
+        d = mj.MjData(m)
+        mj.mj_resetDataKeyframe(m, d, m.key("inspect").id)
+        mj.mj_forward(m, d)
+        self.assertTrue(all(c.dist >= -1e-6 for c in d.contact))
+        seat, basket, table = (
+            m.geom(name) for name in ("chair_seat", "basket_floor", "table")
+        )
+        self.assertAlmostEqual(
+            seat.pos[2] + seat.size[2], basket.pos[2] - basket.size[2]
+        )
+        self.assertGreater(basket.pos[0], d.body("pelvis").xpos[0])
+        self.assertGreater(basket.pos[0] - basket.size[0], table.pos[0] + table.size[0])
+        self.assertFalse(any(m.geom(i).name.startswith("bin_") for i in range(m.ngeom)))
+        products = m.jnt_bodyid[m.jnt_type == mj.mjtJoint.mjJNT_FREE]
+        self.assertEqual(len(products), 20)
+        mj.mj_step(m, d, nstep=2500)
+        yaw = d.actuator("waist_yaw").ctrl
+        robot = m.body_rootid[m.geom_bodyid] == m.body("pelvis").id
+        for goal in (0, yaw[0]):
+            for value in yaw_preview(yaw[0], goal, m.opt.timestep):
+                yaw[0] = value
+                mj.mj_step(m, d)
+                self.assertFalse(robot[d.contact.geom].any())
+            mj.mj_step(m, d, nstep=250)
+            self.assertAlmostEqual(d.joint("waist_yaw").qpos[0], goal, places=3)
+            self.assertTrue(
+                (abs(d.xpos[products, :2] - basket.pos[:2]) < basket.size[:2]).all()
+            )
+            self.assertTrue((d.xpos[products, 2] > basket.pos[2]).all())
+            self.assertFalse(d.warning.number.any())
 
 
 class Sorting(unittest.TestCase):
