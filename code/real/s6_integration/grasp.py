@@ -27,6 +27,7 @@ TOUCH = 0.006                                  # the gripper may brush the pile 
 WALL_GAP = 0.006                               # gripper to basket wall [m]
 WALL_LEAN = 0.20                               # the walls come in by this much per metre below the rim
 MAX_TILT = 0.95                                # approach at most this far from straight down [rad]
+TOWARDS_ROBOT = 0.25                           # the hand cannot come from beyond an item towards the robot more than this (cosine)
 MAX_HITS = 0.09                                # share of the gripper points that may be inside the pile (loose items give way)
 ON_SHAPE = 0.006                               # a point this close to the fitted surface belongs to it [m]
 MIN_ON = 250                                   # fewest seen points a fitted shape must explain
@@ -365,6 +366,8 @@ def find_grasps(frame, basket, items=None, kind=None, limit=40):
             jobs = [("pinch", _bag_candidates(item.points, rng), film, pile.owner == index, 0.0, 1.0),
                     ("squeeze", _squeeze_candidates(item.points), film, pile.owner == index, 0.0, 1.0)]
         for style, cands, inside, mine, covered, sure in jobs:
+            # the left arm reaches from the robot's side: an approach that points back at the robot cannot be reached
+            cands = [k for k in cands if k[1][:2] @ k[0][:2] / max(np.linalg.norm(k[0][:2]), 1e-6) > -TOWARDS_ROBOT]
             if not cands:
                 continue
             opening = OPENING if style != "squeeze" else 0.085
@@ -381,7 +384,8 @@ def find_grasps(frame, basket, items=None, kind=None, limit=40):
             for g in np.nonzero(ok)[0]:
                 p, a, close, off = cands[g]
                 tilt = float(np.arccos(np.clip(-a[2], -1, 1)))
-                score = sure - 6 * hits[g] - 0.8 * under[g] - 5 * off - 0.25 * tilt - 0.8 * covered + 1.5 * (p[2] - basket.rim_z)
+                out_ = float(a[:2] @ p[:2] / max(np.linalg.norm(p[:2]), 1e-6))     # leaning away from the robot is easier to reach
+                score = sure - 6 * hits[g] - 0.8 * under[g] - 5 * off - 0.25 * tilt - 0.8 * covered + 1.5 * (p[2] - basket.rim_z) + 0.2 * out_
                 if style == "squeeze":
                     score -= 3.0
                 found.append((float(score), Ts[g], opening, style, item))
