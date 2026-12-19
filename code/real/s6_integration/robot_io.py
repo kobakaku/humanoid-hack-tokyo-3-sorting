@@ -1,0 +1,134 @@
+"""Send planned motions to the robot and read its state: the same calls for the real G1 and for a simulation.
+
+A robot is anything with
+  q()                               -> 29 measured joint angles (motor order)
+  command(q7, waist, hand)          -> set the targets: 7 left-arm angles, waist (yaw, pitch), hand 0 closed .. 1 open
+  tick(dt)                          -> let dt pass (real: sleep; simulation: step)
+  frame()                           -> scene_types.Frame from the head camera
+  hand_gap()                        -> measured distance between the finger pads [m], or None if unknown
+Robot.follow(segments) plays a plan from motion.py through those calls, with speed limits and a tracking check.
+RealG1 is the G1 over rt/arm_sdk (Unitree's balance control stays on; only the arms and the waist are commanded).
+"""
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+from kinematics import LEFT_ARM, RIGHT_ARM, WAIST
+from scene_types import Frame
+
+RATE = 50.0                 # commands per second
+ARM_SPEED = 0.5             # average speed limit of the arm joints [rad/s] (the peak is 1.5 times this)
+YAW_SPEED = 0.30            # waist yaw [rad/s]
+PITCH_SPEED = 0.15          # waist pitch [rad/s]
+ARM_LAG = 0.35              # stop if an arm joint is this far from its command [rad]
+WAIST_LAG = 0.20            # ... or a waist joint [rad]
+LAG_TIME = 0.4              # for this long [s]
+HAND_RAD = 5.0              # Dex1-1 angle sent for "open" [rad]; 0 is closed
+HAND_GAP_PER_RAD = 0.090 / 5.4   # pad distance per radian of the Dex1-1 [m/rad]
+
+
+class Stopped(Exception):
+    """The motion was stopped before its end; the robot holds where it is."""
+
+
+class Robot:
+    arm = None              # kinematics.Arm, set by the subclass
+
+    def follow(self, segments, log=print):
+        """Play the segments. Raises Stopped if the robot does not follow or the plan does not start where the robot is."""
+        dt = 1.0 / RATE
+        q = self.q()
+        cur7, curw = q[LEFT_ARM].copy(), np.array([q[12], q[14]])
+        for seg in segments:
+            start = np.abs(seg.q7[0] - cur7).max()
+            if start > 0.12 or np.abs(seg.waist[0] - curw).max() > 0.08:
+                raise Stopped(f"'{seg.name}' starts {start:.2f} rad (arm) / {np.abs(seg.waist[0] - curw).max():.2f} rad (waist) away from the last command")
+            pts = np.concatenate([seg.q7, seg.waist], 1)
+            if len(pts) > 1:
+                d = np.abs(np.diff(pts, axis=0))
+                t = np.maximum.reduce([d[:, :7].max(1) / ARM_SPEED, d[:, 7] / YAW_SPEED, d[:, 8] / PITCH_SPEED])
+                cum = np.concatenate([[0.0], np.cumsum(t)])
+                n = max(2, int(np.ceil(cum[-1] * 1.5 / dt)))            # 1.5: room for the slow start and end
+                s = np.linspace(0.0, 1.0, n)
+                s = s * s * (3 - 2 * s) * cum[-1]                        # ease in and out along the same path
+                dense = np.stack([np.interp(s, cum, pts[:, k]) for k in range(9)], 1)
+            else:
+                dense = pts
+            log(f"  {seg.name}: {len(dense) * dt:.1f} s, hand {seg.hand:.2f}")
+            late = 0.0
+            for p in dense:
+                self.command(p[:7], p[7:9], seg.hand)
+                self.tick(dt)
+                m = self.q()
+                lag_arm = np.abs(m[LEFT_ARM] - p[:7]).max()
+                lag_waist = max(abs(m[12] - p[7]), abs(m[14] - p[8]))
+                late = late + dt if (lag_arm > ARM_LAG or lag_waist > WAIST_LAG) else 0.0
+                if late > LAG_TIME:
+                    self.command(m[LEFT_ARM], np.array([m[12], m[14]]), seg.hand)   # hold where it is
+                    raise Stopped(f"'{seg.name}': not following (arm {lag_arm:.2f} rad, waist {lag_waist:.2f} rad behind)")
+            cur7, curw = dense[-1, :7], dense[-1, 7:9]
+            for _ in range(int(seg.pause * RATE)):
+                self.command(cur7, curw, seg.hand)
+                self.tick(dt)
+
+    def hold(self, seconds, q7, waist, hand):
+        for _ in range(int(seconds * RATE)):
+            self.command(q7, waist, hand)
+            self.tick(1.0 / RATE)
+
+
+class RealG1(Robot):
+    def __init__(self, arm, iface="enP2p1s0", camera_host="192.168.123.164"):
+        here = Path(__file__).resolve()
+        sys.path.insert(0, str(here.parents[1] / "s0b_teleop" / "web_teleop"))
+        sys.path.insert(0, str(here.parents[2]))
+        from arm_sdk import ARM_IDS, ArmSdkSender
+        from real.camera import Camera
+        self.arm = arm
+        self._ids = ARM_IDS
+        self.sender = ArmSdkSender(iface, hand_side="left")
+        if not self.sender.wait_state(3.0):
+            raise RuntimeError("no rt/lowstate. Is the G1 on and the LAN cable in?")
+        self.camera = Camera(camera_host)
+        self._right = self.q()[RIGHT_ARM].copy()      # the right arm is held where it is
+        self._hand = None
+
+    def q(self):
+        return self.sender.measured_q(range(29))
+
+    def frame(self):
+        rgb, depth, K, stamp = self.camera.read()
+        q = self.q()
+        return Frame(rgb=rgb, depth=depth, K=np.asarray(K, float), T_base_cam=self.arm.T_base_cam(q), q=q, stamp=stamp)
+
+    def engage(self):
+        """Take over the arms and the waist at their current angles (weight 0 -> 1, nothing moves)."""
+        q = self.q()
+        self._right = q[RIGHT_ARM].copy()
+        self.sender.engage()
+        while not self.sender.arm_may_move():
+            self.sender.waist_hold[:] = q[WAIST]
+            self.sender.update(q[15:29], self._hand)
+            time.sleep(1.0 / RATE)
+
+    def release(self):
+        """Give the arms and the waist back to Unitree's controller (weight 1 -> 0)."""
+        q = self.q()
+        self.sender.release()
+        while self.sender.busy():
+            self.sender.update(q[15:29], self._hand)
+            time.sleep(1.0 / RATE)
+
+    def command(self, q7, waist, hand):
+        self._hand = float(hand) * HAND_RAD
+        self.sender.waist_hold[0], self.sender.waist_hold[2] = float(waist[0]), float(waist[1])
+        self.sender.update(np.concatenate([q7, self._right]), self._hand)
+
+    def tick(self, dt):
+        time.sleep(dt)
+
+    def hand_gap(self):
+        a = self.sender.measured_hand()
+        return None if a is None else float(a) * HAND_GAP_PER_RAD

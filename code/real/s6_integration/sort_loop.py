@@ -1,0 +1,268 @@
+"""Take the named product out of the basket and put it in the numbered box, again and again, without a person steering.
+
+Every pick starts from a new head-camera frame: the basket, the pile and the boxes are measured again, so the robot
+knows where it stands relative to them each time. Every motion is planned against that scene (motion.py) and is
+only sent if all of it keeps clear of the basket, the boxes and the robot's own body.
+
+  sort_loop.py --orders bag:3,can:2            # plan only: prints what it would do, sends nothing
+  sort_loop.py --orders bag:3,can:2 --go       # really move (gantry on, a person at the remote)
+  sort_loop.py --orders can:3 --replay frames/ # no robot: recorded frames, to check the logic
+
+--orders: product:box pairs, product one of can, bag, caramel. Without --orders the display is read (perceive_vlm).
+Ctrl-C stops the motion where it is; the arms are given back to Unitree's controller when the program ends.
+"""
+import argparse
+import sys
+import time
+
+import numpy as np
+
+import grasp as grasping
+import motion
+import perceive_geometry as geometry
+import perceive_vlm as vlm
+from kinematics import LEFT_ARM, Arm
+from robot_io import Robot, Stopped
+from scene_types import KINDS, PELVIS_Z, Scene
+
+BOX_MERGE = 0.08          # two sightings of a box closer than this are the same box [m]
+EMPTY_GAP = 0.004         # fingers closed tighter than this hold nothing [m]
+PILE_DROP = 0.012         # ... unless the pile under the grasp went down by this much [m]
+TRIES = 4                 # grasps tried for one order
+START_POSE = np.array([-1.35, 0.57, -0.55, 1.0, 0.57, 0.19, -1.51])   # arm forward and up: a safe way from hanging to carry
+
+
+class Sorter:
+    def __init__(self, robot, arm, basket_yaw=0.0, box_yaws=(-0.5, -1.0, -1.5), log=print):
+        self.robot, self.arm, self.log = robot, arm, log
+        self.basket_yaw, self.box_yaws = basket_yaw, box_yaws
+        self.scene = Scene()
+        q = robot.q()
+        self.q7, self.waist = q[LEFT_ARM].copy(), np.array([q[12], q[14]])
+        self.planner = motion.Planner(arm, motion.world_of(self.scene), q)
+
+    def _replan(self):
+        self.planner = motion.Planner(self.arm, motion.world_of(self.scene), self.robot.q())
+
+    def _play(self, segments, go):
+        if go:
+            self.robot.follow(segments, self.log)
+        else:
+            for s in segments:
+                self.log(f"  (plan) {s.name}: {len(s.q7)} points, hand {s.hand:.2f}")
+        self.q7, self.waist = segments[-1].q7[-1].copy(), segments[-1].waist[-1].copy()
+
+    def to_carry(self, go):
+        """From wherever the arm is to the carry posture, by way of START_POSE if the direct way is blocked."""
+        P = self.planner
+        if np.abs(self.q7 - P.carry).max() < 1e-3:
+            return
+        try:
+            segs = [P.joints(self.q7, P.carry, self.waist, motion.HAND_OPEN, name="to carry")]
+        except motion.Rejected:
+            segs = [P.joints(self.q7, START_POSE, self.waist, motion.HAND_OPEN, name="arm forward"),
+                    P.joints(START_POSE, P.carry, self.waist, motion.HAND_OPEN, name="to carry")]
+        self._play(segs, go)
+
+    def face(self, yaw, go, hand=motion.HAND_OPEN, payload=None, name="turn"):
+        target = np.array([yaw, 0.0])
+        if np.abs(target - self.waist).max() > 1e-3:
+            self._play([self.planner.turn(self.q7, self.waist, target, hand, payload, name=name)], go)
+            if go:
+                self.robot.hold(0.4, self.q7, self.waist, hand)      # let the camera settle
+
+    def survey(self, go):
+        """Look at the boxes from the box yaws and remember where each numbered box is."""
+        for yaw in self.box_yaws:
+            self.face(yaw, go, name="look at the boxes")
+            frame = self.robot.frame()
+            boxes = geometry.find_boxes(frame)
+            for box, number in zip(boxes, vlm.read_box_numbers(frame, boxes)):
+                box.number = number
+                old = next((b for b in self.scene.boxes if np.linalg.norm(b.center - box.center) < BOX_MERGE), None)
+                if old is None:
+                    self.scene.boxes.append(box)
+                elif old.number is None and number is not None:
+                    self.scene.boxes[self.scene.boxes.index(old)] = box
+            self.log(f"  yaw {np.degrees(yaw):.0f} deg: boxes {[b.number for b in boxes]}")
+        self._replan()
+        for b in self.scene.boxes:
+            self.log(f"box {b.number}: centre {b.center.round(3)}, {np.hypot(*b.center):.2f} m from the waist, top {b.rim_z + PELVIS_Z:.2f} m above the floor")
+
+    def look(self, go):
+        """Face the basket and measure it and the pile. Returns (frame, items)."""
+        self.face(self.basket_yaw, go, name="turn to basket")
+        frame = self.robot.frame()
+        basket = geometry.find_basket(frame)
+        if basket is None:
+            raise motion.Rejected("the basket is not in view")
+        self.scene.basket = basket
+        items = geometry.find_items(frame, basket)
+        for it, (kind, score) in zip(items, vlm.classify_items(frame.rgb, items)):
+            if kind is not None:
+                it.kind, it.score = kind, score
+        self.scene.items = items
+        self._replan()
+        self.log(f"basket: centre {basket.center.round(3)} ({np.hypot(*basket.center):.2f} m from the waist), rim {basket.rim_z + PELVIS_Z:.2f} m above the floor; "
+                 f"items seen: {', '.join(f'{k} {sum(i.kind == k for i in items)}' for k in KINDS)}")
+        return frame, items
+
+    def pick(self, kind, go):
+        """Take one item of this kind. Returns its payload size, or None if nothing of the kind could be taken."""
+        for attempt in range(TRIES):
+            frame, items = self.look(go)
+            basket = self.scene.basket
+            grasps = grasping.find_grasps(frame, basket, items, kind)
+            payload = grasping.PAYLOAD[kind]
+            top = max(basket.rim_z, max((i.top_z for i in items), default=basket.rim_z))
+            plan, why = None, "no place to grip"
+            for g in grasps:
+                try:
+                    plan, _ = self.planner.pick(g, self.q7, self.waist, top, payload)
+                    chosen = g
+                    break
+                except motion.Rejected as e:
+                    why = str(e).split(" | ")[0]
+            if plan is None:
+                self.log(f"pick {kind}: no grasp that can be reached ({len(grasps)} found; {why})")
+                return None
+            tip = chosen.T_base_tcp[:3, 3]
+            self.log(f"pick {kind}: grasp at {tip.round(3)}, opening {chosen.width * 1000:.0f} mm, try {attempt + 1}")
+            self._play(plan, go)
+            if not go or self._holding(frame, tip):
+                return payload
+            self.log("  nothing in the hand: opening and trying again")
+            self._play([motion.Segment("open", self.q7[None], self.waist[None], motion.HAND_OPEN, pause=0.4)], go)
+        return None
+
+    def _holding(self, before, tip):
+        gap = self.robot.hand_gap()
+        if gap is not None and gap > EMPTY_GAP:
+            return True
+        # thin things (the sealed end of a bag) close the fingers almost fully: see whether the pile went down there
+        after = self.robot.frame()
+        def height(frame):
+            pts, _ = frame.points()
+            near = np.hypot(pts[:, 0] - tip[0], pts[:, 1] - tip[1]) < 0.03
+            return np.percentile(pts[near, 2], 90) if near.sum() > 30 else None
+        h0, h1 = height(before), height(after)
+        return h0 is not None and h1 is not None and h0 - h1 > PILE_DROP
+
+    def place(self, number, payload, go):
+        box = next((b for b in self.scene.boxes if b.number == number), None)
+        if box is None:
+            raise motion.Rejected(f"box {number} has not been seen")
+        segs, _ = self.planner.place(box, self.waist, payload)
+        self.log(f"place in box {number} at {box.center.round(3)}")
+        self._play(segs, go)
+
+    def run(self, orders, go):
+        self.to_carry(go)
+        self.survey(go)
+        done = 0
+        for kind, number in orders:
+            t0 = time.time()
+            try:
+                payload = self.pick(kind, go)
+                if payload is None:
+                    continue
+                self.place(number, payload, go)
+                done += 1
+                self.log(f"{kind} -> box {number}: done in {time.time() - t0:.0f} s")
+            except motion.Rejected as e:
+                self.log(f"{kind} -> box {number}: not possible: {e}")
+                self.to_carry(go)
+        self.face(self.basket_yaw, go)
+        return done
+
+
+class Replay(Robot):
+    """No robot: joint commands are taken as reached at once, and the camera shows recorded frames.
+
+    Frames are <dir>/<name>_rgb.png + <name>_depth.npz; the frame whose name ends in yaw<degrees> nearest to the
+    current waist yaw is shown (a name without it counts as yaw 0).
+    """
+    def __init__(self, arm, folder):
+        import re
+        from pathlib import Path
+        import cv2
+        self.arm = arm
+        self._q = np.zeros(29)
+        self._q[LEFT_ARM] = START_POSE
+        self._hand = 1.0
+        self.frames = []
+        for f in sorted(Path(folder).glob("*_depth.npz")):
+            name = f.name[:-10]
+            m = re.search(r"yaw(-?\d+(?:\.\d+)?)", name)
+            d = np.load(f)
+            rgb = cv2.cvtColor(cv2.imread(str(f.with_name(name + "_rgb.png"))), cv2.COLOR_BGR2RGB)
+            self.frames.append((np.radians(float(m.group(1))) if m else 0.0, rgb, d["depth"], d["K"]))
+
+    def q(self):
+        return self._q.copy()
+
+    def command(self, q7, waist, hand):
+        self._q[LEFT_ARM], self._q[12], self._q[14], self._hand = q7, waist[0], waist[1], hand
+
+    def tick(self, dt):
+        pass
+
+    def hold(self, seconds, q7, waist, hand):
+        self.command(q7, waist, hand)
+
+    def frame(self):
+        from scene_types import Frame
+        yaw, rgb, depth, K = min(self.frames, key=lambda f: abs(f[0] - self._q[12]))
+        q = self._q.copy()
+        q[12], q[14] = yaw, 0.0
+        return Frame(rgb=rgb, depth=depth, K=K, T_base_cam=self.arm.T_base_cam(q), q=q)
+
+    def hand_gap(self):
+        return 0.03
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--orders", default="", help="product:box pairs, e.g. bag:3,can:2")
+    ap.add_argument("--go", action="store_true", help="really send the motions")
+    ap.add_argument("--replay", default=None, help="folder of recorded frames instead of the robot")
+    ap.add_argument("--basket-yaw", type=float, default=0.0, help="waist yaw that faces the basket, deg")
+    ap.add_argument("--box-yaws", default="-30,-60,-90", help="waist yaws from which the boxes are looked at, deg")
+    ap.add_argument("--iface", default="enP2p1s0")
+    a = ap.parse_args()
+    orders = []
+    for pair in filter(None, a.orders.split(",")):
+        kind, number = pair.split(":")
+        if kind not in KINDS:
+            sys.exit(f"unknown product '{kind}': use one of {KINDS}")
+        orders.append((kind, int(number)))
+    arm = Arm()
+    if a.replay:
+        robot = Replay(arm, a.replay)
+    else:
+        from robot_io import RealG1
+        robot = RealG1(arm, a.iface)
+    box_yaws = [np.radians(float(v)) for v in a.box_yaws.split(",")]
+    sorter = Sorter(robot, arm, np.radians(a.basket_yaw), box_yaws)
+    go = a.go or bool(a.replay)
+    if a.go and not a.replay:
+        robot.engage()
+    try:
+        if not orders:
+            kind, number = vlm.read_order(robot.frame().rgb)
+            if kind is None or number is None:
+                sys.exit("the display could not be read: give --orders")
+            orders = [(kind, number)]
+        done = sorter.run(orders, go)
+        print(f"{done} of {len(orders)} orders done" + ("" if go else " (plan only: nothing was sent)"))
+    except Stopped as e:
+        print(f"stopped: {e}")
+    except KeyboardInterrupt:
+        print("stopped by Ctrl-C")
+    finally:
+        if a.go and not a.replay:
+            robot.release()
+
+
+if __name__ == "__main__":
+    main()

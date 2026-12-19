@@ -1,0 +1,339 @@
+"""Read what only the picture tells: the order on the display, the numbers on the boxes and the product of each item.
+
+Positions come from perceive_geometry.py; this module only puts names and numbers on what was found there.
+Each reader asks a vision LLM behind an OpenAI-compatible endpoint when VLM_BASE_URL is set, and falls back to
+a reader that needs no network (digit shapes for the box labels, colour and size for the items) when the endpoint
+is not set, late or wrong. The display has no fallback: without the LLM `read_order` returns (None, None).
+
+  VLM_BASE_URL   e.g. https://<pod>-8000.proxy.runpod.net/v1 (empty: no LLM)
+  VLM_MODEL      model name served there
+  VLM_API_KEY    key for the endpoint, if it wants one
+  VLM_TIMEOUT    seconds to wait for one answer (default 6)
+
+  python code/real/s6_integration/perceive_vlm.py view_rgb.png     # labels and order read from one picture
+"""
+import base64
+import json
+import os
+import sys
+import unicodedata
+import urllib.request
+
+import cv2
+import numpy as np
+
+from scene_types import KINDS
+
+BASE_URL = os.environ.get("VLM_BASE_URL", "").rstrip("/")
+MODEL = os.environ.get("VLM_MODEL", "")
+TIMEOUT_S = float(os.environ.get("VLM_TIMEOUT", "6"))
+NUMBERS = (1, 2, 3, 4, 5, 6)
+
+# Names the display may use for each product (Japanese and English), for the prompt and for matching the answer.
+PRODUCT_NAMES = {
+    "can": ("プリングルズ", "Pringles", "can"),
+    "bag": ("ポテトチップス", "potato chips", "chips", "bag"),
+    "caramel": ("ミルクキャラメル", "キャラメル", "milk caramel", "caramel"),
+}
+PRODUCT_LOOKS = ("can = a Pringles tube (a cylinder with a round lid), "
+                 "bag = a small yellow bag of potato chips, "
+                 "caramel = a small flat yellow box of Morinaga milk caramel")
+
+
+# ---------- vision LLM ----------
+
+def vlm_ready():
+    return bool(BASE_URL and MODEL)
+
+
+def _jpeg_url(rgb, long_side=768):
+    """The picture as a JPEG data URL, shrunk so that its long side is at most `long_side` pixels."""
+    h, w = rgb.shape[:2]
+    s = min(1.0, long_side / max(h, w))
+    if s < 1.0:
+        rgb = cv2.resize(rgb, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 90])
+    return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
+
+
+def ask(images, prompt, max_tokens=200):
+    """Send pictures and a question; return the JSON object in the answer, or None on any failure."""
+    if not vlm_ready():
+        return None
+    content = [{"type": "image_url", "image_url": {"url": _jpeg_url(im)}} for im in images]
+    content.append({"type": "text", "text": prompt + "\nAnswer with one JSON object and nothing else."})
+    body = {"model": MODEL, "temperature": 0, "max_tokens": max_tokens,
+            "messages": [{"role": "user", "content": content}]}
+    req = urllib.request.Request(BASE_URL + "/chat/completions", json.dumps(body).encode(),
+                                 {"Content-Type": "application/json", "User-Agent": "perceive-vlm",   # some proxies refuse urllib's default agent
+                                  "Authorization": "Bearer " + os.environ.get("VLM_API_KEY", "none")})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
+            text = json.load(r)["choices"][0]["message"]["content"] or ""
+        return json.loads(text[text.index("{"):text.rindex("}") + 1])
+    except Exception as e:  # late, unreachable or not JSON: the caller falls back
+        print(f"perceive_vlm: no answer ({type(e).__name__}: {e})", file=sys.stderr)
+        return None
+
+
+def _kind(value):
+    """One of KINDS from a model's word for a product, or None."""
+    if not isinstance(value, str):
+        return None
+    v = value.strip().lower()
+    if v in KINDS:
+        return v
+    for kind, names in PRODUCT_NAMES.items():
+        if any(n.lower() in v for n in names):
+            return kind
+    return None
+
+
+def _number(value):
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n in NUMBERS else None
+
+
+# ---------- the order on the display ----------
+
+def read_order(rgb):
+    """(kind, number) shown on the display, each None when it cannot be read.
+
+    The model only copies the text of the display; the product and the number are taken from that text here,
+    so that the items lying in view cannot stand in for a product name that is not written anywhere.
+    """
+    a = ask([rgb], "The picture is from a robot's head camera. Somewhere there may be a sign or a screen that shows one "
+                   "line of text: a product name, an arrow and a box number, for example 'ポテトチップス → 4'. "
+                   "Copy that line exactly as written. Do not use the number labels stuck on the cardboard boxes, "
+                   "the print on the products, or what the products look like. "
+                   'Give {"text": "<the line>"} or {"text": null} if there is no such sign.')
+    text = a.get("text") if a else None
+    if not isinstance(text, str):
+        return None, None
+    kinds = [k for k, names in PRODUCT_NAMES.items() if any(n.lower() in text.lower() for n in names[:-1])]
+    digits = [int(c) for c in unicodedata.normalize("NFKC", text) if c.isdigit() and int(c) in NUMBERS]
+    # a line that names no product, or more than one, is not the order
+    if len(kinds) != 1:
+        return None, None
+    return kinds[0], digits[-1] if digits else None
+
+
+# ---------- the numbers on the boxes ----------
+
+# Digits 1-6 in three bold sans faces, each glyph stretched to 24 x 32 and packed one row per integer.
+_DIGITS = {
+    1: [
+        (0x0001ff, 0x0003ff, 0x0007ff, 0x000fff, 0x003fff, 0x00ffff, 0x07ffff, 0x3fffff, 0xffffff, 0xffffff, 0xffc7ff, 0xff07ff, 0xf807ff, 0x8007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff),
+        (0x03ffff, 0x07ffff, 0x0fffff, 0x3fffff, 0x7fffff, 0x7fffff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff, 0x0007ff),
+        (0x007f80, 0x00ff80, 0x00ff80, 0x03ff80, 0xffff80, 0xffff80, 0xffff80, 0xffff80, 0xffff80, 0xffff80, 0x00ff80, 0x00ff80, 0x00ff80, 0x00ff80, 0x00ff80, 0x00ff80, 0x00ff80, 0x00ff80, 0x00ff80, 0x00ff80, 0x00ff80, 0x00ff80, 0x00ff80, 0x00ff80, 0x00ff80, 0x00ff80, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff),
+    ],
+    2: [
+        (0x007f80, 0x03ffe0, 0x0ffff8, 0x1ffffc, 0x3ffffe, 0x3fc1fe, 0x7f80ff, 0x7f007f, 0x7f007f, 0x7f007f, 0x00007f, 0x00007f, 0x0000fe, 0x0001fe, 0x0003fc, 0x0007fc, 0x000ff8, 0x001ff0, 0x003fe0, 0x007fc0, 0x01ff80, 0x03ff00, 0x07fc00, 0x0ff800, 0x1ff000, 0x1fe000, 0x3fffff, 0x7fffff, 0x7fffff, 0x7fffff, 0xffffff, 0xffffff),
+        (0x007f80, 0x01ffe0, 0x07fff0, 0x0ffff8, 0x1ffffc, 0x3ffffe, 0x3fc1fe, 0x3f80fe, 0x7f007f, 0x7f007f, 0x7e007f, 0x00007e, 0x0000fe, 0x0000fe, 0x0001fc, 0x0001fc, 0x0003f8, 0x0007f8, 0x000ff0, 0x001fe0, 0x007fc0, 0x00ff80, 0x01ff00, 0x03fe00, 0x07fc00, 0x0ff800, 0x1ff000, 0x3fffff, 0x7fffff, 0xffffff, 0xffffff, 0xffffff),
+        (0x03fe00, 0x3fffc0, 0x7ffff0, 0x7ffff8, 0x7ffff8, 0x7ffffc, 0x7e1ffc, 0x7007fc, 0x4003fe, 0x0003fe, 0x0001fe, 0x0001fc, 0x0003fc, 0x0003fc, 0x0007f8, 0x0007f8, 0x000ff0, 0x001ff0, 0x003fe0, 0x007fc0, 0x00ff80, 0x01ff00, 0x03fe00, 0x0ff800, 0x1ff000, 0x3fe000, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff),
+    ],
+    3: [
+        (0x00fe00, 0x07ffc0, 0x0fffe0, 0x1ffff0, 0x3ffff8, 0x7f87fc, 0x7f01fc, 0x7e01fc, 0x3e01fc, 0x0001fc, 0x0001fc, 0x0003f8, 0x003ff0, 0x007fe0, 0x007fc0, 0x007ff0, 0x007ff8, 0x0003fc, 0x0000fe, 0x0000fe, 0x00007f, 0x00007f, 0x1e007f, 0xfe007f, 0xfe00ff, 0x7f01fe, 0x7fc3fe, 0x3ffffc, 0x1ffff8, 0x0ffff0, 0x07ffc0, 0x00ff00),
+        (0x00ff00, 0x03ffc0, 0x07ffe0, 0x0ffff0, 0x1ffff8, 0x3ffffc, 0x3f81fc, 0x3f01fc, 0x0000fc, 0x0001fc, 0x0001fc, 0x0007f8, 0x003ff0, 0x007fe0, 0x007fc0, 0x007ff0, 0x007ff8, 0x000ffc, 0x0001fe, 0x0000ff, 0x00007f, 0x00007f, 0xfe007f, 0xfe007f, 0xff007f, 0x7f80fe, 0x7ffffe, 0x3ffffc, 0x1ffff8, 0x0ffff0, 0x07ffc0, 0x00ff00),
+        (0x03ff00, 0x3fffe0, 0x7ffff8, 0x7ffffc, 0x7ffffe, 0x7ffffe, 0x7e07fe, 0x7001fe, 0x4000fe, 0x0000fe, 0x0001fe, 0x0001fc, 0x001ff8, 0x01fff0, 0x01ffc0, 0x01fff0, 0x01fff8, 0x01fffe, 0x0003fe, 0x0000ff, 0x0000ff, 0x0000ff, 0x0000ff, 0x8000ff, 0xe001ff, 0xfe07fe, 0xfffffe, 0xfffffc, 0xfffff8, 0xfffff0, 0x7fffe0, 0x07ff00),
+    ],
+    4: [
+        (0x0003f0, 0x0007f0, 0x0007f0, 0x000ff0, 0x001ff0, 0x003ff0, 0x003ff0, 0x007ff0, 0x00fff0, 0x00fff0, 0x01fff0, 0x03f3f0, 0x07e3f0, 0x07e3f0, 0x0fc3f0, 0x1f83f0, 0x1f83f0, 0x3f03f0, 0x7e03f0, 0xfc03f0, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0x0003f0, 0x0003f0, 0x0003f0, 0x0003f0, 0x0003f0, 0x0003f0),
+        (0x0003f8, 0x0007f8, 0x0007f8, 0x000ff8, 0x001ff8, 0x001ff8, 0x003ff8, 0x007ff8, 0x00fff8, 0x00fff8, 0x01fdf8, 0x03f9f8, 0x07f9f8, 0x07f1f8, 0x0fe1f8, 0x1fc1f8, 0x3fc1f8, 0x3f81f8, 0x7f01f8, 0xfe01f8, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0x0003fc, 0x0001f8, 0x0001f8, 0x0001f8, 0x0001f8, 0x0001f8, 0x0001f8),
+        (0x0007f0, 0x000ff0, 0x001ff0, 0x001ff0, 0x003ff0, 0x007ff0, 0x00fff0, 0x00fff0, 0x01f3f0, 0x03f3f0, 0x03e3f0, 0x07c3f0, 0x0fc3f0, 0x1f83f0, 0x1f03f0, 0x3e03f0, 0x7e03f0, 0x7c03f0, 0xfc07f8, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0x0007f8, 0x0003f0, 0x0003f0, 0x0003f0, 0x0003f0, 0x0003f0, 0x0003f0, 0x0003f0),
+    ],
+    5: [
+        (0x0ffffe, 0x0ffffc, 0x0ffffe, 0x0ffffc, 0x1ffffe, 0x1ffffc, 0x1f8000, 0x1f8000, 0x1f8000, 0x3f8000, 0x3f9e00, 0x3fffc0, 0x3ffff0, 0x7ffff8, 0x7ffffc, 0x7fe7fe, 0x7f01fe, 0x0600ff, 0x00007f, 0x00007f, 0x00007f, 0x00007f, 0x06007f, 0xfe007f, 0xff00fe, 0x7f01fe, 0x7fc3fc, 0x3ffffc, 0x1ffff8, 0x0ffff0, 0x07ffc0, 0x00ff00),
+        (0x01ffff, 0x01ffff, 0x03ffff, 0x03ffff, 0x03ffff, 0x03f000, 0x07f000, 0x07e000, 0x07e000, 0x07e000, 0x0fe000, 0x0fff80, 0x0fffe0, 0x0ffff0, 0x1ffff8, 0x1ffffc, 0x1ffffe, 0x1f81fe, 0x0000ff, 0x00007f, 0x00007f, 0x00007f, 0x00007f, 0x00007f, 0xff00fe, 0x7f81fe, 0x7ffffc, 0x3ffffc, 0x1ffff8, 0x0ffff0, 0x07ffc0, 0x00fe00),
+        (0x7ffffe, 0x7ffffe, 0x7ffffe, 0x7ffffe, 0x7ffffe, 0x7ffffe, 0x7f8000, 0x7f8000, 0x7f8000, 0x7f8000, 0x7f8000, 0x7fff00, 0x7fffe0, 0x7ffff8, 0x7ffffc, 0x7ffffe, 0x7ffffe, 0x6007ff, 0x0001ff, 0x0000ff, 0x0000ff, 0x0000ff, 0x0000ff, 0xc001ff, 0xf003fe, 0xfe0ffe, 0xfffffe, 0xfffffc, 0xfffff8, 0xfffff0, 0x7fffc0, 0x07fe00),
+    ],
+    6: [
+        (0x007f80, 0x01ffe0, 0x07fff0, 0x0ffff8, 0x1ffffc, 0x3fe1fe, 0x3f80fe, 0x7f80fe, 0x7f0040, 0x7f0000, 0xff0000, 0xfe0600, 0xfe7fc0, 0xfefff0, 0xfffff8, 0xfffffc, 0xffc1fe, 0xff80fe, 0xff007f, 0xff007f, 0xff007f, 0xff007f, 0x7f007f, 0x7f007f, 0x7f807f, 0x3f80fe, 0x3fe1fe, 0x1ffffc, 0x0ffff8, 0x07fff0, 0x03ffe0, 0x007f00),
+        (0x000c00, 0x000f80, 0x001fe0, 0x001fc0, 0x003fc0, 0x007f80, 0x007f00, 0x00ff00, 0x01fe00, 0x01fc00, 0x03fc00, 0x07f800, 0x07f800, 0x0fff80, 0x1fffe0, 0x1ffff8, 0x3ffffc, 0x3ffffc, 0x7fc7fe, 0x7f81fe, 0xff00ff, 0xfe007f, 0xfe007f, 0xfe007f, 0xff00ff, 0x7f81fe, 0x7ffffe, 0x3ffffc, 0x1ffff8, 0x0ffff0, 0x07ffe0, 0x00ff00),
+        (0x001ff8, 0x00fffc, 0x01fffc, 0x07fffc, 0x0ffffc, 0x1ffffc, 0x1ff000, 0x3fc000, 0x3f8000, 0x7f8000, 0x7f0000, 0x7f1fc0, 0xfffff0, 0xfffff8, 0xfffffc, 0xfffffe, 0xff83fe, 0xff01ff, 0xff00ff, 0xff00ff, 0xff00ff, 0xff00ff, 0xff00ff, 0x7f00ff, 0x7f80fe, 0x7f81fe, 0x3fe7fe, 0x1ffffc, 0x1ffff8, 0x0ffff0, 0x03ffe0, 0x00ff00),
+    ],
+}
+_TEMPLATES = {d: [np.array([[(row >> (23 - c)) & 1 for c in range(24)] for row in rows], bool) for rows in faces]
+              for d, faces in _DIGITS.items()}
+
+
+def _digit_shape(glyph):
+    """(digit, score 0..1) of a binary glyph by overlap with the templates. The score is the overlap of the best
+    digit, cut down when the second best digit is close."""
+    v, u = np.nonzero(glyph)
+    if len(v) < 30:
+        return None, 0.0
+    g = glyph[v.min():v.max() + 1, u.min():u.max() + 1]
+    aspect = g.shape[1] / g.shape[0]
+    g = cv2.resize(g.astype(np.uint8), (24, 32), interpolation=cv2.INTER_AREA) > 0
+    iou = {d: max((g & t).sum() / (g | t).sum() for t in faces) for d, faces in _TEMPLATES.items()}
+    if aspect < 0.42:                      # a bar: only "1" is this narrow, and stretching it hides its shape
+        return 1, 0.8 if g.mean() > 0.5 else 0.4
+    order = sorted(iou, key=iou.get, reverse=True)
+    best, second = iou[order[0]], iou[order[1]]
+    return order[0], float(best * min(1.0, (best - second) / 0.10))
+
+
+def find_labels(rgb):
+    """White paper labels with one dark digit: a list of dicts with `quad` (4 corners, pixels, clockwise from the
+    top left), `center` (u, v), `number` and `score` from the digit shapes, and `patch` (the label, flattened)."""
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    white = ((hsv[..., 1] < 60) & (hsv[..., 2] > 170)).astype(np.uint8) * 255
+    white = cv2.morphologyEx(white, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    h, w = white.shape
+    labels = []
+    for c in cv2.findContours(white, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+        area = cv2.contourArea(c)
+        if area < 0.002 * h * w or area > 0.2 * h * w:
+            continue
+        hull = cv2.convexHull(c)
+        quad = cv2.approxPolyDP(hull, 0.04 * cv2.arcLength(hull, True), True).reshape(-1, 2).astype(np.float32)
+        if len(quad) != 4 or cv2.contourArea(quad) > 1.6 * area:
+            continue
+        # corners clockwise from the top left, as seen in the picture (the labels hang upright)
+        quad = quad[np.argsort(np.arctan2(*(quad - quad.mean(0)).T[::-1]))]
+        quad = np.roll(quad, -int(np.argmin(quad.sum(1))), 0)
+        side = [np.linalg.norm(quad[i] - quad[(i + 1) % 4]) for i in range(4)]
+        pw, ph = int(max(side[0], side[2])), int(max(side[1], side[3]))
+        if min(pw, ph) < 24:
+            continue
+        M = cv2.getPerspectiveTransform(quad, np.float32([[0, 0], [pw, 0], [pw, ph], [0, ph]]))
+        patch = cv2.warpPerspective(rgb, M, (pw, ph))
+        gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
+        m = max(2, min(pw, ph) // 12)                      # the paper's edge and its shadow are not part of the digit
+        ink = np.zeros(gray.shape, bool)
+        ink[m:-m, m:-m] = cv2.threshold(gray[m:-m, m:-m], 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)[1] > 0
+        n, cc, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8))
+        if n < 2:
+            continue
+        big = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+        fill = stats[big, cv2.CC_STAT_AREA] / (pw * ph)
+        if not 0.04 < fill < 0.5 or stats[big, cv2.CC_STAT_HEIGHT] < 0.35 * ph:
+            continue
+        number, score = _digit_shape(cc == big)
+        labels.append({"quad": quad, "center": quad.mean(0), "number": number, "score": score, "patch": patch})
+    return labels
+
+
+def _label_pixel(frame, box):
+    """Pixel of the middle of the box side that faces the camera, where the label hangs; None if out of view."""
+    cam = frame.T_base_cam[:2, 3]
+    normal = np.array([-np.sin(box.yaw), np.cos(box.yaw)])
+    if np.dot(cam - box.center, normal) < 0:
+        normal = -normal
+    p = np.append(box.center + normal * box.size[1] / 2, (box.floor_z + box.rim_z) / 2)
+    return frame.pixel(p)
+
+
+def read_box_numbers(frame, boxes):
+    """The number on each box's label, in the order of `boxes`; None where no label is read with confidence.
+
+    The labels are found in the picture, read by their digit shape and, when the LLM is up, read again by it;
+    a label counts when the two agree or when only one of them has an answer it is sure of. Each label goes to
+    the box whose camera-facing side is nearest to it in the picture.
+    """
+    labels = [lb for lb in find_labels(frame.rgb)]
+    if labels and vlm_ready():
+        a = ask([lb["patch"] for lb in labels],
+                f"Each of the {len(labels)} pictures is a paper label with one printed digit from 1 to 6. "
+                'Give {"digits": [...]} with one integer per picture, in order; use null if a picture has no clear digit.')
+        digits = a.get("digits") if a else None
+        if isinstance(digits, list) and len(digits) == len(labels):
+            for lb, d in zip(labels, digits):
+                d = _number(d)
+                if d is None:
+                    continue
+                if d == lb["number"]:
+                    lb["score"] = max(lb["score"], 0.95)
+                elif lb["score"] < 0.5:                    # the shapes were unsure: take the model's reading
+                    lb["number"], lb["score"] = d, 0.7
+                else:                                      # two confident readings that differ: trust neither
+                    lb["score"] = 0.0
+    labels = [lb for lb in labels if lb["number"] is not None and lb["score"] >= 0.5]
+    out = [None] * len(boxes)
+    if not labels:
+        return out
+    # nearest label per box, each label used once; a label further than one label width from the box side is not its label
+    pairs = []
+    for i, box in enumerate(boxes):
+        px = _label_pixel(frame, box)
+        if px is None:
+            continue
+        for j, lb in enumerate(labels):
+            width = np.linalg.norm(lb["quad"][1] - lb["quad"][0])
+            d = np.linalg.norm(lb["center"] - px)
+            if d < 1.5 * width:
+                pairs.append((d, i, j))
+    used = set()
+    for d, i, j in sorted(pairs):
+        if out[i] is None and j not in used:
+            out[i] = labels[j]["number"]
+            used.add(j)
+    return out
+
+
+# ---------- the product of each item ----------
+
+def _crop(rgb, mask, pad=0.25, side=160):
+    """The part of the picture around a mask, with the rest of the picture dimmed so that the item stands out."""
+    v, u = np.nonzero(mask)
+    h, w = mask.shape
+    dv, du = (v.max() - v.min()) * pad + 4, (u.max() - u.min()) * pad + 4
+    v0, v1 = int(max(0, v.min() - dv)), int(min(h, v.max() + dv + 1))
+    u0, u1 = int(max(0, u.min() - du)), int(min(w, u.max() + du + 1))
+    crop = rgb[v0:v1, u0:u1].copy()
+    crop[~mask[v0:v1, u0:u1]] //= 3
+    s = side / max(crop.shape[:2])
+    return cv2.resize(crop, (max(1, round(crop.shape[1] * s)), max(1, round(crop.shape[0] * s))), interpolation=cv2.INTER_AREA)
+
+
+def _kind_by_look(rgb, item):
+    """(kind, score) from colour and size alone. A guess: the can is the only product that is not yellow,
+    and the caramel box is the only yellow thing shorter than about 11 cm."""
+    if item.mask is None or not item.mask.any():
+        return None, 0.0
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)[item.mask]
+    vivid = hsv[(hsv[:, 1] > 80) & (hsv[:, 2] > 60)]
+    if len(vivid) < 0.2 * len(hsv):
+        return None, 0.0
+    yellow = ((vivid[:, 0] >= 18) & (vivid[:, 0] <= 38)).mean()   # OpenCV hue: yellow is about 30
+    xy = item.points[:, :2] - item.points[:, :2].mean(0)
+    length = 4.0 * np.sqrt(np.linalg.eigvalsh(np.cov(xy.T))[-1]) if len(xy) > 10 else 0.0   # ~ full length of the long side
+    if yellow < 0.35:
+        return "can", 0.6
+    if length and length < 0.11:
+        return "caramel", 0.5
+    return "bag", 0.6 if length > 0.13 else 0.4
+
+
+def classify_items(rgb, items, batch=10):
+    """[(kind, score)] for each item, in order. The LLM names the product from a crop of each item; without it,
+    or where its answer is not usable, colour and size give a weaker guess."""
+    out = [_kind_by_look(rgb, it) for it in items]
+    seen = [i for i, it in enumerate(items) if it.mask is not None and it.mask.any()]
+    if not vlm_ready():
+        return out
+    for k in range(0, len(seen), batch):
+        part = seen[k:k + batch]
+        a = ask([_crop(rgb, items[i].mask) for i in part],
+                f"Each of the {len(part)} pictures shows one product from a shopping basket, with its surroundings dimmed. "
+                f"Products: {PRODUCT_LOOKS}. "
+                'Give {"kinds": [...]} with "can", "bag", "caramel" or null per picture, in order.', max_tokens=300)
+        kinds = a.get("kinds") if a else None
+        if not isinstance(kinds, list) or len(kinds) != len(part):
+            continue
+        for i, k_ in zip(part, kinds):
+            kind = _kind(k_)
+            if kind:
+                out[i] = (kind, 0.95 if kind == out[i][0] else 0.8)
+    return out
+
+
+if __name__ == "__main__":
+    picture = cv2.cvtColor(cv2.imread(sys.argv[1]), cv2.COLOR_BGR2RGB)
+    for lb in sorted(find_labels(picture), key=lambda q: q["center"][0]):
+        print(f"label at u={lb['center'][0]:.0f} v={lb['center'][1]:.0f}: {lb['number']} (shape score {lb['score']:.2f})")
+    print("order:", read_order(picture) if vlm_ready() else "no LLM (set VLM_BASE_URL and VLM_MODEL)")
