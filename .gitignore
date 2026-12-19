@@ -7,4 +7,12 @@ __pycache__/
 *.pt
 *.mp4
 *.npz
-/code/sim/
+/sim-ref/
+/code/sim/*
+!/code/sim/venue.py
+!/code/sim/products.py
+!/code/sim/reach.py
+!/code/sim/requirements.txt
+!/code/sim/config/
+!/code/sim/textures/
+.DS_Store

@@ -42,17 +42,33 @@ G1 の位置から机を見る。**手前右の天板の角**を原点とし、G
 
 ## 手元で配置をテストする
 
-Ash から `Pickers-MuJoCo.zip` を入手する。シミュレーションは Git とは別に配布する。展開後、Git の作業ディレクトリではなく **展開した `Pickers-MuJoCo` ディレクトリ内** で次を実行する。実機、API キー、Thor は不要。
+手元のリポジトリのルートで、専用の Python 3.12 環境を使う。実機、API キー、ZIP、Thor は不要。以前のシミュレーションが `code/sim/` にある場合はブランチ切り替え前に退避する。
 
 ```sh
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install mujoco==4.2.0 numpy==2.2.6 Pillow==13.0.0 scipy==1.18.1
-python code/sim/venue.py --layout practice
-mjpython code/sim/venue.py --layout practice --view  # macOS
+git fetch origin
+git switch pickers/ash-satwik
+git pull --ff-only
+python3.12 -m venv .venv-sim
+source .venv-sim/bin/activate
+python -m pip install -r code/sim/requirements.txt
+python code/sim/venue.py --layout arc --seed 4
+mjpython code/sim/venue.py --layout arc --seed 4 --view  # macOS
 ```
 
-Linux では `mjpython` を `python` に置き換える。最初の実行で `results/venue/` に上面図と全体図を出力する。シミュレーション開始から5秒後に、かごの平面範囲内に商品中心が20/20個あることを確認する。`venue`、`practice`、`line`、`arc` を比較できる。箱の縁は標準25 cm、`--folded` では17 cm。表示は卓上のみ。G1 の位置だけの到達性確認は ZIP 内の `START-HERE.md` を参照。把持や衝突のない動作を保証するものではない。
+Linux では `mjpython` を `python` に置き換える。最初の実行で `results/venue/` に上面図と全体図を出力する。シミュレーション開始から5秒後に、かごの平面範囲内に商品中心が20/20個あることを確認する。`venue`、`practice`、`line`、`arc` を比較できる。箱の縁は標準25 cm、`--folded` では17 cm。表示は卓上のみ。拡大画像 `arc-upright-basket.png` は校正済みの G1 カメラ画像ではない。袋は剛体で、かごの隙間は見た目だけで衝突判定は壁全体にある。配置の変更は `code/sim/config/layout-estimate.json` で行う。
+
+任意の G1 到達性確認では先に8パターンを生成する。初回は Unitree 公式 URDF を `external/g1/` にダウンロードしてハッシュを確認する。
+
+```sh
+for layout in venue practice line arc; do
+  python code/sim/venue.py --layout "$layout"
+  python code/sim/venue.py --layout "$layout" --folded
+done
+python code/sim/reach.py --help
+python code/sim/reach.py
+```
+
+仮の機体姿勢で右グリッパー基部が目標位置の1 cm以内に届くかだけを確認する。手先の向き、把持、衝突のない動作は検証しない。
 
 ## 未測定項目
 

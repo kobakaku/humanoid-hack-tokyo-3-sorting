@@ -1,0 +1,15 @@
+{
+  "use": "Simulation draft only; not robot calibration",
+  "units": "cm",
+  "frame": "From the G1 looking across the table: origin at the nearest right corner, x left, y away. Positions are footprint centers.",
+  "table": {"measured_width_depth": [178, 90], "measured_height": 73},
+  "basket": {"venue_dimensions": [47, 32, 25], "assumed_wall": 0.5, "assumed_floor": 0.5, "documented_outer": [51.6, 36, 25.3], "documented_inner": [47, 32.8, 22.1], "estimated_center": [74, 19]},
+  "destination_boxes": {"columns": 2, "rows": 3, "documented_cube_side": 12.5, "reported_width": 25, "assumed_depth": 25, "reported_wall_height": 17, "flap_length": 8, "assumed_gap": 0, "estimated_first_center": [139.5, 20], "number_order": null},
+  "products_from_docs": {"count_in_basket": 20, "can_diameter_height": [7.3, 11.7], "chips_bag": [4, 16, 21], "caramel_box": [8.7, 4.5, 2.2]},
+  "practice_layout": {"basket_center": [82, 20], "box_centers": [[15, 15], [41, 15], [123, 15], [15, 41], [41, 41], [123, 41]]},
+  "line_layout": {"basket_center": [82, 20], "box_centers": [[24, 54], [50, 54], [76, 54], [102, 54], [128, 54], [154, 54]]},
+  "arc_layout": {"basket_center": [82, 20], "box_centers": [[16, 19], [43, 43], [70, 57], [97, 57], [124, 43], [151, 19]]},
+  "robot_to_table_distance": null,
+  "head_camera_pose": null,
+  "sources": ["frames/venue-10s.jpg", "frames/venue-6s.jpg", "docs/event/README.md", "HHT3 organizer item list DOCX"]
+}

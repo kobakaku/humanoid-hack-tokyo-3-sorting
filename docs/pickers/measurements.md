@@ -42,17 +42,33 @@ These are provisional simulation inputs based on the venue video `VID_20261219_1
 
 ## Test the layout locally
 
-Get `Pickers-MuJoCo.zip` from Ash. The simulation is distributed separately from Git. Unzip it and run these commands **inside the extracted `Pickers-MuJoCo` directory**, not the Git checkout. No robot, API key or Thor is needed.
+From the repository root on your laptop, use a separate Python 3.12 environment. No robot, API key, ZIP or Thor is needed. If you have a previous simulation copy at `code/sim/`, move it aside before switching branches.
 
 ```sh
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install mujoco==4.2.0 numpy==2.2.6 Pillow==13.0.0 scipy==1.18.1
-python code/sim/venue.py --layout practice
-mjpython code/sim/venue.py --layout practice --view  # macOS
+git fetch origin
+git switch pickers/ash-satwik
+git pull --ff-only
+python3.12 -m venv .venv-sim
+source .venv-sim/bin/activate
+python -m pip install -r code/sim/requirements.txt
+python code/sim/venue.py --layout arc --seed 4
+mjpython code/sim/venue.py --layout arc --seed 4 --view  # macOS
 ```
 
-On Linux use `python` instead of `mjpython`. The first run renders top and overview images in `results/venue/`. Expect 20/20 product centers over the basket footprint after five simulated seconds. Compare `venue`, `practice`, `line` and `arc`. The default rim is 25 cm; use `--folded` for 17 cm box walls. The viewer shows only the tabletop. For a separate position-only G1 reach check, see `START-HERE.md` in the ZIP. This does not validate grasping or collision-free motion.
+On Linux use `python` instead of `mjpython`. The first run renders top and overview images in `results/venue/`. Expect 20/20 product centers over the basket footprint after five simulated seconds. Compare `venue`, `practice`, `line` and `arc`. The default rim is 25 cm; use `--folded` for 17 cm box walls. The viewer shows only the tabletop. The close-up `arc-upright-basket.png` is not a calibrated G1 camera view. The bags are rigid proxies and the slotted basket has solid collision walls. Edit `code/sim/config/layout-estimate.json` to change the geometry.
+
+For the optional G1 reach check, generate the eight layouts first. The first run downloads the official Unitree URDF to `external/g1/` and checks its hash.
+
+```sh
+for layout in venue practice line arc; do
+  python code/sim/venue.py --layout "$layout"
+  python code/sim/venue.py --layout "$layout" --folded
+done
+python code/sim/reach.py --help
+python code/sim/reach.py
+```
+
+This checks only right gripper base position within 1 cm using assumed robot poses. It does not validate gripper orientation, grasping or collision-free motion.
 
 ## Measurements still needed
 

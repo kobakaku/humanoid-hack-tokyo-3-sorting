@@ -16,7 +16,7 @@ git pull --ff-only
 
 Before editing, claim a task in team chat and agree who has Thor's GPU or the robot slot. For parallel changes, branch from the updated shared branch (`git switch -c ash/basket-crop` or `git switch -c satwik/grasp-input`), push your branch and open a PR targeting `pickers/ash-satwik`. Ask the other person to review. Coordinate merging into `main` with the integration owner. Don't switch the shared Thor checkout during another person's run.
 
-Keep shared decisions here in English and Japanese. Post experiment results in team chat, not in Git: **commit, input IDs, prompts, thresholds, hits/total, false positives, warm latency, overlay path, next action**. Put recordings and overlays in ignored `records/` and `results/` folders. Don't commit credentials, organizer documents, weights, simulation tools or raw data.
+Keep shared decisions here in English and Japanese. Post experiment results in team chat, not in Git: **commit, input IDs, prompts, thresholds, hits/total, false positives, warm latency, overlay path, next action**. Put recordings and overlays in ignored `records/` and `results/` folders. Don't commit credentials, organizer documents, weights, generated simulation outputs or raw data.
 
 ## Proposed split and order
 
