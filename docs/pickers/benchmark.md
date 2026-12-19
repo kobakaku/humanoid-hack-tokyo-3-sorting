@@ -2,7 +2,7 @@
 
 [日本語](benchmark.ja.md) · [Local setup](measurements.md#test-the-layout-locally) · [SAM3 baseline](testing.md)
 
-Every episode starts with 20 mixed products in the basket. Move **one** item using the left Dex1-1 to the requested numbered box. The default accepts any product; `--item can`, `chips` or `caramel` requires that class. The prompt supplies the box number, so this tests manipulation, not display reading. IDs 1–6 follow the layout's list of centers; the numbered cards and extra floor labels are simulated.
+Every episode starts with 20 mixed products in the basket. Move **one** item using the left Dex1-1 to the requested AprilTag-labeled box. The default accepts any product; `--item can`, `chips` or `caramel` requires that class. The prompt supplies the box number, so this tests manipulation, not display reading. `--box 1` through `--box 6` refer to [AprilTag 36h11 IDs](../print/README.md) in layout center order. Each robot-facing wall has one 80 mm tag with a 10 mm white border, centered 6 cm below the rim. There are no digits or floor labels. `tags.png` is an external inspection view, not policy input. Compare it with `head.png` to check visibility. The scripted policy still uses known box positions; Dream receives the requested ID in text, not decoded locations.
 
 ## Offline tests
 

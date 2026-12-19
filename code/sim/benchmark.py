@@ -1,4 +1,4 @@
-"""Full basket to numbered bin, simulated left hand only. No hardware transport."""
+"""Full basket to AprilTag-labeled bin, simulated left hand only. No hardware transport."""
 
 import argparse
 import json
@@ -11,7 +11,7 @@ from tempfile import mkdtemp
 
 import mujoco as mj
 import numpy as np
-from g1 import ROOT, add_robot, vec
+from g1 import ROOT, add_robot
 from PIL import Image
 from scipy.spatial.transform import Rotation
 
@@ -21,46 +21,6 @@ PRODUCTS = {
     "chips": "yellow chips bag",
     "any": "item",
 }
-
-
-def number_bins(scene):
-    # Seven-segment cards face the robot. IDs follow the configured centers, not a measured venue order.
-    for i, digit in enumerate(("bc", "abged", "abgcd", "fgbc", "afgcd", "afgecd")):
-        wall = scene.find(f".//geom[@name='bin_{i}_end1']")
-        pos = np.fromstring(wall.get("pos"), sep=" ")
-        pos[1] += 0.002
-        floor = scene.find(f".//geom[@name='bin_{i}_floor']")
-        bottom = np.fromstring(floor.get("pos"), sep=" ") + [0, 0, 0.0024]
-
-        def ink(dx, dz, u, v, color, layer, pos=pos, bottom=bottom):
-            for center, size in (
-                (pos + [dx, layer, dz], [u, 0.00015, v]),
-                (bottom + [dx, -dz, layer], [u, v, 0.00015]),
-            ):
-                ET.SubElement(
-                    scene.find("worldbody"),
-                    "geom",
-                    type="box",
-                    pos=vec(center),
-                    size=vec(size),
-                    rgba=color + " 1",
-                    contype="0",
-                    conaffinity="0",
-                )
-
-        ink(0, 0, 0.044, 0.065, "1 1 1", 0)
-        for key, dx, dz in zip(
-            "abcdefg", [0, -1, -1, 0, 1, 1, 0], [2, 1, -1, -2, -1, 1, 0]
-        ):
-            if key in digit:
-                ink(
-                    dx * 0.022,
-                    dz * 0.023,
-                    0.005 if dx else 0.025,
-                    0.025 if dx else 0.005,
-                    ".03 .03 .03",
-                    0.0005,
-                )
 
 
 def make_scene(args, folder):
@@ -81,7 +41,6 @@ def make_scene(args, folder):
     scene = ET.parse(folder / f"{args.layout}-upright.xml").getroot()
     cfg = json.loads((ROOT / "code/sim/config/layout-estimate.json").read_text())
     width, depth = cfg["table"]["measured_width_depth"]
-    number_bins(scene)
     ET.SubElement(
         scene.find("worldbody"),
         "camera",
@@ -369,10 +328,14 @@ def trial(args, output):
     folder = Path(
         mkdtemp(prefix=f"{args.layout}-{args.seed}-{args.item}-{args.box}-", dir=output)
     )
-    prompt = f"Use only your left hand to pick one {PRODUCTS[args.item]} from the basket and place it in box {args.box}."
+    prompt = f"Use only your left hand to pick one {PRODUCTS[args.item]} from the basket and place it in the box marked with AprilTag ID {args.box}."
     print(folder, prompt, flush=True)
     ep = Episode(make_scene(args, folder))
     m, d = ep.m, ep.d
+    # External label inspection only; never substitute this for the policy camera.
+    with mj.Renderer(m, 800, 1200) as inspector:
+        inspector.update_scene(d, camera="tags")
+        Image.fromarray(inspector.render()).save(folder / "tags.png")
     with mj.Renderer(m, 480, 640) as renderer:
 
         def frame(cam="head"):

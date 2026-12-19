@@ -119,8 +119,54 @@ for k, (cx, cy, width, depth) in enumerate(footprints):
     assert width / 2 <= cx <= w - width / 2 and depth / 2 <= cy <= d - depth / 2
     for px, py, pw, pd in footprints[:k]:
         assert abs(cx - px) >= (width + pw) / 2 or abs(cy - py) >= (depth + pd) / 2
+# Rows sampled from docs/print/apriltag_36h11_1-10_80mm.pdf (IDs 1–6).
+# Each byte is one 8-cell row, most significant bit at viewer left; 1 = white.
+TAG_ROWS = (
+    "00485a0c1e743600",
+    "0038104802247600",
+    "000c264a72704e00",
+    "002202287a1e2e00",
+    "001a386a36461e00",
+    "0050205c4a344000",
+)
+
+
+def tag_panel(tag_id, x, y, z):
+    # One 80 mm tag with a 10 mm white margin on the robot-facing (+Y) wall.
+    def strip(suffix, dx, dz, width, height, layer, color):
+        ET.SubElement(
+            world,
+            "geom",
+            name=f"tag_{tag_id}_{suffix}",
+            type="box",
+            pos=cm((x + dx, y + 0.01 + layer * 0.02, z + dz)),
+            size=cm((width / 2, 0.005, height / 2)),
+            rgba=color,
+            contype="0",
+            conaffinity="0",
+        )
+
+    white = "1 1 1 1"
+    strip("paper", 0, 0, 10, 10, 0, white)
+    strip("black", 0, 0, 8, 8, 1, "0 0 0 1")
+    for row, bits in enumerate(bytes.fromhex(TAG_ROWS[tag_id - 1])):
+        for col in range(8):
+            if bits & (128 >> col):
+                strip(f"{row}_{col}", 3.5 - col, 3.5 - row, 1, 1, 2, white)
+
+
 for k, (cx, cy) in enumerate(centers):
     container(f"bin_{k}", cx - w / 2, d / 2 - cy, bw, bd, bh, 0.35, 0.4, ".65 .41 .21")
+    tag_panel(k + 1, cx - w / 2, d / 2 - cy + bd / 2, h + bh - 6)
+
+ET.SubElement(
+    world,
+    "camera",
+    name="tags",
+    pos="0 1.5 2.65",
+    xyaxes="-1 0 0 0 -.79 .61",
+    fovy="34",
+)
 print(args.layout, "max center depth (cm):", max(cy for _, cy in centers))
 x, y = x - w / 2, d / 2 - y
 wall = basket["assumed_wall"]
@@ -253,6 +299,6 @@ if args.view:
             time.sleep(max(0, 10 * model.opt.timestep - (time.monotonic() - start)))
 else:
     with mj.Renderer(model, 800, 1200) as renderer:
-        for camera in ("overview", "top", "basket"):
+        for camera in ("overview", "top", "basket", "tags"):
             renderer.update_scene(data, camera=camera)
             Image.fromarray(renderer.render()).save(output / f"{mode}-{camera}.png")
