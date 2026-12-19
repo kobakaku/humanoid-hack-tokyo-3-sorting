@@ -34,7 +34,7 @@ EMPTY_GAP = 0.004         # fingers closed tighter than this hold nothing [m]
 PILE_DROP = 0.012         # ... unless the pile under the grasp went down by this much [m]
 TRIES = 4                 # grasps tried for one order
 MOVES = 3                 # other items moved aside for one order
-REACH_TOL = 0.012         # the hand may end this far from a can or caramel grip before closing; further off it is blocked [m]
+REACH_TOL = 0.020         # the hand may end this far from a can or caramel grip before closing; further off it is blocked [m]
 SURE = 0.8                # an item's kind is trusted from this score on
 MAX_TILT = 5.0            # the floor may look this tilted before the camera pose is distrusted [deg] (on the gantry the pelvis hangs 2 to 3 deg off level)
 HAND_MISMATCH = 0.04      # the arm may be seen this far from where the joint angles put it [m]
@@ -64,6 +64,7 @@ USE_SAM = False           # outlines from SAM3 (set by --sam): bags came out in 
 SAM_TIMEOUT = 5.0         # longest wait for the SAM3 server on Thor [s]
 MARKER_SIZE = 0.075       # side of the printed ArUco markers on the boxes (DICT_4X4_50, id = box number) [m]
 CARAMEL_GAP = (0.012, 0.055)   # a caramel box holds the fingers this far apart (22 mm thick, 45 mm wide), with slack [m]
+RIGHT_HANGING = np.array([0.2, -0.19, -0.02, 1.16, 0.1, 0.0, -0.23])   # where Unitree's regular mode holds the right arm (measured)
 START_POSE = np.array([-1.35, 0.57, -0.55, 1.0, 0.57, 0.19, -1.51])   # arm forward and up (the replay starts here)
 
 
@@ -299,7 +300,7 @@ class Sorter:
         If nothing of the kind can be gripped, what lies on top is moved to another part of the basket and the pile is
         looked at again.
         """
-        moved, missed = 0, []
+        moved, missed, deep_tried = 0, [], False
         for attempt in range(TRIES + MOVES):
             frame, items = self.look(go, locate=True)
             if self.robot.can_walk and np.abs(self.q7 - self.planner.carry).max() < 1e-3 and \
@@ -310,12 +311,13 @@ class Sorter:
                       if not any(np.linalg.norm(g.T_base_tcp[:3, 3] - T[:3, 3]) < 0.025 and abs(g.T_base_tcp[:3, 1] @ T[:3, 1]) > 0.9 for T in missed)]
             grasps.sort(key=lambda g: g.item.score < SURE)          # items whose kind is doubtful come last
             plan, chosen, why = self._plan_first(grasps, kind)
-            if plan is None:                                        # the ordered item must be taken: push between the bags around it
+            if plan is None and not deep_tried:                     # the ordered item must be taken: push between the bags around it (once)
                 deep = [g for g in grasping.find_grasps(frame, self.scene.basket, items, kind, buried=True)
                         if not any(np.linalg.norm(g.T_base_tcp[:3, 3] - T[:3, 3]) < 0.025 and abs(g.T_base_tcp[:3, 1] @ T[:3, 1]) > 0.9 for T in missed)]
                 deep.sort(key=lambda g: g.item.score < SURE)
                 plan, chosen, why_deep = self._plan_first(deep, kind)
                 if plan is not None:
+                    deep_tried = True
                     self.log(f"  {kind}: taking it between the bags around it")
                 else:
                     why = f"{why}; between the bags: {len(deep)} found, {why_deep}"
@@ -904,6 +906,7 @@ class Replay(Robot):
         self.arm = arm
         self._q = np.zeros(29)
         self._q[LEFT_ARM] = START_POSE
+        self._q[22:29] = RIGHT_HANGING
         self._hand = 1.0
         self.frames = []
         for f in sorted(Path(folder).glob("*_depth.npz")):
@@ -933,7 +936,7 @@ class Replay(Robot):
         return Frame(rgb=rgb, depth=depth, K=K, T_base_cam=self.arm.T_base_cam(q), q=q)
 
     def hand_gap(self):
-        return 0.03
+        return 0.03 if self._hand < 0.5 else 0.085     # closed on something, or open
 
 
 class _Tee:
