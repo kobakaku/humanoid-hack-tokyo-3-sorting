@@ -22,8 +22,8 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "web_teleop"))
-from arm_sdk import ARM_IDS, ArmSdkSender  # noqa: E402
+sys.path.insert(0, str(HERE.parents[2]))   # code/: real.*
+from real.arm_sdk import ARM_IDS, ArmSdkSender  # noqa: E402
 
 LEFT = slice(0, 7)    # motor 15-21 inside ARM_IDS (15-28)
 RIGHT = slice(7, 14)  # motor 22-28

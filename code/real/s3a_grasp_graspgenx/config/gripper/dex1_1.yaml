@@ -1,0 +1,15 @@
+# Unitree Dex1-1 on the right wrist (from unitree_ros g1_29dof_mode_15_with_dex1_1.urdf).
+graspgenx_name: unitree_dex1_1      # gripper registered in GraspGenX by scripts/make_dex1_gripper.py
+fingers: [left_dex1_finger_joint_1, left_dex1_finger_joint_2]   # prismatic, moved together
+q_open: 0.0245                      # finger joint value, fully open
+q_closed: -0.02                     # finger joint value, fully closed
+gap_open: 0.0949                    # distance between the finger pads at q_open [m]
+gap_closed: 0.0059                  # ... at q_closed
+gap_max: 0.085                      # the real gripper opens 0-85 mm
+gap_min: 0.03
+gap_margin: 0.025                   # opening = object width between the pads + this
+wrist_to_base: [0.0415, 0.0, 0.0]   # left_wrist_yaw_link -> left_dex1_base_link
+tcp_in_base: [0.111, 0.0, 0.0]      # point between the finger pads, in left_dex1_base_link
+pad_z: [0.079, 0.143]               # pad extent along the approach axis, GraspGenX root frame [m]
+pad_half_y: 0.0145                  # pad half width across the closing direction [m]
+empty_gap: 0.008                    # closed tighter than this: nothing between the fingers

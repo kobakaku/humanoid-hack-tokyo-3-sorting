@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" font-family="Noto Sans JP, Hiragino Sans, Arial, sans-serif">
+<defs>
+  <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#16213A"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#F6F4EF"/>
+
+<!-- inputs from teammates (dashed) -->
+<rect x="60" y="50" width="440" height="150" rx="14" fill="#FFFFFF" stroke="#16213A" stroke-width="3" stroke-dasharray="10 8"/>
+<text x="80" y="92" font-size="28" font-weight="700" fill="#16213A">display</text>
+<text x="80" y="128" font-size="19" fill="#4A5568">Reads the screen: item + box number</text>
+<text x="80" y="158" font-size="19" fill="#4A5568">OCR / VLM · s1_read_number</text>
+<text x="80" y="186" font-size="17" fill="#8A6D3B">Sourish</text>
+
+<rect x="560" y="50" width="440" height="150" rx="14" fill="#FFFFFF" stroke="#16213A" stroke-width="3" stroke-dasharray="10 8"/>
+<text x="580" y="92" font-size="28" font-weight="700" fill="#16213A">boxes</text>
+<text x="580" y="128" font-size="19" fill="#4A5568">Box number → centre of its opening</text>
+<text x="580" y="158" font-size="19" fill="#4A5568">AprilTag / LLM · s2b_find_boxes</text>
+<text x="580" y="186" font-size="17" fill="#8A6D3B">Satwik</text>
+
+<rect x="1140" y="50" width="400" height="150" rx="14" fill="#ECE8DF" stroke="#16213A" stroke-width="3"/>
+<text x="1160" y="92" font-size="28" font-weight="700" fill="#16213A">head camera</text>
+<text x="1160" y="128" font-size="19" fill="#4A5568">D435i RGB + depth from PC2</text>
+<text x="1160" y="158" font-size="19" fill="#4A5568">view_server :8080</text>
+
+<!-- arrows into conductor -->
+<line x1="280" y1="200" x2="280" y2="296" stroke="#16213A" stroke-width="4" marker-end="url(#a)"/>
+<text x="296" y="256" font-size="20" font-weight="700" fill="#16213A">POST /task {item, box}</text>
+<line x1="780" y1="200" x2="780" y2="296" stroke="#16213A" stroke-width="4" marker-end="url(#a)"/>
+<text x="796" y="256" font-size="20" font-weight="700" fill="#16213A">POST /boxes {"3": [x,y,z]}</text>
+
+<!-- conductor -->
+<rect x="60" y="300" width="1000" height="260" rx="14" fill="#FFFFFF" stroke="#16213A" stroke-width="4"/>
+<text x="80" y="344" font-size="30" font-weight="700" fill="#16213A">conductor</text>
+<text x="290" y="344" font-size="19" fill="#4A5568">s6_integration/conductor.py · runs one task at a time · :8070</text>
+<text x="80" y="382" font-size="19" fill="#4A5568">Looks up the box point from the box table, asks planner for a path, hands it to mover.</text>
+<text x="80" y="410" font-size="19" fill="#4A5568">GET /task → state waiting · running · done · failed, and the stage below</text>
+<g font-size="18" font-weight="700" fill="#16213A" text-anchor="middle">
+  <rect x="80"  y="450" width="104" height="56" rx="10" fill="#DDE7F3" stroke="#16213A" stroke-width="2"/><text x="132" y="485">init</text>
+  <rect x="202" y="450" width="104" height="56" rx="10" fill="#DDE7F3" stroke="#16213A" stroke-width="2"/><text x="254" y="485">plan</text>
+  <rect x="324" y="450" width="104" height="56" rx="10" fill="#DDE7F3" stroke="#16213A" stroke-width="2"/><text x="376" y="485">pick</text>
+  <rect x="446" y="450" width="104" height="56" rx="10" fill="#DDE7F3" stroke="#16213A" stroke-width="2"/><text x="498" y="485">check</text>
+  <rect x="568" y="450" width="104" height="56" rx="10" fill="#DDE7F3" stroke="#16213A" stroke-width="2"/><text x="620" y="485">carry</text>
+  <rect x="690" y="450" width="104" height="56" rx="10" fill="#DDE7F3" stroke="#16213A" stroke-width="2"/><text x="742" y="485">place</text>
+  <rect x="812" y="450" width="104" height="56" rx="10" fill="#DDE7F3" stroke="#16213A" stroke-width="2"/><text x="864" y="485">return</text>
+  <rect x="934" y="450" width="104" height="56" rx="10" fill="#D7EBD9" stroke="#16213A" stroke-width="2"/><text x="986" y="485">done</text>
+</g>
+<text x="80" y="540" font-size="16" fill="#4A5568">A missed grasp (check) goes back to plan for the same task. One item per task; then it waits for the next POST /task.</text>
+
+<!-- planner -->
+<rect x="1140" y="270" width="400" height="160" rx="14" fill="#FFFFFF" stroke="#16213A" stroke-width="3"/>
+<text x="1160" y="312" font-size="28" font-weight="700" fill="#16213A">planner</text>
+<text x="1160" y="348" font-size="19" fill="#4A5568">image + item + box point → path</text>
+<text x="1160" y="378" font-size="19" fill="#4A5568">SAM3 · GraspGenX · cuRobo IK</text>
+<text x="1160" y="408" font-size="19" fill="#4A5568">s3a_grasp_graspgenx · :8075</text>
+<line x1="1340" y1="200" x2="1340" y2="266" stroke="#16213A" stroke-width="4" marker-end="url(#a)"/>
+
+<!-- mover -->
+<rect x="1140" y="480" width="400" height="160" rx="14" fill="#FFFFFF" stroke="#16213A" stroke-width="3"/>
+<text x="1160" y="522" font-size="28" font-weight="700" fill="#16213A">mover</text>
+<text x="1160" y="558" font-size="19" fill="#4A5568">plays the path, opens / closes the hand</text>
+<text x="1160" y="588" font-size="19" fill="#4A5568">the only sender to the arm</text>
+<text x="1160" y="618" font-size="19" fill="#4A5568">s5_place · s0b_teleop/poses</text>
+
+<line x1="1060" y1="360" x2="1136" y2="360" stroke="#16213A" stroke-width="4" marker-end="url(#a)"/>
+<line x1="1060" y1="540" x2="1136" y2="540" stroke="#16213A" stroke-width="4" marker-end="url(#a)"/>
+
+<!-- G1 -->
+<rect x="1140" y="700" width="400" height="140" rx="14" fill="#ECE8DF" stroke="#16213A" stroke-width="3"/>
+<text x="1160" y="742" font-size="28" font-weight="700" fill="#16213A">Unitree G1</text>
+<text x="1160" y="778" font-size="19" fill="#4A5568">rt/arm_sdk (arms, waist)</text>
+<text x="1160" y="808" font-size="19" fill="#4A5568">Dex1-1 left hand</text>
+<line x1="1340" y1="640" x2="1340" y2="696" stroke="#16213A" stroke-width="4" marker-end="url(#a)"/>
+
+<!-- page -->
+<rect x="60" y="660" width="1000" height="180" rx="14" fill="#FFFFFF" stroke="#16213A" stroke-width="3"/>
+<text x="80" y="704" font-size="28" font-weight="700" fill="#16213A">page</text>
+<text x="190" y="704" font-size="19" fill="#4A5568">s6_integration/page.py · http://&lt;thor&gt;:8070 (3D view :8071, scene3d.py)</text>
+<text x="80" y="744" font-size="19" fill="#4A5568">Shows: current task (item → box N), head camera, robot in 3D, box table, stage ticks</text>
+<text x="80" y="776" font-size="19" fill="#4A5568">Buttons: Init pose · Plan · Run · Release · Check gripper — each only asks conductor</text>
+<text x="80" y="808" font-size="19" fill="#4A5568">Reads only; never talks to the robot itself.</text>
+<line x1="560" y1="656" x2="560" y2="564" stroke="#16213A" stroke-width="4" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="576" y="616" font-size="18" fill="#16213A">state / button</text>
+
+<text x="60" y="880" font-size="16" fill="#4A5568">Solid boxes: this repo's loop. Dashed: teammates' parts, joined only through the two POSTs. Points are in the pelvis frame (x forward, y left, z up), metres.</text>
+</svg>

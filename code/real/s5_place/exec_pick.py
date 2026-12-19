@@ -1,0 +1,605 @@
+"""Play a planned pick (out/ikplan_<item>.npz or plan_<item>.npz) on the G1's LEFT arm over rt/arm_sdk.
+Sends NOTHING unless --go is given. Default: print the plan and check it.
+
+  python exec_pick.py out/ikplan_chips.npz            # dry run: steps, durations, joint jumps, checks
+  python exec_pick.py out/ikplan_chips.npz --go       # sends: only with the operator's go-ahead
+
+Sequence (as s0b_teleop/poses/goto_pose.py, same ArmSdkSender): weight 0 -> 1 holding the current arm; [--pre-path to init];
+current -> plan start (joint line at --speed); open the Dex1-1; approach; reach; close; hold --close-s; lift; hold.
+Release = Enter on stdin while holding: "opening" (the gripper opens at the lifted pose, the item drops back into the basket;
+--keep-closed carries it back instead), "returning to init" (the plan's retreat: over the basket),
+then "returning the same way" (--pre-path backwards, to where the arm was before), then weight 1 -> 0.
+Stop = Ctrl-C / SIGINT at any time: weight 1 -> 0 at once, where the arm is.
+
+--wait-plan (no plan file; needs --pre-path): ONE process goes to init, holds there and takes the plan later, so the
+head frame and the plan can be made with the arm already at init (moving the arm shifts the feet):
+  python exec_pick.py --pre-path saved/path_init.json --hold-pose saved/init.json --wait-plan --go
+  prints "at init; waiting for plan", then reads lines on stdin while holding:
+    plan <ikplan npz> [<attempt folder>]   checks it (limits, speed, waist, distance from the held pose); on failure prints
+                                           "plan refused: <why>" and keeps holding; else prints "plan accepted: <npz>" and
+                                           plays plan start -> open -> approach -> reach -> close -> lift -> holding
+    (empty line)                           at init: "returning the same way" -> weight 0.  While holding the item:
+                                           "opening" -> "returning to init" -> "returning the same way" -> weight 0
+  SIGINT: weight -> 0 at once, at any stage.
+The right arm and the waist stay where they are at engage (ArmSdkSender holds the waist; a waist lean is not sent).
+"""
+import argparse, json, queue, shlex, sys, threading, time, subprocess
+from pathlib import Path
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # code/: real.*
+LEFT = slice(0, 7)
+HAND_OPEN, HAND_CLOSED = 5.0, 0.0   # Dex1-1 rad: 0 closed, 5.4 open (arm_sdk.py)
+LIMITS = np.array([[-3.0892, 2.6704], [-1.5882, 2.2515], [-2.618, 2.618], [-1.0472, 2.0944],
+                   [-1.9722, 1.9722], [-1.6144, 1.6144], [-1.6144, 1.6144]])   # left arm, URDF g1_29dof
+LIMITS = LIMITS + np.array([-0.002, 0.002])   # the URDF values have more digits (1.614429558): a path that ends on a limit is inside it
+
+
+def check_plan(path, a):
+    """Load a plan npz, print it, check it. Returns (plan dict, list of problems)."""
+    P = np.load(path)
+    dt = float(P["dt"]) * a.slow
+    why = []
+    print(f"plan {path}: start {np.round(P['start'], 3).tolist()}, waist {np.round(P['waist'], 3).tolist() if 'waist' in P.files else 'not saved'}")
+
+    def chk(k, tr):
+        step = float(np.abs(np.diff(tr, axis=0)).max()) if len(tr) > 1 else 0.0
+        out = bool(((tr < LIMITS[:, 0]) | (tr > LIMITS[:, 1])).any())
+        if out:
+            why.append(f"{k}: out of joint limits")
+        if step / dt >= 1.5:
+            why.append(f"{k}: {step / dt:.2f} rad/s")
+        return f"  {k:8s} {len(tr):4d} steps, {len(tr) * dt:5.2f} s, largest step {step:.3f} rad, max joint speed {step / dt:.2f} rad/s, out of limits: {out}"
+    for k in ("approach", "reach", "lift"):
+        print(chk(k, P[k]))
+    carry = np.array(P["carry"], float) if "carry" in P.files and len(P["carry"]) else None
+    if carry is not None:
+        print(chk("carry", carry) + " (raises the item before the waist turns)")
+        if float(np.abs(carry[0] - P["lift"][-1]).max()) > 0.05:
+            why.append("carry path does not start at the lifted pose")
+    place = np.array(P["place"], float) if "place" in P.files and len(P["place"]) else None
+    place_yaw = float(P["place_yaw"]) if "place_yaw" in P.files else 0.0
+    if place is not None:
+        print(chk("place", place) + f"; waist yaw for the place {np.degrees(place_yaw):+.1f} deg")
+        if float(np.abs(place[0] - (carry[-1] if carry is not None else P["lift"][-1])).max()) > 0.05:
+            why.append("place path does not start where the carry (or the lift) ends")
+        if abs(place_yaw) > 2.4:
+            why.append("place yaw over the waist limit")
+    # way back on Release: the plan's own retreat (checked against the basket in ik_pick), else lifted pose -> pre-grasp -> approach backwards
+    if "retreat" in P.files:
+        retreat, rsrc = P["retreat"], "from the plan"
+    else:
+        n = max(2, int(np.ceil(np.abs(P["approach"][-1] - P["lift"][-1]).max() / 0.015)))
+        retreat = np.concatenate([P["lift"][-1] + (P["approach"][-1] - P["lift"][-1]) * np.linspace(0, 1, n + 1)[:, None], P["approach"][::-1][1:]])
+        rsrc = "built here: lifted pose -> pre-grasp -> approach backwards (not checked against the basket)"
+    rend = float(np.abs(retreat[-1] - P["start"]).max())
+    print(chk("retreat", retreat) + f", ends {rend:.3f} rad from the plan start ({rsrc})")
+    if rend >= 0.05:
+        why.append("retreat does not end at the plan start")
+    if "waist" not in P.files:
+        why.append("no waist angles in the plan (re-plan with the current ik_pick.py)")
+    gap = float(P["gap"]) if "gap" in P.files else None
+    print(f"  gripper: open {HAND_OPEN} -> closed {HAND_CLOSED} (planned opening {gap} m; the opening is not mapped to rad yet)")
+    pl = {k: np.array(P[k], float) for k in ("start", "approach", "reach", "lift")}
+    pl.update(retreat=np.array(retreat, float), dt=dt, waist=np.array(P["waist"], float) if "waist" in P.files else None, path=str(path),
+              lift_marks=np.array(P["lift_marks"], float) if "lift_marks" in P.files else np.zeros((0, 2)),
+              turn=json.loads(str(P["turn"])) if "turn" in P.files else None,
+              rim=float(P["rim"]) if "rim" in P.files and np.isfinite(P["rim"]) else None,
+              reach_yaw=float(P["reach_yaw"]) if "reach_yaw" in P.files else 0.0,
+              pre_turn=json.loads(str(P["pre_turn"])) if "pre_turn" in P.files else None,
+              turn_init=json.loads(str(P["turn_init"])) if "turn_init" in P.files else None,
+              place=place, place_yaw=place_yaw, carry=carry,
+              place_xyz=[float(v) for v in P["place_xyz"]] if "place_xyz" in P.files and len(P["place_xyz"]) else None,
+              item=str(P["item"]) if "item" in P.files else None)
+    if abs(pl["reach_yaw"]) > 1e-6:
+        pt = pl["pre_turn"]
+        print(f"  reach yaw {np.degrees(pl['reach_yaw']):+.1f} deg (the waist turns there before the approach, and back after the return): " +
+              ("not checked by the plan" if not pt else f"arm at the start pose clear: {pt['arm_ok']}"))
+        if not pt or not pt["arm_ok"] or abs(pt["deg"] - np.degrees(pl["reach_yaw"])) > 1.0:
+            why.append("the turn to the reach yaw was not checked clear by the plan")
+        if abs(pl["reach_yaw"]) > np.radians(50):
+            why.append("reach yaw over 50 deg")
+    if a.cycle:
+        t = pl["turn"]
+        print(f"  waist turn {a.waist_deg} deg: " + ("not checked by the plan (no turn will be made)" if not t else
+              f"planned for {t['deg']} deg, arm clear: {t['arm_ok']}" + ("" if t["arm_ok"] else f" (stops at {t['arm_stop_deg']})") +
+              f", item clear: {t['item_ok']}" + ("" if t["item_ok"] else f" (touches at {t['item_stop_deg']})")))
+    return pl, why
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("plan", nargs="?")
+    ap.add_argument("--go", action="store_true", help="really send (only with the operator's go-ahead)")
+    ap.add_argument("--speed", type=float, default=0.4, help="rad/s for the move to the plan start")
+    ap.add_argument("--path-speed", type=float, default=1.2, help="rad/s along --pre-path, both ways. "
+                    "The speed ramps up and down over 0.4 s at the ends of the path")
+    ap.add_argument("--slow", type=float, default=2.0, help="play the planned paths this many times slower")
+    ap.add_argument("--close-s", type=float, default=1.5)
+    ap.add_argument("--keep-closed", action="store_true", help="Release while holding: keep the gripper closed and carry the item back "
+                    "(default: open first, at the lifted pose over the basket, so the item drops back in)")
+    ap.add_argument("--record", help="g1replay attempt folder from ik_pick.py (its attempt_dir): live events and joints for the web viewer")
+    ap.add_argument("--pre-path", help="path json from make_path.py (e.g. poses/saved/path_init.json): played first with this same sender, "
+                                       "so one process does init path -> approach -> reach -> close -> lift")
+    ap.add_argument("--wait-plan", action="store_true", help="no plan file: play --pre-path, hold there, read 'plan <npz> [<attempt folder>]' lines on stdin")
+    ap.add_argument("--hold-pose", help="with --wait-plan: pose json (poses/saved/init.json); after --pre-path the left arm goes to its joints "
+                                        "(the plans' --start-pose), so nothing moves between the head frame and the approach")
+    ap.add_argument("--cycle", action="store_true", help="after the lift: check that something is in the gripper; if so turn the waist by "
+                    "--waist-deg, open, turn back, go back to init; if not, open and go back to init. With --wait-plan it then waits for the next plan")
+    ap.add_argument("--waist-deg", type=float, default=-90.0, help="--cycle: waist yaw turn with the item, negative = clockwise seen from above "
+                    "0 = no turn. Only done when the plan checked this same turn (ik_pick --waist-deg)")
+    ap.add_argument("--waist-speed", type=float, default=0.3, help="rad/s of the waist turn (0.4 s ramps)")
+    ap.add_argument("--check-cmd", default="auto", help="--cycle: command that prints one JSON line {\"held\": true|false|null, ...} (hand_check.py). "
+                    "auto = s4_check/hand_check.py if it exists; '' = none. A line 'held' or 'empty' on stdin during the check overrides it")
+    ap.add_argument("--check-at-m", type=float, default=0.24, help="--cycle: the lift pauses at this height for the check (the plan's lift_marks); "
+                    "below about 0.20 m the head camera cannot see a held bag behind the hand (measured on real frames), so a lower lift gives 'unknown'")
+    ap.add_argument("--check-timeout", type=float, default=10.0)
+    ap.add_argument("--check-unknown", choices=["held", "empty"], default="held", help="--cycle: what to assume when the check gives no answer")
+    ap.add_argument("--start-tol", type=float, default=0.1, help="rad: the arm must be this close to the plan start (or to the first "
+                                                                 "point of --pre-path) when sending starts; else nothing is sent")
+    ap.add_argument("--end-tol", type=float, default=0.35, help="rad: the last point of --pre-path may be this far from the plan start "
+                    "(make_path's IK ends at init's wrist pose with slightly different joints: 0.08-0.20 rad seen); the gap is closed by a short joint move")
+    ap.add_argument("--iface", default="enP2p1s0")
+    a = ap.parse_args()
+    if a.wait_plan and (a.plan or not a.pre_path or a.record):
+        ap.error("--wait-plan takes --pre-path and no plan file / --record (the plan and its attempt folder come on stdin)")
+    if not a.wait_plan and (not a.plan or a.hold_pose):
+        ap.error("give a plan file (or --wait-plan); --hold-pose is for --wait-plan")
+    ok = True
+    plan = None
+    if a.plan:
+        plan, why = check_plan(a.plan, a)
+        ok &= not why
+    pre = hold = None
+    hand_init = HAND_OPEN   # Dex1-1 on arrival at init: open, the value saved with the pose when there is one
+    if a.pre_path:
+        d = json.load(open(a.pre_path))
+        if d.get("dex1_left_q") is not None:
+            hand_init = float(np.clip(d["dex1_left_q"], 0.0, 5.4))
+        pre = np.array(d["path"], float)[:, 15:29]          # [N,14] motors 15-28
+        pre_arms = d.get("arms", "left")
+        if pre_arms == "left":
+            pre[:, 7:] = np.nan                               # right arm: held where it is
+        pstep = float(np.nanmax(np.abs(np.diff(pre, axis=0)))) if len(pre) > 1 else 0.0
+        pout = bool(((pre[:, LEFT] < LIMITS[:, 0]) | (pre[:, LEFT] > LIMITS[:, 1])).any())
+        tail = ""
+        if plan is not None:
+            end_err = float(np.abs(pre[-1, LEFT] - plan["start"]).max())
+            tail = f"ends {end_err:.3f} rad from the plan start (tolerance {a.end_tol}), "
+            ok &= end_err <= a.end_tol
+        plen = float(np.nansum(np.nanmax(np.abs(np.diff(pre, axis=0)), axis=1))) if len(pre) > 1 else 0.0
+        print(f"  pre-path {a.pre_path} (made {d.get('time')}, arms {pre_arms}): {len(pre)} points, largest step {pstep:.3f} rad, {tail}out of limits: {pout}, "
+              f"{plen:.2f} rad long, about {plen / a.path_speed + 0.4:.1f} s at {a.path_speed} rad/s")
+        ok &= not pout and 0 < a.path_speed <= 1.5
+    else:
+        print(f"  no --pre-path: with --go the left arm must already be within {a.start_tol} rad of the plan start")
+    if a.hold_pose:
+        hp = json.load(open(a.hold_pose))
+        if hp.get("dex1_left_q") is not None:
+            hand_init = float(np.clip(hp["dex1_left_q"], 0.0, 5.4))
+        hold = np.array(hp["left_arm_q_15_21"] if "left_arm_q_15_21" in hp else hp["q"][15:22], float)
+        herr = float(np.abs(pre[-1, LEFT] - hold).max())
+        hout = bool(((hold < LIMITS[:, 0]) | (hold > LIMITS[:, 1])).any())
+        print(f"  hold-pose {a.hold_pose}: {herr:.3f} rad from the end of --pre-path (tolerance {a.end_tol}), out of limits: {hout}")
+        ok &= herr <= a.end_tol and not hout
+    if pre is not None:
+        print(f"  gripper on the way to init: -> {hand_init:.2f} rad (0 closed, 5.4 open)")
+    print("checks:", "OK" if ok else "FAILED")
+    busy = subprocess.run(["pgrep", "-af", "web_teleop.py|teleop_hand_and_arm|hand.py|goto_pose.py"], capture_output=True, text=True).stdout.strip()
+    if busy:
+        print("other senders running on the same topics:\n  " + busy.replace("\n", "\n  "))
+    rec = {"A": None}
+
+    def attempt(folder):
+        from real.attempt_log import Attempt
+        return Attempt.open(folder)
+    if a.record:
+        rec["A"] = attempt(a.record)
+
+    def ev(st, **kw):
+        if rec["A"]:
+            rec["A"].event(st, **kw)
+    if not a.go:
+        ev("dry-run", ok=ok, busy=bool(busy))
+        print("dry run: nothing sent")
+        return
+    if not ok or busy:
+        sys.exit("refusing to send: fix the checks / stop the other senders first")
+    from real.arm_sdk import ARM_IDS, ArmSdkSender
+    s = ArmSdkSender(iface=a.iface, ramp_time=2.0, hand_side="left")
+    if not s.wait_state(3.0):
+        sys.exit("no rt/lowstate")
+    time.sleep(0.5)
+
+    def waist_gap(pl):   # a plan holds only for the waist it was made with; ArmSdkSender keeps the waist as it is
+        w = s.measured_q([12, 13, 14])
+        if np.abs(w - pl["waist"]).max() > 0.05:
+            return f"waist now {np.round(w, 3).tolist()} but the plan was made at {np.round(pl['waist'], 3).tolist()}"
+    if plan is not None:
+        g = waist_gap(plan)
+        if g:
+            s.release()
+            sys.exit(g + ": not sending")
+    cur = s.measured_q(ARM_IDS)
+    hand = s.measured_hand()
+    # start check: never a long straight joint move from an unknown pose (it could cut through the box in front)
+    if pre is not None:
+        sel = ~np.isnan(pre[0])
+        err, what = float(np.abs(cur[sel] - pre[0][sel]).max()), "the first point of --pre-path (make the path again from the current pose)"
+    else:
+        err, what = float(np.abs(cur[LEFT] - plan["start"]).max()), "the plan start (move to init first, or give --pre-path)"
+    if err > a.start_tol:
+        s.release()
+        ev("refused", reason=f"arm {err:.2f} rad from the start")
+        sys.exit(f"arm is {err:.3f} rad from {what}; tolerance {a.start_tol}: not sending")
+    last = {"q": cur, "h": hand}
+    period = 0.02
+
+    def send(q, h):
+        last["q"], last["h"] = q, h
+        s.update(q, h)
+        if rec["A"]:
+            rec["A"].live(q_left=np.asarray(q)[LEFT], hand=h)
+
+    def line(q0, q1, h0, h1, speed=None, dur=None):
+        dur = dur or max(float(np.abs(q1 - q0).max()) / speed, 0.5)
+        t0 = time.monotonic()
+        while True:
+            x = min(1.0, (time.monotonic() - t0) / dur)
+            send(q0 + x * (q1 - q0), None if h0 is None or h1 is None else h0 + x * (h1 - h0))
+            if x >= 1.0:
+                return
+            time.sleep(period)
+
+    def play(tr, h, dt):
+        base = last["q"].copy()
+        for qa in tr:
+            q = base.copy(); q[LEFT] = qa
+            send(q, h)
+            time.sleep(dt)
+
+    def say(text, stage=None, **kw):
+        print(text, flush=True); ev(stage or text, **kw)
+
+    def phase(name):
+        """One of init / pick / check / carry / place / return: printed as "stage: <name>" when it changes (the conductor's stages)."""
+        if rec.get("phase") != name:
+            rec["phase"] = name
+            print(f"stage: {name}", flush=True); ev("stage", phase=name)
+
+    def task_end(ok, why=""):
+        """The end of one task: "task: done <item>" (the item is in the box, the arm is back at init) or "task: failed <why>"."""
+        if rec.get("in_task"):
+            rec["in_task"] = False
+            print(f"task: done {rec.get('item') or ''}".rstrip() if ok else f"task: failed {why}", flush=True)
+            ev("task", result="done" if ok else "failed", why=why, item=rec.get("item"))
+
+    def profile(t, L, v, tr=0.4):
+        """Distance covered at time t along a move of length L: speed ramps to v over tr s and back. -> (dist, total time)"""
+        if L < v * tr:                       # short move: triangle profile
+            tr = (L * tr / v) ** 0.5
+            v = L / tr
+        T = L / v + tr
+        acc = v / tr
+        t = min(t, T)
+        return (0.5 * acc * t * t if t < tr else (L - 0.5 * acc * (T - t) ** 2 if t > T - tr else 0.5 * v * tr + v * (t - tr))), T
+
+    def along(points, h, h1=None):   # h1: the hand goes from h to h1 along the path
+        # through the --pre-path points at --path-speed (largest joint), ramping up/down over 0.4 s at the two ends
+        pts = [last["q"].copy()]
+        for pt in points:
+            pts.append(np.where(np.isnan(pt), pts[-1], pt))
+        pts = np.array(pts)
+        d = np.concatenate([[0.0], np.cumsum(np.abs(np.diff(pts, axis=0)).max(1))])
+        L = float(d[-1])
+        if L < 1e-6:
+            return
+        t0 = time.monotonic()
+        while True:
+            t = time.monotonic() - t0
+            dist, T = profile(t, L, a.path_speed)
+            i = int(min(np.searchsorted(d, dist, side="right") - 1, len(pts) - 2))
+            x = (dist - d[i]) / max(d[i + 1] - d[i], 1e-9)
+            hh = h if h1 is None else (h1 if h is None else h + (dist / L) * (h1 - h))
+            send(pts[i] + min(max(x, 0.0), 1.0) * (pts[i + 1] - pts[i]), hh)
+            if t >= T:
+                return
+            time.sleep(period)
+
+    def turn_waist(delta):   # waist yaw by delta [rad] with the arms held: the sender's waist target is moved, nothing else
+        w0 = np.array(s.waist_hold, float)
+        L, sgn = abs(float(delta)), float(np.sign(delta))
+        t0 = time.monotonic()
+        while L > 1e-6:
+            t = time.monotonic() - t0
+            dist, T = profile(t, L, a.waist_speed)
+            s.waist_hold = w0 + np.array([sgn * dist, 0.0, 0.0])
+            send(last["q"], last["h"])
+            if t >= T:
+                break
+            time.sleep(period)
+        s.waist_hold = w0 + np.array([delta, 0.0, 0.0])
+
+    def hold_still(sec):
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < sec:
+            send(last["q"], last["h"]); time.sleep(period)
+
+    # stdin: one reader thread. Plans are loaded and checked there, so the 50 Hz hold loop never waits on a file.
+    inbox = queue.Queue()
+
+    def reader():
+        for ln in sys.stdin:
+            ln = ln.strip()
+            if not ln:
+                inbox.put(("enter",))
+            elif ln.split()[0] == "plan":
+                try:
+                    parts = shlex.split(ln)
+                    if len(parts) not in (2, 3):
+                        raise ValueError("expected: plan <ikplan npz> [<attempt folder>]")
+                    pl, why = check_plan(parts[1], a)
+                    A = attempt(parts[2]) if len(parts) == 3 else None
+                    inbox.put(("plan", pl, why, A))
+                except Exception as e:
+                    inbox.put(("plan", None, [repr(e)[:200]], None))
+            else:
+                inbox.put(("other", ln))
+        # EOF (stdin closed) is not a Release: then only Ctrl-C ends the hold
+    threading.Thread(target=reader, daemon=True).start()
+
+    def take():
+        try:
+            return inbox.get_nowait()
+        except queue.Empty:
+            return None
+
+    check_cmd, check_auto = a.check_cmd, a.check_cmd == "auto"
+    if check_auto:
+        hc = Path(__file__).resolve().parents[1] / "s4_check" / "hand_check.py"
+        check_cmd = f"{shlex.quote(sys.executable)} {shlex.quote(str(hc))}" if hc.exists() else ""
+
+    def check_grasp(pl):
+        """Is something in the gripper? The arm holds still (50 Hz) while the check runs. -> True / False"""
+        say("checking grasp")
+        hold_still(0.5)   # let the arm and the item settle before the picture
+        cmd = shlex.split(check_cmd)
+        if cmd and check_auto:   # hand_check.py: points above the basket rim only; its picture goes into the attempt folder
+            if pl["rim"] is not None:
+                cmd += ["--min-z", f"{pl['rim'] + 0.04:.3f}"]
+            if rec["A"]:
+                cmd += ["--save", str(Path(rec["A"].dir) / "hand_check.png")]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) if cmd else None
+        t0, verdict, info = time.monotonic(), None, "no check command" if proc is None else ""
+        while proc is not None or verdict is None:
+            m = take()
+            if m and m[0] == "other" and m[1] in ("held", "empty"):   # the page (or a person) decides
+                verdict, info = m[1] == "held", "from stdin"
+                break
+            if proc is None:
+                break
+            if proc.poll() is not None:
+                try:
+                    r = json.loads(proc.stdout.read().strip().splitlines()[-1])
+                    verdict = r.get("held")
+                    info = ", ".join(f"{k} {r[k]}" for k in ("n", "thr", "visible") if k in r)
+                except Exception as e:
+                    info = f"check gave no answer ({repr(e)[:60]})"
+                proc = None
+                break
+            if time.monotonic() - t0 > a.check_timeout:
+                info = f"no answer in {a.check_timeout} s"
+                break
+            send(last["q"], last["h"]); time.sleep(period)
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+        if verdict is None:
+            verdict, info = a.check_unknown == "held", (info + "; " if info else "") + f"unknown, taken as {a.check_unknown}"
+        say(f"grasp check: {'held' if verdict else 'empty'} ({info})", "grasp check", held=bool(verdict), info=info)
+        return bool(verdict)
+
+    def pick(pl):
+        """From the held pose: plan start -> open -> approach -> reach -> close -> lift.
+        Without --cycle: hold until Enter, open, back to the plan start. -> "released"
+        With --cycle: check the gripper part way up; empty -> open, back down the same way to the plan start -> "empty";
+        held -> rest of the lift, waist turn, open, turn back, retreat to the plan start -> "held"."""
+        tgt = last["q"].copy(); tgt[LEFT] = pl["start"]
+        rec["placed"] = False
+        phase("pick")
+        say("-> plan start", "plan start"); line(last["q"].copy(), tgt, last["h"], last["h"], speed=a.speed)
+        ry = float(pl.get("reach_yaw") or 0.0)   # the pick was planned with the waist turned by this much (the arm reaches further)
+        if abs(ry) > 1e-6:
+            say("turning waist to reach", "turning waist", deg=round(float(np.degrees(ry)), 1)); turn_waist(ry)
+
+        def unturn():
+            if abs(ry) > 1e-6:
+                say("turning back"); turn_waist(-ry)
+        rec["carried"] = False
+
+        def carry_up():
+            phase("carry")
+            if pl["carry"] is not None and not rec["carried"]:
+                say("carry"); play(pl["carry"], HAND_CLOSED, pl["dt"])
+                rec["carried"] = True
+
+        def carry_down(h):   # the plan's retreat starts at the lifted pose
+            if rec["carried"]:
+                say("carry back", "carry back"); play(pl["carry"][::-1], h, pl["dt"])
+                rec["carried"] = False
+
+        def place_item():
+            """Held item from the lifted pose to the plan's place point: waist to the place yaw, arm along the place path,
+            open, the same path back, waist back to the reach yaw. False if it was not done."""
+            d = float(pl["place_yaw"]) - ry
+            if abs(float(s.measured_q([12])[0]) + d) > 2.4:
+                print("place skipped: waist yaw limit", flush=True)
+                return False
+            if abs(d) > 1e-6:
+                say("turning waist", deg=round(float(np.degrees(pl["place_yaw"])), 1)); turn_waist(d)
+            say("place"); play(pl["place"], HAND_CLOSED, pl["dt"])
+            phase("place")
+            say("opening"); line(last["q"], last["q"], HAND_CLOSED, HAND_OPEN, dur=1.0)
+            hold_still(0.5)   # the item falls
+            rec["placed"] = True
+            phase("return")
+            say("back from place", "place back"); play(pl["place"][::-1], HAND_OPEN, pl["dt"])
+            if abs(d) > 1e-6:
+                say("turning back"); turn_waist(-d)
+            return True
+        say("open"); line(tgt, tgt, last["h"], HAND_OPEN, dur=1.0)
+        say("approach"); play(pl["approach"], HAND_OPEN, pl["dt"])
+        say("reach"); play(pl["reach"], HAND_OPEN, pl["dt"])
+        say("close"); line(last["q"], last["q"], HAND_OPEN, HAND_CLOSED, dur=a.close_s)
+        lift = pl["lift"]
+        if not a.cycle:
+            say("lift"); play(lift, HAND_CLOSED, pl["dt"])
+            if pl["place"] is not None:
+                carry_up()
+            if pl["place"] is not None and place_item():   # a plan with a place: no waiting for Release; put it in the box and go back
+                carry_down(HAND_OPEN)
+                say("returning to init"); play(pl["retreat"], HAND_OPEN, pl["dt"])
+                unturn()
+                return "released"
+            while take() is not None:   # lines typed during the motion are dropped: only an Enter after "holding" releases
+                pass
+            say("holding; Enter to release (back to init, then back the same way, then weight 0); Ctrl-C to stop here", "holding")
+            while True:
+                m = take()
+                if m and m[0] == "enter":
+                    break
+                if m:
+                    print("holding the item: only an empty line (Release) is read now", flush=True)
+                send(last["q"], HAND_CLOSED); time.sleep(period)
+            h = HAND_CLOSED
+            if not a.keep_closed:   # let go where the item was lifted (over the basket), then go back with an empty, open gripper
+                say("opening"); line(last["q"], last["q"], HAND_CLOSED, HAND_OPEN, dur=1.0)
+                h = HAND_OPEN
+            phase("return")
+            carry_down(h)
+            say("returning to init"); play(pl["retreat"], h, pl["dt"])
+            unturn()
+            return "released"
+        marks = pl["lift_marks"]
+        hi = marks[marks[:, 0] >= a.check_at_m - 1e-6] if len(marks) else marks
+        i_chk = int(hi[0, 1]) if len(hi) else len(lift) - 1   # the lift pauses here for the check
+        say("lift"); play(lift[:i_chk + 1], HAND_CLOSED, pl["dt"])
+        while take() is not None:
+            pass
+        phase("check")
+        if not check_grasp(pl):
+            phase("return")
+            say("opening"); line(last["q"], last["q"], HAND_CLOSED, HAND_OPEN, dur=1.0)
+            # checked at the top of the lift: the plan's retreat starts there. Lower: back the way it came (known clear).
+            back = pl["retreat"] if i_chk == len(lift) - 1 else np.concatenate([lift[:i_chk + 1][::-1], pl["reach"][::-1][1:], pl["approach"][::-1][1:]])
+            say("returning to init"); play(back, HAND_OPEN, pl["dt"])
+            unturn()
+            return "empty"
+        phase("carry")
+        if i_chk < len(lift) - 1:
+            say("lift (rest)", "lift"); play(lift[i_chk + 1:], HAND_CLOSED, pl["dt"])
+        carry_up()
+        if pl["place"] is not None and place_item():
+            carry_down(HAND_OPEN)
+            say("returning to init"); play(pl["retreat"], HAND_OPEN, pl["dt"])
+            unturn()
+            return "held"
+        turned = 0.0
+        more = a.waist_deg - float(np.degrees(ry))   # the waist is already at the reach yaw: the rest of the way to --waist-deg
+        if abs(a.waist_deg) > 1e-6 and abs(more) > 0.5:
+            # With the arm lifted nothing is in the way of the turn, so the plan's turn check (pl["turn"], printed by
+            # check_plan) does not stop it. Only the yaw limit does.
+            yaw = float(s.measured_q([12])[0])
+            if abs(yaw + np.radians(more)) > 2.4:
+                print("waist turn skipped: waist yaw limit", flush=True)
+            else:
+                say("turning waist", deg=a.waist_deg); turn_waist(np.radians(more)); turned = np.radians(more)
+        phase("place")
+        say("opening"); line(last["q"], last["q"], HAND_CLOSED, HAND_OPEN, dur=1.0)
+        hold_still(0.5)   # the item falls
+        phase("return")
+        if turned:
+            say("turning back"); turn_waist(-turned)
+        carry_down(HAND_OPEN)
+        say("returning to init"); play(pl["retreat"], HAND_OPEN, pl["dt"])
+        unturn()
+        return "held"
+
+    n_placed = n_empty = 0
+    try:
+        s.engage()
+        while s.mode != "engaged":
+            send(cur, hand); time.sleep(period)
+        if pre is not None:
+            phase("init")
+            say("init path"); along(pre, hand, hand_init)
+        if a.wait_plan:
+            while True:
+                if hold is not None and np.abs(last["q"][LEFT] - hold).max() > 1e-6:
+                    tgt = last["q"].copy(); tgt[LEFT] = hold
+                    line(last["q"].copy(), tgt, last["h"], last["h"], speed=a.speed)
+                print("at init; waiting for plan", flush=True)
+                while True:
+                    m = take()
+                    if m is None:
+                        send(last["q"], last["h"]); time.sleep(period)
+                        continue
+                    if m[0] == "other":
+                        print(f"unknown line: {m[1][:80]!r} (expected: plan <ikplan npz> [<attempt folder>], or an empty line)", flush=True)
+                        continue
+                    break
+                if m[0] == "enter":
+                    break
+                _, pl, why, A = m
+                if pl is not None:
+                    if pl["waist"] is not None and waist_gap(pl):
+                        why.append(waist_gap(pl))
+                    gap = float(np.abs(last["q"][LEFT] - pl["start"]).max())
+                    if gap > a.end_tol:
+                        why.append(f"plan start is {gap:.3f} rad from the held pose (tolerance {a.end_tol})")
+                if why:
+                    print("plan refused: " + "; ".join(why), flush=True)
+                    if A:
+                        A.event("refused", reason="; ".join(why)[:200])
+                    continue
+                rec["A"] = A
+                print(f"plan accepted: {pl['path']}", flush=True)
+                rec["in_task"], rec["item"] = True, pl["item"]
+                res = pick(pl)
+                if res == "empty":   # not the end of the task: the caller plans the same task again
+                    rec["in_task"] = False
+                    print("task: retry (nothing in the gripper)", flush=True); ev("task", result="retry", item=pl["item"])
+                else:
+                    task_end(rec["placed"], "" if rec["placed"] else ("no place target: dropped over the basket" if pl["place"] is None
+                                                                       else "place skipped: dropped over the basket"))
+                phase("init")
+                if not a.cycle:
+                    break
+                n_placed, n_empty = n_placed + (res == "held"), n_empty + (res == "empty")
+                say(f"cycle done: {res} (placed {n_placed}, empty {n_empty})", "cycle done", result=res, placed=n_placed, empty=n_empty)
+                rec["A"] = None   # one pick per task: back at init, waiting for the plan of the next task (or of the same one after "retry")
+        else:
+            rec["in_task"], rec["item"] = True, plan["item"]
+            res = pick(plan)
+            if a.cycle:
+                say(f"cycle done: {res}", "cycle done", result=res)
+            if res == "empty":
+                rec["in_task"] = False
+                print("task: retry (nothing in the gripper)", flush=True); ev("task", result="retry", item=plan["item"])
+            else:
+                task_end(rec["placed"], "" if rec["placed"] else "no place target or place skipped: dropped over the basket")
+        if pre is not None:
+            say("returning the same way"); along(pre[::-1], last["h"])
+    except KeyboardInterrupt:
+        task_end(False, "stopped (Ctrl-C / Release): weight 0 where the arm is")
+    except Exception as e:
+        task_end(False, f"error: {type(e).__name__}: {e}"[:200])
+        raise
+    finally:
+        s.release()
+        while s.busy():
+            s.update(last["q"]); time.sleep(period)
+        print("released (weight 0)", flush=True); ev("released")
+
+
+if __name__ == "__main__":
+    main()

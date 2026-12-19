@@ -4,6 +4,12 @@
 
 Use the [sorting loop and owners](team.md) for the current plan. The step pages describe individual interfaces and alternative implementations. Their pass criteria still apply.
 
+## How the parts connect
+
+![architecture](images/architecture.svg)
+
+The display reader and the box finder talk to the robot only through `POST /task` and `POST /boxes`: see [TASK_API.md](../code/real/s6_integration/TASK_API.md). The conductor, the page and how to start them are in [s6_integration](../code/real/s6_integration/README.md).
+
 ## On the G1
 
 - Follow the [G1 setup guide](setup/g1.md) for the head camera and left Dex1-1 hand on PC2. Use the [Thor guide](setup/thor.md) for the team environment.

@@ -14,6 +14,7 @@ import argparse
 import collections
 import os
 import signal
+import sys
 import threading
 import time
 from pathlib import Path
@@ -28,6 +29,7 @@ from arm_ik import ArmTeleop, pose_matrix, pose_wxyz
 from g1_scene import GRIPPER_MAX_RAD, HEAD_IMAGE_SIZE, SURROUNDINGS, G1Scene
 
 REPO = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(REPO / "code"))   # real.arm_sdk
 DEFAULT_XR = REPO / "external" / "xr_teleoperate"
 DEFAULT_URDF = REPO / "external" / "unitree_ros" / "robots" / "g1_description" / "g1_29dof_mode_15_with_dex1_1.urdf"
 
@@ -50,7 +52,7 @@ class WebTeleop:
 
         self.sender = None
         if send:
-            from arm_sdk import ARM_IDS, ArmSdkSender
+            from real.arm_sdk import ARM_IDS, ArmSdkSender
             self._arm_ids = ARM_IDS
             self.sender = ArmSdkSender(iface, hand_side=hand_side)
             if self.sender.wait_state(5.0):

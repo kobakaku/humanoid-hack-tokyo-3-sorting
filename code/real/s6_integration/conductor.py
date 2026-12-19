@@ -1,0 +1,1188 @@
+"""Conductor: runs one pick from start to end on the G1 (init -> plan -> exec), holds the task and box tables, and
+serves the JSON API (see TASK_API.md). The page (page.py) and the 3D view (scene3d.py) only read its state.
+
+Data (attempts/, frames/, plan_out/, task.json, boxes.json, logs) is written to logs/g1replay (DATA). The planner is
+s3a_grasp_graspgenx, the mover s5_place, the init path s0b_teleop/poses.
+"""
+import argparse
+import json
+import os
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import threading
+import time
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+import cv2
+import numpy as np
+
+TEAM = Path.home() / "humanoid-hack-tokyo-3-sorting"
+DATA = TEAM / "logs/g1replay"   # attempts/, frames/, plan_out/, task.json, boxes.json, logs
+sys.path.insert(0, str(Path(__file__).resolve().parent))      # render_attempt.py
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # code/: real.*
+from real.attempt_log import load  # noqa: E402,F401
+import render_attempt as RA  # noqa: E402
+
+ROOT = DATA / "attempts"
+URDF = RA.URDF
+FILES = ("meta.json", "obs.npz", "masks.npz", "scene.npz", "grasps.npz", "ik.npz", "plan.npz", "live.json")
+STAGES = [("camera", "Camera", ("camera", "observe")), ("sam3", "SAM3", ("sam3",)),
+          ("graspgenx", "GraspGenX", ("graspgenx", "graspgenx_load")), ("ik", "IK", ("ik",)),
+          ("plan", "Plan", ("plan", "curobo", "curobo_load", "curobo_plan")),
+          ("exec", "Execute", ("executing", "init path", "plan start", "open", "approach", "reach")),
+          ("grip", "Grasp", ("close",)), ("lift", "Lift", ("lift", "lift (rest)")),
+          ("check", "Check", ("checking grasp", "grasp check")), ("hold", "Hold", ("holding",)),
+          ("place", "Place", ("turning waist", "waist turn skipped", "opening", "turning back")),
+          ("back", "Return", ("returning to init", "returning the same way"))]
+SEL = {"name": None}  # None = follow the newest
+INIT_POSE = TEAM / "code/real/s0b_teleop/poses/saved/init.json"
+POSES = TEAM / "code/real/s0b_teleop/poses"       # make_path.py, goto_pose.py
+PLANNER = TEAM / "code/real/s3a_grasp_graspgenx"   # grab.py, ik_pick.py, core/
+MOVER = TEAM / "code/real/s5_place"                 # exec_pick.py; its grasp check is s4_check/hand_check.py
+PY = TEAM / ".venv/bin/python"
+PY_TELEOP = TEAM / ".conda-teleop/bin/python"     # make_path needs casadi + pinocchio
+SENDERS = "web_teleop.py|teleop_hand_and_arm|hand.py|goto_pose.py|exec_pick.py"
+ITEMS = ["ポテトチップス", "プリングルズ", "ミルクキャラメル"]   # ik_pick's item names; chips first
+ITEM_EN = {"プリングルズ": "Pringles", "ポテトチップス": "Potato chips", "ミルクキャラメル": "Milk caramel"}
+BOX_DEFAULT = "0.43,0.03,0.24,0.28,0.0,-0.12"   # run_real4.sh
+LOW = {"q": None, "t": 0.0, "n": 0, "hand": None, "t_hand": 0.0}
+
+
+def start_lowstate(iface):
+    """Read-only DDS subscribers: rt/lowstate (29 motor q) and rt/dex1/left/state."""
+    try:
+        from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelSubscriber
+        from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowState_
+        from unitree_sdk2py.idl.unitree_go.msg.dds_ import MotorStates_
+        ChannelFactoryInitialize(0, iface)
+
+        def on_low(m):
+            LOW["n"] += 1
+            if LOW["n"] % 20 == 0:  # 1 kHz in, 50 Hz kept
+                LOW["q"] = np.array([m.motor_state[i].q for i in range(29)])
+                LOW["t"] = time.time()
+
+        def on_hand(m):
+            LOW["hand"], LOW["t_hand"] = float(m.states[0].q), time.time()
+        a = ChannelSubscriber("rt/lowstate", LowState_)
+        a.Init(on_low, 10)
+        b = ChannelSubscriber("rt/dex1/left/state", MotorStates_)
+        b.Init(on_hand, 10)
+        LOW["subs"] = (a, b)
+        print("lowstate subscriber on", iface, flush=True)
+    except Exception as e:
+        print("no lowstate:", e, flush=True)
+
+
+class InitFlow:
+    """The go-to-init button: make_path.py init (its default path from the live arm) -> preview -> confirm ->
+    goto_pose.py path_init (speed from the path json, held) -> release."""
+    CHAIN = ["Path", "Confirm", "Moving", "Holding", "Release"]
+    IDX = {"making": 0, "confirm": 1, "moving": 2, "holding": 3, "releasing": 4, "returning": 4, "released": 5}
+
+    def __init__(self):
+        self.state, self.p, self.log, self.info = "idle", None, [], {}
+        self.path = None  # [N, 29]
+        self.legs, self.t_eng, self.t_state, self.fail_at, self.reason = [], None, time.time(), None, ""
+
+    def _set(self, st, reason=""):
+        self.state, self.t_state = st, time.time()
+        if reason:
+            self.reason = reason
+
+    def start(self):
+        if self.state in ("making", "moving", "holding", "releasing"):
+            return "already running: " + self.state
+        if EXEC.active():
+            return "Refused: Execute is running"
+        b = busy_others(self)
+        if b:
+            return "Refused: another sender is running: " + b[0][:80]
+        if LOW["q"] is None or time.time() - LOW["t"] > 2:
+            return "Refused: no rt/lowstate"
+        self.path, self.info, self.fail_at, self.reason, self.log = None, {}, None, "", []
+        self._set("making")
+        threading.Thread(target=self._make, daemon=True).start()
+        return "Making the path"
+
+    def _make(self):
+        try:
+            r = subprocess.run([str(PY_TELEOP), "-u", "make_path.py", "init"],  # make_path's default path (side swing)
+                               cwd=str(POSES), capture_output=True, text=True, timeout=120)
+            self.log = (r.stdout + r.stderr).strip().splitlines()[-6:]
+            m = re.search(r"(\d+) points; worst IK position error ([\d.]+) mm.*largest joint step between points ([\d.]+) rad", r.stdout)
+            if r.returncode or not m:
+                self.fail_at = 0
+                return self._set("failed", "make_path.py failed: " + (self.log[-1] if self.log else "?"))
+            path = np.array(json.loads((POSES / "saved" / "path_init.json").read_text())["path"])
+            self.info = {"points": int(m.group(1)), "ik_err_mm": float(m.group(2)), "max_step_rad": float(m.group(3)),
+                         "q_at_make": LOW["q"][15:29].tolist()}
+            self.path = path
+            self._set("confirm")
+        except Exception as e:
+            self.fail_at = 0
+            self._set("failed", f"make_path.py: {e!r}")
+
+    def confirm(self):
+        if self.state != "confirm" or self.path is None:
+            return "Nothing to confirm"
+        if EXEC.active():
+            return "Refused: Execute is running"
+        if time.time() - self.t_state > 120:
+            self._set("idle")
+            return "Path is older than 2 min. Press Init pose again"
+        b = busy_others(self)
+        if b:
+            return "Refused: another sender is running: " + b[0][:80]
+        if LOW["q"] is None or time.time() - LOW["t"] > 2:
+            return "Refused: no rt/lowstate"
+        if np.abs(LOW["q"][15:29] - np.array(self.info["q_at_make"])).max() > 0.05:
+            self._set("idle")
+            return "The arm moved after the path was made. Press Init pose again"
+        self.legs, self.t_eng = [], None
+        self.p = subprocess.Popen([str(PY_TELEOP), "-u", "goto_pose.py", "path_init"], cwd=str(POSES),  # speed from the path json (make_path default 0.47 rad/s, ~10 s)
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        self._set("moving")
+        threading.Thread(target=self._read, daemon=True).start()
+        return "Moving"
+
+    def _read(self):
+        for line in self.p.stdout:
+            line = line.rstrip()
+            self.log = (self.log + [line])[-12:]
+            m = re.search(r"\[(\d+)/(\d+)\]\s+largest move [\d.]+ rad, ([\d.]+) s", line)
+            if m:
+                self.legs.append(float(m.group(3)))
+            if line.startswith("engaged"):
+                self.t_eng = time.time()
+            if "holding" in line and self.state == "moving":
+                self._set("holding")
+            if line.startswith("returning"):     # goto_pose: Enter -> plays the legs back to where the arm started (~12 s)
+                self._set("returning")
+            if line.startswith("released"):
+                self._set("released")
+        code = self.p.wait()
+        if self.state not in ("released",):
+            if self.state in ("releasing", "returning"):
+                self._set("released")
+            else:
+                self.fail_at = self.IDX.get(self.state, 2)
+                self._set("failed", f"goto_pose.py stopped (exit {code}): " + (self.log[-1] if self.log else ""))
+
+    def release(self):
+        if self.p is None or self.p.poll() is not None:
+            if self.state == "confirm":
+                self._set("idle")
+                return "Cancelled"
+            return "Not moving"
+        if self.state == "holding":   # goto_pose returns along the same path, then weight -> 0
+            self.p.stdin.write("\n")
+            self.p.stdin.flush()
+            self._set("releasing")
+            return "Returning the same way, then weight -> 0"
+        # moving, or Stop pressed while returning: Ctrl-C -> goto_pose ramps the weight to 0 where the arm is
+        self.p.send_signal(signal.SIGINT)
+        self._set("releasing")
+        return "Stopped (weight -> 0 here)"
+
+    def progress(self):
+        if self.state != "moving" or not self.t_eng or not self.legs:
+            return ""
+        el, acc = time.time() - self.t_eng, 0.0
+        for k, d in enumerate(self.legs):
+            acc += d
+            if el < acc:
+                return f"{k + 1}/{len(self.legs)}"
+        return f"{len(self.legs)}/{len(self.legs)}"
+
+    def chain(self):
+        st = self.state
+        if st == "released" and time.time() - self.t_state > 30:
+            self._set("idle")
+            st = "idle"
+        out = []
+        for i, name in enumerate(self.CHAIN):
+            if st == "idle":
+                s = "todo"
+            elif st == "failed":
+                s = "done" if i < (self.fail_at or 0) else "fail" if i == self.fail_at else "todo"
+            else:
+                k = self.IDX[st]
+                s = "done" if i < k else "now" if i == k else "todo"
+            note = ""
+            if i == 1 and self.info and st in ("confirm", "moving", "holding", "releasing", "released"):
+                note = f"{self.info['points']} pts, max step {self.info['max_step_rad']} rad"
+            if i == 2 and st == "moving":
+                note = "leg " + self.progress()
+            out.append({"name": name, "state": s, "note": note, "reason": self.reason if s == "fail" else ""})
+        return out
+
+    def active(self):
+        return self.state in ("making", "confirm", "moving", "holding", "releasing", "returning")
+
+
+class PlanJob:
+    """The plan button: a fresh head frame (grab.py) -> ik_pick.py --record. Sends nothing to the robot."""
+    def __init__(self):
+        self.state, self.t0, self.t_state, self.item, self.reason, self.frame, self.log = "idle", 0, 0, None, "", None, []
+        self.p = None
+        self.box, self.out, self.attempt_dir, self.t_done, self.basket_none = None, None, None, 0, False
+        self.extra, self.tcp, self.at_init = [], None, False
+
+    def start(self, item, box, at_init=False, frame=None):
+        """at_init: exec_pick --wait-plan holds the arm at init and waits for this plan (the frame is taken there)."""
+        if self.state in ("frame", "loading", "planning"):
+            return "Already planning"
+        if (EXEC.active() and not (at_init and EXEC.state == "waiting")) or INIT.state in ("moving", "releasing", "returning"):
+            return "Refused: the robot is moving"
+        b = busy_others(INIT) + [l for l in pgrep("ik_pick.py|pick_target.py|check_grasp.py") if "pgrep" not in l and "python" in (l.split(" ", 2) + [""])[1]]  # planning sends nothing: the page's own held init is fine
+        if b:
+            return "Refused: another job is running: " + b[0][:80]
+        if item not in ITEMS:
+            return "Unknown item"
+        if box:
+            try:
+                v = [float(x) for x in box.split(",")]
+                assert len(v) == 6
+            except Exception:
+                return "Basket needs 6 numbers: cx,cy,lx,ly,rim,floor"
+        self.item, self.box, self.reason, self.log = item, box, "", []
+        self.out, self.attempt_dir, self.t_done, self.basket_none = None, None, 0, False
+        self.at_init, self.tcp = at_init, None
+        self.saved = None
+        if frame:   # plan from a recorded frame (no robot needed); never with the robot flow
+            if at_init or MODE["move"]:
+                return "Refused: a recorded frame is for planning only (Robot moves OFF)"
+            f = DATA / "frames" / (Path(frame).name + ("" if frame.endswith(".npz") else ".npz"))
+            if not f.exists():
+                return "Unknown frame"
+            self.saved = f
+        self.extra = EXEC.plan_args(avoid=at_init) + CONDUCT.place_args(item)   # --waist-deg (reach yaws) always, as the cycle plans; --avoid only in the cycle
+        self.t0 = time.time()
+        self._set("frame")
+        threading.Thread(target=self._run, daemon=True).start()
+        return "Planning (nothing is sent to the robot)"
+
+    def _set(self, st, reason=""):
+        self.state, self.t_state = st, time.time()
+        if reason:
+            self.reason = reason
+
+    def _run(self):
+        ts = time.strftime("%Y%m%d-%H%M%S")
+        (DATA / "frames").mkdir(exist_ok=True)
+        f = DATA / "frames" / f"web_{ts}"
+        try:
+            if self.saved is not None:
+                self.frame = self.saved
+            else:
+                r = subprocess.run([str(PY), "-u", str(PLANNER / "grab.py"), str(f)], cwd=str(PLANNER), capture_output=True, text=True, timeout=40)
+                if r.returncode or not Path(str(f) + ".npz").exists():
+                    return self._set("failed", "Camera: " + ((r.stdout + r.stderr).strip().splitlines() or ["?"])[-1][:120])
+                self.frame = Path(str(f) + ".npz")
+            self._set("loading")
+            self.out = DATA / "plan_out" / ts
+            cmd = [str(PY), "-u", "ik_pick.py", "--item", self.item, "--frame", str(self.frame), "--start-pose", str(INIT_POSE),
+                   "--record", str(ROOT), "--out", str(DATA / "plan_out" / ts)]
+            if self.box:
+                cmd += ["--box", self.box]
+            cmd += ["--soft"]  # drops only the other chips bags from the collision points (harmless for every item)
+            cmd += ["--grasps", "shape"]   # every item without GraspGenX (core/shape_grasp.py)
+            cmd += self.extra
+            (DATA / "plan_out").mkdir(exist_ok=True)
+            logf = open(DATA / "plan_out" / f"{ts}.log", "w")
+            resident = planner_ready()
+            if not resident and planner_up():   # 21:47: busy with another session's plan -> wait for it, do not fail / spawn
+                self.reason = "planner busy: waiting"
+                t0 = time.time()
+                while not planner_ready() and planner_up() and time.time() - t0 < 120:
+                    time.sleep(0.5)
+                resident = planner_ready()
+                self.reason = ""
+            self.via = "resident" if resident else "spawn"
+            if resident:   # plan_server.py: models already loaded (fallback: spawn ik_pick.py, which loads them, ~28 s)
+                import urllib.request
+                import urllib.error
+                req = urllib.request.Request("http://127.0.0.1:8075/plan", method="POST", headers={"Content-Type": "application/json"},
+                                             data=json.dumps({"argv": cmd[3:]}).encode())
+                for _ in range(240):   # someone else took the server between health and POST: wait
+                    try:
+                        resp = urllib.request.urlopen(req, timeout=600)
+                        break
+                    except urllib.error.HTTPError as e:
+                        if e.code != 409:
+                            raise
+                        time.sleep(0.5)
+                else:
+                    raise RuntimeError("planner busy for 2 min")
+                lines = (b.decode("utf-8", "replace") for b in resp)
+                self.p = None
+            else:
+                self.p = subprocess.Popen(cmd, cwd=str(PLANNER), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+                lines = self.p.stdout
+            code = 0
+            for line in lines:
+                logf.write(line)
+                if line.startswith('{"plan_server"'):
+                    code = json.loads(line)["plan_server"]["exit"]
+                if line.startswith('{"start_q"'):
+                    self._set("planning")
+                if line.startswith("{") and "tcp_xyz" in line:   # the result line: plan.tcp_xyz (for --avoid after an empty grasp)
+                    try:
+                        pl = json.loads(line).get("plan") or {}
+                        self.tcp = pl.get("tcp_xyz") or self.tcp
+                        if pl.get("reach_yaw_deg") is not None:
+                            EXEC.last_yaw = float(pl["reach_yaw_deg"])   # next plan tries this waist yaw first
+                    except ValueError:
+                        pass
+                if line.startswith("{") and "attempt_dir" in line:
+                    self.log.append(line.strip()[:300])
+                    try:
+                        j = json.loads(line)
+                        self.attempt_dir = j.get("attempt_dir") or self.attempt_dir
+                        self.tcp = (j.get("plan") or {}).get("tcp_xyz") or self.tcp
+                        if "basket" in j and j["basket"] is None and not self.box:
+                            self.basket_none = True   # auto basket search found nothing: planned without walls
+                    except ValueError:
+                        pass
+            if self.p is not None:
+                code = self.p.wait()
+            logf.close()
+            if code:
+                self._set("failed", f"ik_pick.py exit {code} (plan_out/{ts}.log)")
+                return EXEC.plan_failed() if self.at_init else None
+            SEL["name"] = None
+            self.t_done = time.time()
+            self._set("done")
+            if EXEC.state == "waiting":   # exec_pick holds at init and waits: hand it this plan
+                EXEC.send_plan()
+        except Exception as e:
+            self._set("failed", repr(e)[:160])
+            if self.at_init:
+                EXEC.plan_failed()
+
+    def active(self):
+        return self.state in ("frame", "loading", "planning")
+
+
+MODE = {"move": False}   # the page's "Robot moves" toggle; off = plan only
+
+
+class ExecJob:
+    """Robot moves ON + Plan: make_path init, then ONE sender (exec_pick.py --wait-plan): it goes to init and
+    holds; when it says "waiting for plan" this page waits for the arm to be still, takes the head frame there, plans
+    (--start-pose init) and writes "plan <npz> <attempt>" to its stdin. Then plan start -> open -> approach -> reach -> close
+    -> lift -> hold. The frame is taken at init because moving the arm shifts the feet. Enter = release, SIGINT = stop."""
+    def __init__(self):
+        self.state, self.p, self.reason, self.log, self.t_state, self.cancel = "idle", None, "", [], 0, False
+        self.item, self.box, self.sent = None, None, None
+        self.avoid, self.sent_tcp, self.placed, self.empty, self.verdict = [], None, 0, 0, ""
+        self.sent_attempt, self.last_yaw, self.t_task = None, None, 0.0
+
+    def _follow_task(self):
+        """While the conductor runs a task, the cycle plans that task's item."""
+        if CONDUCT.controls() and CONDUCT.task["item"] != self.item:
+            self.item, self.avoid = CONDUCT.task["item"], []
+
+    def plan_args(self, avoid=True):
+        a = ["--waist-deg", "-45"]   # non-zero: the plan may turn the waist (reach yaws)
+        if self.last_yaw is not None:   # ik_pick remembers it too, but not across a reload of ik_pick.py / the server
+            a += ["--yaw-first", f"{self.last_yaw:g}"]
+        if avoid and self.avoid:   # grasps that came up empty since the last success
+            a += ["--avoid", ";".join(",".join(f"{v:.3f}" for v in x) for x in self.avoid[-10:])]
+        return a
+
+    def plan_failed(self):
+        """Cycle loop: a failed plan at init is retried from a new frame after a few seconds, until Release."""
+        if not CONDUCT.plan_fail(self.reason):   # the conductor's task gave up: keep holding at init, no more plans
+            return
+
+        def later():
+            time.sleep(3)
+            if self.state == "waiting" and not JOB.active() and self.p is not None and self.p.poll() is None:
+                self._follow_task()
+                r = JOB.start(self.item, self.box, at_init=True)
+                print(time.strftime("%H:%M:%S"), "plan again ->", r, flush=True)
+        if self.state == "waiting":
+            threading.Thread(target=later, daemon=True).start()
+
+    def verdict_override(self, v):
+        if self.state != "checking" or self.p is None or self.p.poll() is not None:
+            return "Not checking the grasp now"
+        self.p.stdin.write(v + "\n")
+        self.p.stdin.flush()
+        return "Grasp check: " + v
+
+    def plan_file(self):
+        if JOB.state != "done" or JOB.out is None:
+            return None
+        f = sorted(JOB.out.glob("ikplan_*.npz"))
+        return f[0] if f else None
+
+    def ready(self):
+        """None if Plan may start the robot flow, else why not (shown on the page)."""
+        if not MODE["move"]:
+            return "toggle is off"
+        if self.state == "waiting":
+            return None
+        if self.active():
+            return "already moving"
+        if LOW["q"] is None or time.time() - LOW["t"] > 2:
+            return "no rt/lowstate"
+        if LOW.get("t_hand") is None or time.time() - LOW["t_hand"] > 2:   # 20:26: the arm ran with no Dex1 service
+            return "no Dex1 gripper state (rt/dex1/left/state): is the hand service running?"
+        if INIT.state in ("making", "moving", "releasing", "returning"):   # a held init (or a preview) is handed over in _run()
+            return "the Init pose button is moving the arm"
+        b = busy_others(INIT, fresh=False)   # display only; start() checks again fresh
+        if b:
+            return "another sender is running: " + b[0][:80]
+        return None
+
+    def plan(self, item, box):
+        """The Plan button with the toggle on."""
+        if self.state == "waiting":   # already at init: plan again from a new frame
+            if self.p is None or self.p.poll() is not None:
+                return "Refused: exec_pick is not running"
+            self.item, self.box = item, box
+            return JOB.start(item, box, at_init=True)
+        if item not in ITEMS:
+            return "Unknown item"
+        why = self.ready()
+        if not why:
+            b = busy_others(INIT)   # the page's own init hold is released in _run()
+            why = ("another sender is running: " + b[0][:80]) if b else None
+        if why:
+            return "Refused: " + why
+        self.item, self.box, self.sent = item, box, None
+        self.log, self.reason, self.cancel = [], "", False
+        self.avoid, self.sent_tcp, self.placed, self.empty, self.verdict = [], None, 0, 0, ""
+        self._set("path")
+        threading.Thread(target=self._run, daemon=True).start()
+        return "Moving to init, then planning there"
+
+    def _still(self, tol=0.003, timeout=10.0):
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            q0 = LOW["q"][15:29].copy()
+            time.sleep(0.5)
+            if np.abs(LOW["q"][15:29] - q0).max() < tol:
+                return True
+        return False
+
+    def _run(self):
+        try:
+            if INIT.state == "confirm":   # a path preview waiting for Move: drop it
+                INIT.release()
+            if INIT.state == "holding":   # hand over the init hold instead of refusing
+                self.reason = "releasing the init hold first"
+                INIT.release()            # returns the same way, then weight -> 0
+                t0 = time.time()
+                while INIT.p is not None and INIT.p.poll() is None and time.time() - t0 < 60:
+                    time.sleep(0.2)
+                if INIT.p is not None and INIT.p.poll() is None:
+                    return self._set("failed", "init hold did not release within 60 s")
+                if not self._still():     # 20:20: a path made while the arm still settled was 0.35 rad off
+                    return self._set("failed", "the arm did not settle within 10 s after the init release")
+                self.reason = ""
+            if self.cancel:
+                return self._set("failed", "cancelled by Release before anything was sent")
+            r = subprocess.run([str(PY_TELEOP), "-u", "make_path.py", "init"], cwd=str(POSES), capture_output=True, text=True, timeout=120)
+            self.log = (r.stdout + r.stderr).strip().splitlines()[-4:]
+            if r.returncode or not re.search(r"\d+ points; worst IK", r.stdout):
+                return self._set("failed", "make_path.py failed: " + (self.log[-1] if self.log else "?"))
+            pre = exec_path()
+            cmd = [str(PY), "-u", "exec_pick.py", "--pre-path", str(pre), "--hold-pose", str(INIT_POSE), "--wait-plan", "--cycle", "--go"]
+            if self.cancel:
+                return self._set("failed", "cancelled by Release before anything was sent")
+            b = busy_others(None)
+            if b:
+                return self._set("failed", "another sender is running: " + b[0][:80])
+            print(time.strftime("%H:%M:%S"), "exec:", " ".join(cmd), flush=True)
+            self.p = subprocess.Popen(cmd, cwd=str(MOVER), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+            self._set("moving")
+            self._read()
+        except Exception as e:
+            self._set("failed", repr(e)[:160])
+
+    def _plan_when_still(self):
+        """At init: wait until arms and waist move < 0.003 rad over 0.5 s (10 s at most), then frame + plan."""
+        t0 = time.time()
+        while time.time() - t0 < 10 and self.state == "waiting":
+            q0 = LOW["q"][12:29].copy()
+            time.sleep(0.5)
+            if np.abs(LOW["q"][12:29] - q0).max() < 0.003:
+                break
+        if self.state != "waiting":
+            return
+        self._follow_task()
+        r = JOB.start(self.item, self.box, at_init=True)
+        print(time.strftime("%H:%M:%S"), "plan at init ->", r, flush=True)
+        if not r.startswith("Planning"):
+            self.reason = r
+
+    def send_plan(self):
+        f = self.plan_file()
+        if self.state != "waiting" or self.p is None or self.p.poll() is not None:
+            return
+        if f is None:
+            self.reason = "no plan: trying again"
+            return self.plan_failed()
+        if JOB.basket_none:
+            self.reason = "no basket found: the plan has no walls (not sent); trying again"
+            return self.plan_failed()
+        self.sent_tcp, self.sent_attempt = JOB.tcp, JOB.attempt_dir
+        line = "plan " + shlex.quote(str(f)) + ((" " + shlex.quote(str(JOB.attempt_dir))) if JOB.attempt_dir else "")
+        print(time.strftime("%H:%M:%S"), "exec <-", line, flush=True)
+        self.sent = str(f)
+        self.p.stdin.write(line + "\n")
+        self.p.stdin.flush()
+
+    def _set(self, st, reason=""):
+        self.state, self.t_state = st, time.time()
+        if reason:
+            self.reason = reason
+        if st == "failed" and (self.p is None or self.p.poll() is not None):   # failed before / without exec_pick
+            CONDUCT.on_exec_end(st, self.reason)
+
+    def _read(self):
+        first = True
+        for line in self.p.stdout:
+            line = line.rstrip()
+            self.log = (self.log + [line])[-15:]
+            print("exec:", line, flush=True)
+            CONDUCT.on_exec(line)
+            if line.startswith("at init; waiting for plan"):
+                self._set("waiting")
+                # first arrival / after a cycle: plan from a new frame; after a refused plan: try again. A conductor task
+                # does one pick: after it, the arm stays held at init until the next task.
+                act = CONDUCT.at_init(first) if CONDUCT.owns else ("plan" if first else "retry")
+                first = False
+                if act == "plan":
+                    threading.Thread(target=self._plan_when_still, daemon=True).start()
+                elif act == "retry":
+                    self.plan_failed()
+            elif line.startswith("plan refused"):
+                self.reason = line
+            elif line.startswith("checking grasp"):
+                self._set("checking")
+            elif line.startswith("grasp check:"):
+                self.verdict = line.split(":", 1)[1].strip()[:60]
+                if "empty" in line.split("(")[0] and self.sent_tcp:
+                    self.avoid.append(self.sent_tcp)
+                elif "held" in line.split("(")[0]:
+                    self.avoid = []
+                self._set("moving")
+            elif line.startswith("turning waist") or line.startswith("turning back") or line.startswith("waist turn skipped"):
+                self._set("turning")
+            elif line.startswith("cycle done"):
+                m = re.search(r"placed (\d+), empty (\d+)", line)
+                if m:
+                    self.placed, self.empty = int(m.group(1)), int(m.group(2))
+                first = True   # the next "waiting for plan" starts the next grasp
+            elif line.startswith("plan accepted"):
+                self.reason = ""
+                CONDUCT.plan_ok()
+                self._set("moving")
+            elif line.startswith("holding"):
+                self._set("holding")
+            elif line.startswith("opening"):                  # Release while holding: open over the basket (the item drops in)
+                self._set("opening")
+            elif line.startswith("returning to init"):        # Release while holding: retreat over the basket, gripper closed
+                self._set("ret_init")
+            elif line.startswith("returning the same way"):   # then --pre-path backwards to where the arms started
+                self._set("ret_path")
+            elif line.startswith("released"):
+                self._set("released")
+        code = self.p.wait()
+        if self.state != "released":
+            self._set("failed", f"exec_pick.py exit {code}: " + (self.log[-1] if self.log else ""))
+        CONDUCT.on_exec_end(self.state, self.reason or (self.log[-1] if self.log else ""))
+
+    def release(self):
+        if self.state == "path":   # before exec_pick starts: cancel, nothing has been sent by exec
+            self.cancel = True
+            return "Cancelled (nothing sent)"
+        if self.p is None or self.p.poll() is not None:
+            return "Not moving"
+        if self.state in ("waiting", "holding"):   # Enter: (holding: over the basket,) back the same way, then weight -> 0
+            self.p.stdin.write("\n")
+            self.p.stdin.flush()
+            self._set("releasing")
+            return "Returning, then weight -> 0"
+        self.p.send_signal(signal.SIGINT)   # Stop at any other stage (returns included): weight -> 0 where the arm is
+        self._set("releasing")
+        return "Stopped (weight -> 0 here)"
+
+    def active(self):
+        return self.state == "path" or (self.p is not None and self.p.poll() is None)
+
+
+_PG = {}
+
+
+def exec_path():
+    """make_path's first point is an IK re-solve of the current wrist pose, not the measured joints: the left arm can sit on
+    another elbow branch (0.35 rad apart at 20:23). goto_pose simply moves there as its first leg; exec_pick instead
+    requires the arm within 0.1 rad of the path's first point. So prepend the measured arms: exec_pick's first leg is then
+    the same move the Init pose button makes. The Init pose button's file is not changed."""
+    if LOW["q"] is None or time.time() - LOW["t"] > 1:
+        raise RuntimeError("no fresh rt/lowstate for the path start")
+    src = POSES / "saved" / "path_init.json"
+    j = json.loads(src.read_text())
+    first = np.array(j["path"][0], float)
+    now = first.copy()
+    now[15:29] = LOW["q"][15:29]
+    j["path"] = [now.tolist()] + list(j["path"])
+    j["note"] = (j.get("note", "") + f" | g1replay: first point = measured arms ({np.abs(first[15:29] - now[15:29]).max():.3f} rad from make_path's first)").strip(" |")
+    dst = POSES / "saved" / "path_init_exec.json"
+    dst.write_text(json.dumps(j))
+    return dst
+
+
+def planner_up():
+    import urllib.request
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8075/health", timeout=1) as r:
+            return bool(json.loads(r.read()).get("loaded_at"))
+    except Exception:
+        return False
+
+
+def planner_ready():
+    import urllib.request
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8075/health", timeout=1) as r:
+            return bool(json.loads(r.read()).get("ready"))
+    except Exception:
+        return False
+
+
+def pgrep(pat, max_age=1.0):
+    """pgrep -af, cached for a second (the page polls twice a second)."""
+    t, out = _PG.get(pat, (0, None))
+    if out is None or time.time() - t > max_age:
+        out = subprocess.run(["pgrep", "-af", pat], capture_output=True, text=True).stdout.strip().splitlines()
+        _PG[pat] = (time.time(), out)
+    return out
+
+
+def busy_others(flow, fresh=True):
+    """Other processes sending on rt/arm_sdk or the hand (not the goto_pose this page started)."""
+    mine = [x.p.pid for x in (flow, globals().get("EXEC")) if x is not None and x.p is not None and x.p.poll() is None]
+    out = []
+    for l in pgrep(SENDERS, 0.0 if fresh else 1.0):   # fresh before anything that may move the robot
+        if "pgrep" in l or any(l.startswith(f"{m} ") for m in mine):
+            continue
+        exe = (l.split(" ", 2) + [""])[1]
+        if "python" not in exe and not re.search(SENDERS, exe):   # 21:39: an ssh "bash -c ps … | grep -E '…goto_pose…'" counted as a sender
+            continue
+        if "exec_pick.py" in l and "--go" not in l:
+            continue  # exec_pick without --go is a dry run
+        out.append(l)
+    return out
+
+
+LIVECAM = {"jpg": None, "t": 0, "asked": 0}
+
+
+def start_livecam(host="192.168.123.164"):
+    """Read the head camera directly (real.camera.Camera, teleimager on PC2), ~5 Hz. Read-only."""
+    def run():
+        sys.path.insert(0, str(TEAM / "code"))
+        from real.camera import Camera
+        cam = None
+        while True:
+            try:
+                if cam is None:
+                    cam = Camera(host)
+                if time.time() - LIVECAM["asked"] > 3:   # no page is showing the live image
+                    time.sleep(0.3)
+                    continue
+                rgb = cam.read()[0]
+                LIVECAM.update(jpg=cv2.imencode(".jpg", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes(), t=time.time())
+                time.sleep(0.33)
+            except Exception as e:
+                print("livecam:", repr(e)[:160], flush=True)
+                cam = None
+                time.sleep(2)
+    threading.Thread(target=run, daemon=True).start()
+
+
+TASK_FILE = DATA / "task.json"   # the current task, as GET /task returns it (for whoever wants a file)
+ITEM_ALIAS = {"pringles": "プリングルズ", "chips": "ポテトチップス", "potato chips": "ポテトチップス", "caramel": "ミルクキャラメル",
+              "milk caramel": "ミルクキャラメル"}
+BOX_IDS = [str(i) for i in range(1, 7)]
+REACH_BOX = ((-0.1, 0.9), (-0.8, 0.8), (-0.6, 0.9))   # pelvis frame x, y, z (m): anything outside is a mistake
+R_LINK_OPT = np.array([[0, 0, 1, 0], [-1, 0, 0, 0], [0, -1, 0, 0], [0, 0, 0, 1.0]])   # D435 color optical in d435_link (as check_grasp.py)
+_CAM = {}
+BOXES_FILE = DATA / "boxes.json"   # kept over a restart of the page
+BOXES = {}   # "3" -> {"xyz": [x, y, z] pelvis (centre of the opening, rim height), "t", "source", "given": {frame, xyz}}
+AUTO = {"on": False}   # page setting "auto-start on new task" (default OFF: a person presses Start)
+MAX_EMPTY, MAX_PLAN_FAIL = 3, 5
+
+
+def cam_to_pelvis(xyz):
+    """Head D435 color optical frame (z forward, x right, y down) -> pelvis, with the waist as it is now (rt/lowstate)."""
+    import yourdfpy
+    if LOW["q"] is None or time.time() - LOW["t"] > 2:
+        raise ValueError("frame camera needs rt/lowstate (waist angles) and there is none")
+    with _CAM.setdefault("lock", threading.Lock()):
+        if "u" not in _CAM:
+            _CAM["u"] = yourdfpy.URDF.load(str(URDF), build_scene_graph=True, load_meshes=False)
+        u = _CAM["u"]
+        qw = LOW["q"][12:15]
+        u.update_cfg({"waist_yaw_joint": float(qw[0]), "waist_roll_joint": float(qw[1]), "waist_pitch_joint": float(qw[2])})
+        T = u.get_transform("d435_link", "pelvis") @ R_LINK_OPT
+    return (T @ np.r_[np.asarray(xyz, float), 1.0])[:3]
+
+
+def save_json(f, obj):
+    try:
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1))
+        tmp.replace(f)
+    except Exception as e:
+        print("save", f.name, repr(e), flush=True)
+
+
+def load_state():
+    """After a restart: the box table, and the last task (a running one comes back as failed: its exec is gone)."""
+    try:
+        BOXES.update(json.loads(BOXES_FILE.read_text()))
+    except Exception:
+        pass
+    try:
+        v = json.loads(TASK_FILE.read_text())
+        if v.get("id"):
+            CONDUCT.next_id = int(v["id"]) + 1
+            CONDUCT.task = {"id": v["id"], "item": v["item"], "item_en": v.get("item_en", v["item"]), "box": v.get("box"),
+                            "place_given": v.get("box_xyz") if v.get("box") is None else None, "source": v.get("source", ""),
+                            "state": "failed" if v.get("state") == "running" else v.get("state", "waiting"), "stage": v.get("stage"),
+                            "error": "the page restarted while it ran" if v.get("state") == "running" else v.get("error"),
+                            "t": time.time() - float(v.get("age") or 0), "t_start": None, "t_end": None, "empties": 0, "plan_fails": 0,
+                            "note": v.get("note", "")}
+    except Exception:
+        pass
+
+
+def to_pelvis(frame, xyz):
+    """-> (pelvis xyz list, None) or (None, error)."""
+    try:
+        v = np.array([float(x) for x in xyz], float)
+        assert v.shape == (3,) and np.all(np.isfinite(v))
+    except Exception:
+        return None, "xyz must be 3 finite numbers (m)"
+    if frame == "camera":
+        try:
+            v = cam_to_pelvis(v)
+        except Exception as e:
+            return None, f"camera -> pelvis failed: {e}"
+    elif frame != "pelvis":
+        return None, "frame must be 'pelvis' or 'camera'"
+    for k, (lo, hi), x in zip("xyz", REACH_BOX, v):
+        if not lo <= x <= hi:
+            return None, f"{k} = {x:.3f} m (pelvis) is outside {lo}..{hi}: wrong units or frame?"
+    return [round(float(x), 4) for x in v], None
+
+
+def parse_item(it):
+    it = str(it or "").strip()
+    return it if it in ITEMS else ITEM_ALIAS.get(it.lower())
+
+
+def read_json(body):
+    try:
+        j = json.loads(body or b"{}")
+        assert isinstance(j, dict)
+        return j, None
+    except Exception:
+        return None, "body must be a JSON object"
+
+
+def post_boxes(body):
+    """POST /boxes {frame, boxes: {"3": [x, y, z]}, source?}: merged per box, each with its own time."""
+    j, err = read_json(body)
+    if err:
+        return 400, {"error": err}
+    frame, bx = str(j.get("frame", "pelvis")), j.get("boxes")
+    if not isinstance(bx, dict) or not bx:
+        return 400, {"error": "boxes must be an object like {\"3\": [x, y, z]}"}
+    out = {}
+    for k, xyz in bx.items():
+        k = str(k).strip()
+        if k not in BOX_IDS:
+            return 400, {"error": f"box {k!r}: boxes are 1..6"}
+        v, err = to_pelvis(frame, xyz if isinstance(xyz, (list, tuple)) else [])
+        if err:
+            return 400, {"error": f"box {k}: {err}"}
+        out[k] = {"xyz": v, "t": time.time(), "source": str(j.get("source", ""))[:60], "given": {"frame": frame, "xyz": list(xyz)}}
+    BOXES.update(out)   # all or nothing: a bad box rejects the whole request
+    save_json(BOXES_FILE, BOXES)
+    print(time.strftime("%H:%M:%S"), "boxes", {k: v["xyz"] for k, v in out.items()}, "from", j.get("source"), flush=True)
+    return 200, boxes_view()
+
+
+def boxes_view():
+    now = time.time()
+    return {"boxes": {k: dict(v, age=round(now - v["t"], 1)) for k, v in sorted(BOXES.items())}}
+
+
+TASK_STAGES = ("init", "plan", "pick", "check", "carry", "place", "return")   # exec_pick prints "stage: <name>" (all but plan)
+
+
+class Conductor:
+    """One task = init -> plan (--place box point) -> pick -> check -> carry -> place -> return; then done, the arm held at
+    init until the next task (exec_pick --wait-plan --cycle stays up). An empty grasp re-plans the same task (up to
+    MAX_EMPTY); MAX_PLAN_FAIL failed or refused plans in a row fail it. Start: the page's button, or a new task when
+    "auto-start" is on. Robot moves OFF: Start only plans (nothing moves) and the task stays waiting."""
+    def __init__(self):
+        self.task, self.next_id, self.lock = None, 1, threading.Lock()
+        self.result = None   # "retry" after exec_pick's "task: retry" (empty grasp)
+        self.owns = False    # the running exec_pick was started (or taken over) by Start task: its "at init" goes through at_init
+
+    # ---- API
+    def post_task(self, body, place=None):
+        j, err = read_json(body) if place is None else (body, None)
+        if err:
+            return 400, {"error": err}
+        item = parse_item(j.get("item"))
+        if item is None:
+            return 400, {"error": f"item must be one of {ITEMS} or {sorted(ITEM_ALIAS)}; got {j.get('item')!r}"}
+        box = j.get("box")
+        box = None if box is None else str(box).strip()
+        if box is not None and box not in BOX_IDS:
+            return 400, {"error": f"box must be 1..6; got {j.get('box')!r}"}
+        with self.lock:
+            if self.task and self.task["state"] == "running":
+                return 409, {"error": "busy", "task": self.view()}
+            self.task = {"id": self.next_id, "item": item, "item_en": ITEM_EN.get(item, item), "box": None if box is None else int(box),
+                         "place_given": place, "source": str(j.get("source", ""))[:60], "state": "waiting", "stage": None,
+                         "error": None, "t": time.time(), "t_start": None, "t_end": None, "empties": 0, "plan_fails": 0, "note": ""}
+            self.next_id += 1
+        self._save()
+        print(time.strftime("%H:%M:%S"), "task", self.task["id"], item, "-> box", box, "from", self.task["source"], flush=True)
+        if AUTO["on"] and MODE["move"]:
+            r = self.start()
+            print(time.strftime("%H:%M:%S"), "auto-start ->", r, flush=True)
+        return 200, self.view()
+
+    def box_xyz(self):
+        t = self.task
+        if t is None:
+            return None
+        if t.get("place_given"):
+            return t["place_given"]
+        b = BOXES.get(str(t["box"])) if t["box"] is not None else None
+        return b["xyz"] if b else None
+
+    def view(self):
+        t = self.task
+        if t is None:
+            return {"id": None, "item": None, "box": None, "box_xyz": None, "state": "none", "stage": None, "error": None}
+        now = time.time()
+        return {"id": t["id"], "item": t["item"], "item_en": t["item_en"], "box": t["box"], "box_xyz": self.box_xyz(),
+                "state": t["state"], "stage": t["stage"], "error": t["error"], "source": t["source"], "note": t["note"],
+                "age": round(now - t["t"], 1), "elapsed": round((t["t_end"] or now) - t["t_start"], 1) if t["t_start"] else None,
+                "empties": t["empties"], "plan_fails": t["plan_fails"], "auto_start": AUTO["on"]}
+
+    def _save(self):
+        save_json(TASK_FILE, self.view())
+
+    def _set(self, state=None, stage=None, error=None, note=None):
+        t = self.task
+        if t is None:
+            return
+        if state:
+            t["state"] = state
+            if state in ("done", "failed"):
+                t["t_end"] = time.time()
+                print(time.strftime("%H:%M:%S"), "task", t["id"], state, error or "", flush=True)
+        if stage:
+            t["stage"] = stage
+        if error is not None:
+            t["error"] = error
+        if note is not None:
+            t["note"] = note
+        self._save()
+
+    # ---- start
+    def start(self, frame=None):
+        t = self.task
+        if t is None:
+            return "Refused: no task"
+        if t["state"] == "running":
+            return "Refused: the task is running"
+        if t["state"] == "done":
+            return "Refused: the task is done (POST the next task)"
+        if not MODE["move"]:   # plan only, nothing moves
+            r = JOB.start(t["item"], None, frame=frame or None)
+            self._set(stage="plan", note="planned only (Robot moves OFF)" if r.startswith("Planning") else r)
+            return r + " (Robot moves OFF: plan only)"
+        if frame:
+            return "Refused: a recorded frame is for planning only (Robot moves OFF)"
+        self.result = None
+        t.update({"empties": 0, "plan_fails": 0, "error": None, "t_end": None, "note": ""})
+        if EXEC.state == "waiting" and EXEC.p is not None and EXEC.p.poll() is None:   # held at init from the last task
+            EXEC.item, EXEC.avoid = t["item"], []
+            r = JOB.start(t["item"], None, at_init=True)
+            if not r.startswith("Planning"):
+                return r
+            self.owns = True
+            t["t_start"] = time.time()
+            self._set("running", "plan")
+            return "Task started: planning at init"
+        if EXEC.active():
+            return "Refused: the robot is moving"
+        t["t_start"] = time.time()
+        self._set("running", "init")   # before EXEC.plan: its _read may already call at_init()
+        self.owns = True
+        r = EXEC.plan(t["item"], None)
+        if not r.startswith("Moving"):
+            t["t_start"], self.owns = None, False
+            self._set("waiting", error=r)
+            return r
+        return "Task started: " + r
+
+    # ---- hooks from ExecJob / PlanJob
+    def controls(self):
+        return self.task is not None and self.task["state"] == "running"
+
+    def place_args(self, item):
+        if self.task is None or self.task["state"] not in ("running", "waiting") or self.task["item"] != item:
+            return []
+        xyz = self.box_xyz()
+        return ["--place", ",".join(f"{v:.4f}" for v in xyz)] if xyz else []
+
+    def on_exec(self, line):
+        """exec_pick's own task lines: "stage: <name>", "task: done <item>", "task: failed <why>", "task: retry ..."."""
+        if not self.controls():
+            return
+        if line.startswith("stage: "):
+            st = line[7:].strip()
+            if st in TASK_STAGES:
+                self._set(stage=st)
+        elif line.startswith("task: done"):
+            self._set("done", "return")
+        elif line.startswith("task: failed"):
+            self._set("failed", error=line[12:].strip() or "failed")
+        elif line.startswith("task: retry"):
+            self.result = "retry"
+
+    def at_init(self, first):
+        """exec_pick says "at init; waiting for plan". -> "plan" (plan now), "retry" (after 3 s), "idle" (hold, no plan)."""
+        t = self.task
+        if not self.controls():   # done / failed: the arm stays held at init until the next Start task
+            return "idle"
+        if self.result == "retry":
+            self.result = None
+            t["empties"] += 1
+            if t["empties"] >= MAX_EMPTY:
+                self._set("failed", error=f"{t['empties']} empty grasps in a row")
+                return "idle"
+            self._set(stage="plan")
+            return "plan"
+        self._set(stage="plan")
+        return "plan" if first else "retry"
+
+    def plan_fail(self, why=""):
+        """A plan at init failed or was refused. -> True to try again."""
+        if not self.controls():
+            return not self.owns   # a task that ended holds at init: no more plans; the manual cycle: try again
+        t = self.task
+        t["plan_fails"] += 1
+        if t["plan_fails"] >= MAX_PLAN_FAIL:
+            self._set("failed", error=f"{t['plan_fails']} plans failed in a row ({why or JOB.reason})"[:200])
+            return False
+        return True
+
+    def plan_ok(self):
+        if self.controls():
+            self.task["plan_fails"] = 0
+
+    def on_exec_end(self, state, reason):
+        self.owns = False
+        if self.controls():
+            self._set("failed", error=f"exec ended ({state}): {reason}"[:200])
+
+
+CONDUCT = Conductor()
+
+
+def set_task(body):
+    """The older manual / test input (POST /api/task): item, box, optional place {frame, xyz} given directly."""
+    j, err = read_json(body)
+    if err:
+        return 400, {"error": err}
+    place = None
+    if j.get("place") is not None:
+        pl = j["place"]
+        if not isinstance(pl, dict):
+            return 400, {"error": "place must be an object {frame, xyz}"}
+        place, err = to_pelvis(str(pl.get("frame", "pelvis")), pl.get("xyz") or [])
+        if err:
+            return 400, {"error": "place: " + err}
+    return CONDUCT.post_task(j, place=place or False)
+
+
+class GripCheck:
+    """The Check gripper button: open (hand.py --to 5.0), then close (--to 0.5), the team repo's
+    code/real/hand.py as is. Pass: open > 4.5 rad and closed < 1.0 rad. Sends only to rt/dex1/left/cmd."""
+    def __init__(self):
+        self.state, self.result, self.p, self.t = "idle", "", None, 0
+
+    def start(self):
+        if self.state == "running":
+            return "Already checking"
+        if LOW.get("t_hand") is None or time.time() - LOW["t_hand"] > 2:
+            return "Refused: no rt/dex1/left/state (is the gripper server running on PC2?)"
+        if EXEC.active() or INIT.active() or INIT.state in ("confirm", "holding"):
+            return "Refused: the robot flow is running (Release first)"
+        b = busy_others(None)
+        if b:
+            return "Refused: another sender is running: " + b[0][:80]
+        self.state, self.result, self.t = "running", "opening", time.time()
+        threading.Thread(target=self._run, daemon=True).start()
+        return "Checking the gripper: open, then close"
+
+    def _step(self, q):
+        r = subprocess.run([str(PY), "-u", "code/real/hand.py", "--to", str(q), "--side", "left", "--iface", "enP2p1s0"],
+                           cwd=str(TEAM), capture_output=True, text=True, timeout=30)
+        m = re.search(r"now (-?[\d.]+) rad\s*$", r.stdout.strip())
+        time.sleep(0.3)
+        now = LOW["hand"] if LOW.get("hand") is not None and time.time() - LOW["t_hand"] < 1 else (float(m.group(1)) if m else None)
+        return now, (r.stdout + r.stderr).strip().splitlines()[-1:] or [""]
+
+    def _run(self):
+        hint = " (the gripper server may have stopped motion: check ~/dex1/server.log on PC2 and restart the server)"
+        try:
+            o, lo = self._step(5.0)
+            if o is None or o < 4.5:
+                self.state, self.result = "fail", f"❌ open stopped at {o if o is None else round(o, 2)} rad{hint}"
+                return
+            self.result = f"open {o:.2f} rad, closing"
+            c, lc = self._step(0.5)
+            if c is None or c > 1.0:
+                self.state, self.result = "fail", f"❌ open {o:.2f} rad, close stopped at {c if c is None else round(c, 2)} rad{hint}"
+                return
+            self.state, self.result = "ok", f"✅ open {o:.2f} rad, closed {c:.2f} rad"
+        except Exception as e:
+            self.state, self.result = "fail", "❌ " + repr(e)[:120]
+        finally:
+            print(time.strftime("%H:%M:%S"), "gripper check:", self.result, flush=True)
+
+
+INIT = InitFlow()
+EXEC = ExecJob()
+GRIP = GripCheck()
+JOB = PlanJob()
+
+
+def attempts():
+    if not ROOT.exists():
+        return []
+    return sorted([p for p in ROOT.iterdir() if p.is_dir() and (p / "meta.json").exists()], key=lambda p: p.name)
+
+
+def current():
+    a = attempts()
+    if SEL["name"] and (ROOT / SEL["name"]).is_dir():
+        return ROOT / SEL["name"]
+    return a[-1] if a else None
+
+
+def signature(d):
+    return tuple((f, (d / f).stat().st_mtime_ns) for f in FILES if (d / f).exists())
+
+
+def read_meta(d):
+    for _ in range(3):
+        try:
+            return json.loads((d / "meta.json").read_text())
+        except (ValueError, OSError):
+            time.sleep(0.05)
+    return {}
+
+
+def safe_load(d):
+    for _ in range(3):
+        try:
+            return load(d)
+        except Exception:
+            time.sleep(0.1)
+    return load(d)
+
+
+def stage_table(m):
+    """[{key, name, state: done|now|fail|todo, s}] from meta events, time_s, status."""
+    ev = m.get("events", [])
+    seen = {}
+    for i, e in enumerate(ev):
+        for key, _, al in STAGES:
+            if e["stage"] in al:
+                t_end = ev[i + 1]["t"] if i + 1 < len(ev) else None
+                s = seen.setdefault(key, {"t0": e["t"], "t1": t_end})
+                s["t1"] = t_end
+    ts = m.get("time_s", {})
+    for key, _, al in STAGES:
+        s = sum(v for k, v in ts.items() if k in al)
+        if s and key not in seen:
+            seen[key] = {"t0": None, "t1": None, "s": s}
+        elif s:
+            seen[key]["s"] = s
+    if m.get("counts", {}).get("masks") is not None:
+        seen.setdefault("camera", {}).setdefault("s", None)
+        seen.setdefault("sam3", {}).setdefault("s", None)
+    if m.get("counts", {}).get("grasps_raw") is not None:
+        seen.setdefault("graspgenx", {}).setdefault("s", None)
+    if "ik_ok" in m.get("counts", {}) or "ik_checked" in m.get("counts", {}):
+        seen.setdefault("ik", {}).setdefault("s", None)
+    if m.get("status") in ("ok", "fail") and m.get("fail_stage") in (None, "curobo") and "chosen" in m.get("counts", {}) or m.get("fail_stage") == "curobo":
+        seen.setdefault("plan", {}).setdefault("s", None)
+    now = m.get("stage")
+    fs = m.get("fail_stage")
+    fs_key = next((k for k, _, al in STAGES if fs in al or fs == k), fs)
+    now_key = next((k for k, _, al in STAGES if now in al), None)
+    running = m.get("status") == "running" or (m.get("status") == "ok" and now_key in ("exec", "grip", "lift", "check", "place", "back") and now not in ("released", "cycle done"))
+    out = []
+    for key, name, _ in STAGES:
+        s = seen.get(key)
+        if s is None:
+            st = "todo"
+        elif m.get("status") == "fail" and key == fs_key:
+            st = "fail"
+        elif running and key == now_key:
+            st = "now"
+        else:
+            st = "done"
+        dur = s.get("s") if s else None
+        if dur is None and s and s.get("t0"):
+            dur = (s["t1"] or (time.time() if st == "now" else s["t0"])) - s["t0"]
+        out.append({"key": key, "name": name, "state": st, "s": None if dur is None else round(dur, 1)})
+    fi = next((i for i, x in enumerate(out) if x["state"] == "fail"), None)
+    if fi is not None:  # nothing after the failed step ran
+        for x in out[fi + 1:]:
+            x["state"], x["s"] = "todo", None
+    if m.get("status") == "fail" and fs_key not in [k for k, _, _ in STAGES]:
+        out.append({"key": fs_key, "name": str(fs), "state": "fail", "s": None})
+    return out
+
+
+
+def reach_yaw(p, m):
+    """Waist yaw (rad, relative to the frame's waist) the plan was solved at: plan.npz, else meta, else the exec event."""
+    try:
+        if "reach_yaw" in getattr(p, "files", p):
+            return float(p["reach_yaw"])
+    except Exception:
+        pass
+    v = (m.get("plan") or {}).get("reach_yaw_deg")
+    if v is None:
+        v = next((e.get("deg") for e in m.get("events", []) if e.get("stage") == "turning waist" and e.get("deg") is not None), None)
+    return float(np.radians(v)) if v is not None else 0.0
+

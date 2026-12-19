@@ -1,0 +1,17 @@
+# Venue layout in the robot base frame (pelvis; x forward, y left, z up). Measured at the venue.
+table_top: 0.70             # table height above the floor [m]
+pelvis_z: 0.793             # pelvis height above the floor [m]
+waist_pitch: 0.35           # forward lean while picking [rad]; lowers the shoulder into the basket
+read_yaw: -0.7              # waist yaw to read the display and box tags [rad]
+box_yaw: -0.85              # a second look further right, for the far box tag [rad]
+basket:                     # shopping basket SPB33
+  center: [0.34, -0.03]
+  inner: [0.328, 0.47]      # inner size x, y [m]
+  height: 0.253
+  wall: 0.016
+boxes:                      # goal boxes, 12.5 cm cubes; one AprilTag (tag36h11, id = box number) in front of each
+  inner: [0.12, 0.12]
+  height: 0.125
+  tag_size: 0.05            # black border, outer side [m]
+  box_from_tag: [0.14, 0.0] # box center minus tag center [m]
+prompts: [can, chips bag, small box, product]   # SAM3 text prompts for the items
