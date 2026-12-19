@@ -36,7 +36,8 @@ MOVES = 3                 # other items moved aside for one order
 SURE = 0.8                # an item's kind is trusted from this score on
 MAX_TILT = 5.0            # the floor may look this tilted before the camera pose is distrusted [deg] (on the gantry the pelvis hangs 2 to 3 deg off level)
 HAND_MISMATCH = 0.04      # the arm may be seen this far from where the joint angles put it [m]
-BASKET_DIST = 0.42        # the robot stands with the basket centre this far ahead of the waist [m]: nearer, the near rim leaves the picture and the basket is measured too far away
+BASKET_DIST = 0.40        # the robot stands with the basket centre this far ahead of the waist [m]: nearer, the near rim leaves the picture and
+                          # the basket is measured too far away; further, the arm does not reach the far side of the basket
 BOX_DIST = 0.46           # ... and a box centre this far [m]
 NEAR_ENOUGH = 0.04        # no walking for less than this [m]
 WAIST_COVERS = 1.3        # the feet turn only for what is further to the side than this [rad]
@@ -213,6 +214,8 @@ class Sorter:
         if self.scene.basket is not None:                           # it may have moved in the base frame: the feet stepped
             self.basket_yaw = float(np.clip(np.arctan2(*self.scene.basket.center[::-1]), -WAIST_COVERS, WAIST_COVERS))
         self.face(self.basket_yaw, go, name="turn to basket")
+        if self.hand > 0.05 and np.abs(self.q7 - self.planner.carry_high).max() < 1e-3:
+            self.to_carry(go)                                       # the arm left the boxes in the high posture
         if go:
             self.robot.hold(LOOK_SETTLE, self.q7, self.waist, self.hand)   # a picture taken while the body still sways is off
         frame = self.robot.frame()
@@ -494,9 +497,9 @@ class Sorter:
         """Refuse a map in which the wanted box stands closer to another box than boxes can stand: a label was read
         wrongly, or one box was measured as two."""
         box = next(b for b in self.scene.boxes if b.number == number)
-        for other in self.scene.boxes:
+        for other in self.scene.boxes:                              # a box seen without a number may be this very box
             gap = np.linalg.norm(other.center - box.center)
-            if other is not box and gap < 0.7 * min(min(box.size), min(other.size)):
+            if other is not box and other.number is not None and gap < 0.7 * min(min(box.size), min(other.size)):
                 raise motion.Rejected(f"box {number} and box {other.number} are measured {gap * 100:.0f} cm apart: closer than two boxes can stand")
         return box
 
@@ -542,6 +545,7 @@ class Sorter:
     def _fit_map(self, seen, number):
         """Move the map of boxes so that it fits the boxes seen now (all with numbers), and take over the seen ones.
         False if none of them is in the map or they do not fit it."""
+        seen = [b for b in seen if b.number is not None]
         for i, a in enumerate(seen):
             for b in seen[i + 1:]:
                 gap = np.linalg.norm(a.center - b.center)

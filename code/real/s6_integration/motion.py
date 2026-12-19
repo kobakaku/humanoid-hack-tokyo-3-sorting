@@ -424,5 +424,9 @@ class Planner:
             raise Rejected(f"place: {last}")
         q_over, move, low = found
         segs += [move, low, Segment("release", low.q7[-1][None], waist[None], HAND_OPEN, pause=0.6)]
-        segs += [self.joints(low.q7[-1], q_over, waist, HAND_OPEN, name="raise"), self.together(q_over, waist, self.carry, upright, HAND_OPEN, name="to carry")]
+        segs.append(self.joints(low.q7[-1], q_over, waist, HAND_OPEN, name="raise"))
+        try:
+            segs.append(self.together(q_over, waist, self.carry, upright, HAND_OPEN, name="to carry"))
+        except Rejected:       # over the far row the low posture is too close to the near boxes: leave high, the arm is lowered at the basket
+            segs.append(self.together(q_over, waist, self.carry_high, upright, HAND_OPEN, name="to carry (high)"))
         return segs, upright
