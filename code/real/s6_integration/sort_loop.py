@@ -22,6 +22,7 @@ import numpy as np
 import grasp as grasping
 import motion
 import perceive_geometry as geometry
+import perceive_held
 import perceive_sam as sam
 import perceive_vlm as vlm
 from kinematics import LEFT_ARM, Arm
@@ -53,6 +54,7 @@ ORDER_TIME = 70.0         # no new order with less time than this left [s]
 PLACE_TIME = 25.0         # no place into a box with less time than this left: the item goes back into the basket [s]
 PER_ROW = 3               # boxes in one row on the table
 BOXES = 6                 # boxes on the table, numbered from 1
+BASKET_SIZE = geometry.BASKET_OPENING   # the event's shopping basket; None (--carton) for another container
 MAX_OPENING = 0.55        # a basket opening longer than this is a wrong measurement [m]
 LOOK_SETTLE = 0.8         # stand still this long before a picture of the basket [s]
 USE_SAM = False           # outlines from SAM3 (set by --sam): bags came out in many small pieces on the real pile
@@ -232,7 +234,7 @@ class Sorter:
                 frame = self.robot.frame()
         else:
             self._stance(frame)
-        basket = geometry.find_basket(frame, previous=self.scene.basket)
+        basket = geometry.find_basket(frame, previous=self.scene.basket, size=BASKET_SIZE)
         for _ in range(2):          # a person beside the basket can make it look wider: look again
             if basket is None or max(basket.size) <= MAX_OPENING:
                 break
@@ -241,7 +243,13 @@ class Sorter:
                 break
             self.robot.hold(1.0, self.q7, self.waist, self.hand)
             frame = self.robot.frame()
-            basket = geometry.find_basket(frame, previous=self.scene.basket)
+            basket = geometry.find_basket(frame, previous=self.scene.basket, size=BASKET_SIZE)
+        for _ in range(2):          # not found: wait and look again before giving up
+            if basket is not None or not go:
+                break
+            self.robot.hold(1.0, self.q7, self.waist, self.hand)
+            frame = self.robot.frame()
+            basket = geometry.find_basket(frame, previous=self.scene.basket, size=BASKET_SIZE)
         if basket is None:
             raise motion.Rejected("the basket is not in view")
         if max(basket.size) > MAX_OPENING:
@@ -257,8 +265,7 @@ class Sorter:
         for it, (kind, score) in zip(items, vlm.classify_items(frame.rgb, items)):
             if kind is not None:
                 it.kind, it.score = kind, score
-            if (kind is None or (kind != "caramel" and score < SURE)) and grasping.looks_like_caramel(frame, it):
-                it.kind, it.score = "caramel", SURE             # the white back of the box: told by its shape
+        items = grasping.take_out_caramels(frame, basket, items)    # caramel boxes by their shape, wherever they were counted
         self.scene.items = items
         self._replan()
         self.log(f"basket: centre {basket.center.round(3)} ({np.hypot(*basket.center):.2f} m from the waist), rim {basket.rim_z + PELVIS_Z:.2f} m above the floor; "
@@ -346,7 +353,20 @@ class Sorter:
         self._play(plan[:k], go)                                    # the hand is now over the basket, in the camera's view
         if go and getattr(self.robot, "sees_arm", True):
             self._check_hand()
-        self._play(plan[k:], go)
+        lift = next(i for i, s in enumerate(plan) if s.name == "lift") + 1
+        self._play(plan[k:lift], go)
+        if go:                                                      # what is in the hand, seen right after the lift
+            seen = self._seen_in_hand()
+            gap = self.robot.hand_gap()
+            if seen is not None and seen.holding is False and (gap is None or gap < 0.012):
+                self.log("  nothing in the hand (seen and felt): opening and trying again")
+                self._play([motion.Segment("open", self.q7[None], self.waist[None], motion.HAND_OPEN, pause=0.6)], go)
+                return False, "nothing in the hand (seen)"
+            if seen is not None and seen.holding and seen.kind not in (None, kind) and seen.score >= SURE:
+                self.log(f"  a {seen.kind} is in the hand, not a {kind}: putting it back")
+                self.let_go(go, grasping.PAYLOAD[seen.kind])
+                return False, f"held a {seen.kind}"
+        self._play(plan[lift:], go)
         if not go:
             return True, "plan only"
         if self._holding(frame, tip):
@@ -359,6 +379,21 @@ class Sorter:
         self.log("  nothing in the hand: opening and trying again")
         self.let_go(go)
         return False, "nothing in the hand"
+
+    def _seen_in_hand(self):
+        """perceive_held.look on a new frame, with the kind read again; None if it cannot tell."""
+        try:
+            frame = self.robot.frame()
+            held = perceive_held.look(frame, self.arm.tcp(frame.q))
+        except Exception as e:                                       # a check that fails must not stop the robot
+            self.log(f"  hand view failed: {e}")
+            return None
+        if held.holding and held.item is not None:
+            kind, score = vlm.classify_items(frame.rgb, [held.item])[0]
+            if kind is not None:
+                held.kind, held.score = kind, score
+        self.log(f"  seen in the hand: {held.holding} {held.kind} ({held.score:.2f})" if held.holding is not None else "  the hand is not in view")
+        return held if held.holding is not None else None
 
     def let_go(self, go, payload=(0.21, 0.06), spots=()):
         """Open the hand where whatever is in it falls into the basket. Raises Stopped, still holding, if there is no such place."""
@@ -885,6 +920,7 @@ def main():
     ap.add_argument("--basket-yaw", type=float, default=0.0, help="waist yaw that faces the basket, deg")
     ap.add_argument("--box-yaws", default="-30,-60,-90", help="waist yaws from which the boxes are looked at, deg")
     ap.add_argument("--record", default=None, help="keep every grasp as an episode under this folder (for training a policy)")
+    ap.add_argument("--carton", action="store_true", help="the items are in an open carton, not the event's shopping basket")
     ap.add_argument("--sam", action="store_true", help="outline the items with the SAM3 server on Thor")
     ap.add_argument("--no-walk", action="store_true", help="never move the feet (only what the waist and arm reach)")
     ap.add_argument("--minutes", type=float, default=5.0, help="time allowed (also with --orders); without --orders: follow the display this long")
@@ -912,8 +948,10 @@ def main():
     go = a.go or bool(a.replay)
     if a.no_walk:
         robot.can_walk = False
-    global USE_SAM
+    global USE_SAM, BASKET_SIZE
     USE_SAM = a.sam
+    if a.carton:
+        BASKET_SIZE = None
     if a.record:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "s3b_grasp_vla"))
         import robot_io

@@ -11,9 +11,10 @@ also on the way in.
 
   find_grasps(frame, basket, items, kind=None) -> list of Grasp, best first
 """
+import cv2
 import numpy as np
 
-from scene_types import Grasp
+from scene_types import Grasp, Item
 
 CAN_R, CAN_H = 0.0365, 0.117                   # Pringles S [m]
 CARAMEL = np.array([0.087, 0.045, 0.022])      # caramel box [m]
@@ -29,6 +30,9 @@ WALL_GAP = 0.006                               # gripper to basket wall [m]
 WALL_LEAN = 0.20                               # the walls come in by this much per metre below the rim
 MAX_TILT = 0.95                                # approach at most this far from straight down [rad]
 TOWARDS_ROBOT = 0.25                           # the hand cannot come from beyond an item towards the robot more than this (cosine)
+BOX_MATCH, BOX_GOES_ON = 0.70, 0.35            # a caramel box: this much of its seen side fits, and at most this much of the surface goes on past its edges
+BOX_SCORE = 0.55                               # fit minus what speaks against it: real boxes get 0.67 and more, flat bits of bags 0.5 and less
+NEAR = 110                                     # points used per place looked at
 MAX_HITS = 0.09                                # share of the gripper points that may be inside the pile (loose items give way)
 ON_SHAPE = 0.006                               # a point this close to the fitted surface belongs to it [m]
 MIN_ON = 250                                   # fewest seen points a fitted shape must explain
@@ -209,6 +213,182 @@ def looks_like_caramel(frame, item):
             if len(cells) >= 30:                            # 3/4 of the 40 cells of that face
                 return True
     return False
+
+
+def _normals(frame, step=3):
+    """Base-frame surface normal per pixel (towards the camera) from depth differences; NaN at depth edges."""
+    h, w = frame.depth.shape
+    v, u = np.mgrid[0:h, 0:w]
+    z = np.where(frame.depth > 0.1, frame.depth, np.nan)
+    P = np.stack([(u - frame.K[0, 2]) / frame.K[0, 0] * z, (v - frame.K[1, 2]) / frame.K[1, 1] * z, z], -1)
+    du, dv = np.full_like(P, np.nan), np.full_like(P, np.nan)
+    du[:, step:-step] = P[:, 2 * step:] - P[:, :-2 * step]
+    dv[step:-step] = P[2 * step:] - P[:-2 * step]
+    n = np.cross(dv, du)
+    n /= np.linalg.norm(n, axis=-1, keepdims=True) + 1e-12
+    n[(np.abs(du[..., 2]) > 0.02) | (np.abs(dv[..., 2]) > 0.02)] = np.nan
+    n *= -np.sign(np.sum(n * P, -1, keepdims=True))
+    return n @ frame.T_base_cam[:3, :3].T
+
+
+def find_caramels(frame, basket, items, spacing=12):
+    """Caramel boxes found by their shape alone, whatever item they were counted to: list of (mask, R, centre, score).
+
+    A pose counts if most of the side of the box that faces the camera is where the depth says a surface is, and the
+    surface does not simply go on past the edges of the box (a flat patch of a bag would fit otherwise).
+    """
+    pts, pix = frame.points()
+    c, s = np.cos(basket.yaw), np.sin(basket.yaw)
+    d = pts[:, :2] - basket.center
+    ok = (np.abs(c * d[:, 0] + s * d[:, 1]) < basket.size[0] / 2) & (np.abs(-s * d[:, 0] + c * d[:, 1]) < basket.size[1] / 2) \
+        & (pts[:, 2] > basket.floor_z - 0.02) & (pts[:, 2] < basket.rim_z + 0.12)
+    green = np.zeros(frame.depth.shape, bool)
+    for it in items:                                        # a can is told by its colour: no need to look there
+        if it.kind == "can" and it.mask is not None:
+            green |= it.mask
+    ok &= ~green[pix[:, 0], pix[:, 1]]
+    pts, pix = pts[ok], pix[ok]
+    hsv = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2HSV)
+    inb = hsv[pix[:, 0], pix[:, 1]]
+    warm = inb[(inb[:, 1] > 110) & (inb[:, 2] > 60) & (inb[:, 0] >= 12) & (inb[:, 0] <= 34), 0]
+    bag_hue = float(np.median(warm)) if len(warm) > 500 else 25.0
+    hb = hsv.astype(np.int16)
+    boxlike = ((hb[..., 1] > 110) & (hb[..., 2] > 60) & (hb[..., 0] <= bag_hue - 4)) | ((hb[..., 1] < 60) & (hb[..., 2] > 150))
+    boxlike = cv2.dilate(boxlike.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0   # orange front or white back, and next to it
+    N = _normals(frame)
+    grid = np.full(frame.depth.shape, -1)
+    grid[pix[:, 0], pix[:, 1]] = np.arange(len(pix))
+    cam = frame.T_base_cam[:3, 3]
+    rng = np.random.default_rng(0)
+    sp, sn = _surface("caramel")
+    half = CARAMEL / 2
+    turns = np.radians(np.arange(0, 180, 45))
+    ring = np.concatenate([np.stack([k, v], 1) for k, v in ((np.linspace(-1, 1, 12), np.full(12, 1.0)), (np.linspace(-1, 1, 12), np.full(12, -1.0)),
+                                                            (np.full(8, 1.0), np.linspace(-1, 1, 8)), (np.full(8, -1.0), np.linspace(-1, 1, 8)))])
+    Rs, cs, near = [], [], []
+    for i in grid[::spacing, ::spacing].ravel():
+        if i < 0 or not boxlike[pix[i, 0], pix[i, 1]] or np.isnan(N[pix[i, 0], pix[i, 1]]).any():
+            continue
+        n, (v0, u0) = N[pix[i, 0], pix[i, 1]], pix[i]
+        win = grid[max(0, v0 - 66):v0 + 67, max(0, u0 - 66):u0 + 67].ravel()
+        win = pts[win[win >= 0]]
+        win = win[np.linalg.norm(win - pts[i], axis=1) < 0.055]
+        if len(win) < 60:
+            continue
+        near.append(win[rng.choice(len(win), NEAR, replace=len(win) < NEAR)])
+        e = np.cross(n, [0, 0, 1.0]) if abs(n[2]) < 0.9 else np.cross(n, [1.0, 0, 0])
+        e /= np.linalg.norm(e)
+        g = np.cross(n, e)
+        for k in (2, 1):                                    # which side of the box faces the camera here: 87x45 or 87x22
+            for t in turns:
+                x = np.cos(t) * e + np.sin(t) * g
+                y = np.cross(n, x)
+                Rs.append(np.stack([x, y, n], 1) if k == 2 else np.stack([x, n, -y], 1))
+                cs.append(pts[i] - n * half[k])
+    if not near:
+        return []
+    R, ct = np.array(Rs, np.float32), np.array(cs, np.float32)
+    near = np.repeat(np.array(near, np.float32), 2 * len(turns), 0)
+    for it in range(12):
+        if it in (3, 7):                                         # go on only with what is coming to rest on enough points
+            r = np.abs(_sd_box((near - ct[:, None]) @ R))
+            keep = (r < 0.004).mean(1) > (0.2 if it == 3 else 0.3)
+            R, ct, near = R[keep], ct[keep], near[keep]
+            if not len(R):
+                return []
+        q = (near - ct[:, None]) @ R
+        r = _sd_box(q)
+        gr = np.stack([_sd_box(q + 1e-5 * a) - r for a in np.eye(3)], -1) / 1e-5
+        J = np.concatenate([np.cross(gr, q), -gr @ np.swapaxes(R, 1, 2)], -1)
+        JW = np.swapaxes(J * (1 / (1 + (r / 0.005) ** 2) ** 2)[..., None], 1, 2)
+        st = -np.linalg.solve(JW @ J + np.diag([2e-3] * 3 + [0.3] * 3), JW @ r[..., None])[..., 0]
+        R, ct = _turn(R, np.clip(st[:, :3], -0.3, 0.3)), ct + np.clip(st[:, 3:], -0.01, 0.01)
+    # how much of the side that faces the camera is where the depth says a surface is
+    depth = np.where(frame.depth > 0.1, frame.depth, 9.0)
+    Tc = np.linalg.inv(frame.T_base_cam)
+    fx, fy, cx, cy = frame.K[0, 0], frame.K[1, 1], frame.K[0, 2], frame.K[1, 2]
+    hh, ww = depth.shape
+
+    def gap(p):
+        """Measured depth minus the depth of points p [..., 3]; far out of range outside the picture."""
+        q = p @ Tc[:3, :3].T + Tc[:3, 3]
+        u = np.rint(q[..., 0] / q[..., 2] * fx + cx).astype(int)
+        v = np.rint(q[..., 1] / q[..., 2] * fy + cy).astype(int)
+        inside = (u >= 0) & (u < ww) & (v >= 0) & (v < hh)
+        return np.where(inside, depth[np.clip(v, 0, hh - 1), np.clip(u, 0, ww - 1)] - q[..., 2], -9.0)
+
+    p = sp @ np.swapaxes(R, 1, 2) + ct[:, None]
+    to = cam - p
+    face = np.sum((sn @ np.swapaxes(R, 1, 2)) * to, -1) / np.linalg.norm(to, axis=-1) > 0.15
+    gp = gap(p)
+    seen_in = ((gp > -8) & face).sum(1) / np.maximum(face.sum(1), 1)     # share of the facing side inside the picture
+    face &= gp > -8
+    count = np.maximum(face.sum(1), 1)
+    match, through = ((np.abs(gp) < 0.005) & face).sum(1) / count, ((gp > 0.008) & face).sum(1) / count
+    found = []
+    for j in np.nonzero((match > BOX_MATCH) & (through < 0.15) & (seen_in > 0.9))[0]:
+        R1, c1 = R[j], ct[j]
+        go_on, total = 0, 0                                 # past the edges of every face that is seen: does the surface go on?
+        look = (cam - c1) / np.linalg.norm(cam - c1)
+        for k in range(3):
+            side = np.sign(R1[:, k] @ look)
+            if abs(R1[:, k] @ look) < 0.3:
+                continue
+            a1, a2 = [m for m in range(3) if m != k]
+            q = np.zeros((len(ring), 3))
+            q[:, a1], q[:, a2], q[:, k] = ring[:, 0] * (half[a1] + 0.008), ring[:, 1] * (half[a2] + 0.008), side * half[k]
+            g = gap(q @ R1.T + c1)
+            g = g[g > -8]                                   # outside the picture: unknown
+            go_on, total = go_on + int((np.abs(g) < 0.004).sum()), total + len(g)
+        if total and go_on / total <= BOX_GOES_ON:
+            found.append((match[j] - go_on / total - through[j], R1, c1))
+    found.sort(key=lambda f: -f[0])
+    # colour as a second check: the box is orange in front and white behind; a bag is yellow. The hues are measured
+    # against the bags in the same picture, since the camera and the light shift them.
+    out = []
+    for score, R1, c1 in found:
+        if score < BOX_SCORE:
+            break
+        if any(np.linalg.norm(c1 - o[2]) < 0.05 for o in out):
+            continue
+        on = np.abs(_sd_box((pts - c1) @ R1)) < 0.005
+        h = hsv[pix[on, 0], pix[on, 1]]
+        vivid = (h[:, 1] > 110) & (h[:, 2] > 60)
+        orange = float((vivid & (h[:, 0] <= bag_hue - 4)).mean()) if len(h) else 0.0
+        yellow = float((vivid & (h[:, 0] >= bag_hue - 2) & (h[:, 0] <= bag_hue + 7)).mean()) if len(h) else 1.0
+        white = float(((h[:, 1] < 60) & (h[:, 2] > 150)).mean()) if len(h) else 0.0
+        if not ((orange >= 0.25 and yellow <= 0.45) or (white >= 0.5 and score >= 0.65)):
+            continue
+        mask = np.zeros(frame.depth.shape, bool)
+        mask[pix[on, 0], pix[on, 1]] = True
+        out.append((mask, R1, c1, float(score)))
+    return out
+
+
+def take_out_caramels(frame, basket, items):
+    """items with every caramel box found by shape as an item of its own, cut out of what it was counted to.
+
+    An item read as caramel by its colour alone, where no box shape is, becomes doubtful (it is often a piece of a bag).
+    """
+    boxes = find_caramels(frame, basket, items)
+    out = []
+    for it in items:
+        if it.mask is not None and boxes:
+            cut = it.mask.copy()
+            for mask, *_ in boxes:
+                cut &= ~mask
+            if cut.sum() < it.mask.sum():
+                if cut.sum() < max(300, 0.35 * it.mask.sum()):
+                    continue                                # it was the box
+                it.mask, it.points = cut, frame.points(cut)[0]
+        if it.kind == "caramel":                            # read as a caramel box by colour, but no box shape is there
+            it.score = min(it.score, 0.6)
+        out.append(it)
+    for mask, R, c, score in boxes:
+        pts = frame.points(mask)[0]
+        if len(pts) >= 100:
+            out.append(Item(kind="caramel", points=pts, mask=mask, score=0.9))
+    return out
 
 
 # ---------- candidates: (middle of the pads, approach, closing, distance from the best place to hold it) ----------

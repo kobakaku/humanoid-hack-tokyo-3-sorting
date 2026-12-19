@@ -36,6 +36,7 @@ FLOOR_MIN_SHARE = 0.03           # the floor covers at least this share of the p
 BASKET_HEIGHT = (0.30, 1.20)     # the basket stands on something: its points are between these heights above the floor [m]
 BASKET_AHEAD = (0.05, 1.00)      # and this far in front of the pelvis [m]
 BASKET_SIDE = 0.60               # and within this distance to the left or right [m]
+BASKET_OPENING = (0.470, 0.328)  # inner opening of the shopping basket of the event [m]
 BASKET_LONG = (0.15, 0.75)       # long side of what the items come in: a small carton up to a shopping basket [m]
 BASKET_SHORT = (0.10, 0.55)      # short side [m]
 WALL_UPRIGHT = 0.30              # a surface whose normal has less than this along z is a standing wall
@@ -43,9 +44,11 @@ WALL_MIN_PX = 80                 # a wall is seen on at least this many pixels
 RIM_COLOUR = 12                  # points this close to the rim's colour (Lab a, b) belong to the container
 RIM_CLEAR = 0.05                 # outside a rim, this far, there is nothing at its height [m]
 RIM_FIT_BAND = 0.03              # points this close to a height are tried as the rim at that height [m]
-RIM_COVERED = 0.55               # a container of known size is found when this share of its rim in view has points
+RIM_TRIES = 6                    # this many of the best places are looked at closely
+RIM_COVERED = 0.60               # a container of known size is found when this share of its rim in view has points
+RIM_SURE = 0.76                  # with this share it is the shopping basket, whatever else it looks like
 JUMP = 0.05                      # a container further than this from where it was last seen is doubted [m]
-STALE_LOOKS = 2                  # after this many doubted looks in a row the new place is believed
+DOUBTED_LOOKS = 2                # after this many doubted looks in a row the new place is believed
 FLAP_AREA = 0.01                 # this much cardboard seen from above around an opening is a flap [m2]
 CARTON_PX = 35000                # a carton with open flaps shows at least this much cardboard [pixels]
 WALL_MEET = 0.04                 # two walls whose ends are this close meet in a corner [m]
@@ -518,49 +521,37 @@ def _rim_template(inner, turn, res):
     return rim.astype(np.float32) - beyond.astype(np.float32), half
 
 
-def _place_opening(P, inner, frame):
-    """Where an opening of known size is: the place, turn and height at which its rim covers the most points.
-    Only the rim counts, so a chair back or a person at the same height, a heap that reaches the rim and a side
-    that is out of the picture do not move it. Returns (centre, yaw, rim_z, share of the rim in view that is
-    covered, share of the rim that is in view), or None."""
-    inner = np.asarray(inner, float)
-    lo = P[:, :2].min(0) - 0.02
-    z = P[:, 2]
-    best = None
+def _rim_scores(P, lo, inner, res, z0, turns):
+    """For each turn, the best place of the rim template over the points near height z0: [(score, turn, centre)]."""
+    band = P[np.abs(P[:, 2] - z0) < RIM_FIT_BAND, :2]
+    if len(band) < 300:
+        return []
+    ij = np.floor((band - lo) / res).astype(int)
+    grid = np.zeros(ij.max(0) + 1, np.float32)
+    grid[ij[:, 0], ij[:, 1]] = 1
+    out = []
+    for turn in turns:
+        tpl, half = _rim_template(inner, turn, res)
+        wide = cv2.copyMakeBorder(grid, half, half, half, half, cv2.BORDER_CONSTANT, value=0)
+        _, top, _, (j, i) = cv2.minMaxLoc(cv2.matchTemplate(wide, tpl, cv2.TM_CCORR))   # (i, j): cell of the template's centre
+        out.append((top * res * res, turn, lo + (np.array([i, j]) + 0.5) * res))
+    return out
 
-    def search(res, heights, turns, around=None, reach=0.0):
-        nonlocal best
-        shape = np.ceil((np.ptp(P[:, :2], 0) + 0.04) / res).astype(int) + 1
-        for z0 in heights:
-            band = P[np.abs(z - z0) < RIM_FIT_BAND, :2]
-            if len(band) < 300:
-                continue
-            ij = np.floor((band - lo) / res).astype(int)
-            grid = np.zeros(shape, np.float32)
-            grid[ij[:, 0], ij[:, 1]] = 1
-            for turn in turns:
-                tpl, half = _rim_template(inner, turn, res)
-                wide = cv2.copyMakeBorder(grid, half, half, half, half, cv2.BORDER_CONSTANT, value=0)
-                score = cv2.matchTemplate(wide, tpl, cv2.TM_CCORR)       # score[i, j]: template centred on cell (i, j)
-                if around is not None:
-                    ci, cj = np.floor((around - lo) / res).astype(int)
-                    r = int(reach / res)
-                    keep = np.zeros(score.shape, bool)
-                    keep[max(0, ci - r):ci + r + 1, max(0, cj - r):cj + r + 1] = True
-                    score = np.where(keep, score, -1)
-                _, top, _, (j, i) = cv2.minMaxLoc(score)
-                if best is None or top * res * res > best[0]:
-                    best = (top * res * res, z0, turn, lo + (np.array([i, j]) + 0.5) * res)
 
-    search(0.01, np.arange(np.percentile(z, 40), np.percentile(z, 99.5) + 0.01, 0.02), np.radians(np.arange(0.0, 180.0, 4.0)))
-    if best is None:
-        return None
-    _, z0, turn, at = best
-    best = None
-    search(0.005, [z0 - 0.01, z0, z0 + 0.01], turn + np.radians(np.arange(-3.0, 3.1, 1.0)), around=at, reach=0.03)
-    _, z0, turn, center = best
+def _rim_cover(P, colour, inner, frame, z0, turn, center):
+    """Settle a placed rim on the points and say how well they bear it out:
+    (samples of the rim covered, share of those in view, share in view, sides borne out, centre, rim_z)."""
     u, v = np.array([np.cos(turn), np.sin(turn)]), np.array([-np.sin(turn), np.cos(turn)])
-    band = P[np.abs(z - z0) < RIM_FIT_BAND + 0.01]
+    pick = np.abs(P[:, 2] - z0) < RIM_FIT_BAND + 0.01
+    band, tint = P[pick], colour[pick]
+    a, b = (band[:, :2] - center) @ u, (band[:, :2] - center) @ v
+    out = np.maximum(np.abs(a) - inner[0] / 2, np.abs(b) - inner[1] / 2)
+    on = (out > -0.005) & (out < RIM_WIDTH[1])
+    if on.sum() < 200:
+        return None
+    # a rim has one colour: a chair back or a bag that lies along one side does not stand in for that side
+    off = tint - np.median(tint[on], 0)
+    band = band[(np.hypot(off[:, 1], off[:, 2]) < RIM_COLOUR) & (np.abs(off[:, 0]) < 5 * RIM_COLOUR)]
     # the rim may be narrower than the band it was looked for in, which leaves the place loose by the difference:
     # centre it between the outer edges of two opposite sides, or put it by one side and the lip of the other pair
     for _ in range(2):
@@ -570,14 +561,14 @@ def _place_opening(P, inner, frame):
         edges = []
         for along, across, half, reach in ((a, b, inner[0] / 2, inner[1] / 2), (b, a, inner[1] / 2, inner[0] / 2)):
             side = on & (np.abs(across) < reach - 0.03) & (np.abs(along) > half - 0.02)
-            hi, lo_ = along[side & (along > 0)], along[side & (along < 0)]
-            edges.append((np.percentile(hi, 97) if len(hi) > 60 else None, np.percentile(lo_, 3) if len(lo_) > 60 else None, half))
-        lips = [(hi - lo_) / 2 - half for hi, lo_, half in edges if hi is not None and lo_ is not None]
+            hi, low = along[side & (along > 0)], along[side & (along < 0)]
+            edges.append((np.percentile(hi, 97) if len(hi) > 60 else None, np.percentile(low, 3) if len(low) > 60 else None, half))
+        lips = [(hi - low) / 2 - half for hi, low, half in edges if hi is not None and low is not None]
         lip = float(np.clip(np.median(lips), 0.0, RIM_WIDTH[1])) if lips else 0.01
-        shift = [0.0 if hi is None and lo_ is None else (hi + lo_) / 2 if None not in (hi, lo_) else
-                 hi - half - lip if hi is not None else lo_ + half + lip for hi, lo_, half in edges]
+        shift = [0.0 if hi is None and low is None else (hi + low) / 2 if None not in (hi, low) else
+                 hi - half - lip if hi is not None else low + half + lip for hi, low, half in edges]
         center = center + np.clip(shift[0], -RIM_WIDTH[1], RIM_WIDTH[1]) * u + np.clip(shift[1], -RIM_WIDTH[1], RIM_WIDTH[1]) * v
-    # how much of the rim that the camera can see has points on it, walking along the inner edge
+    # walk along the inner edge: which centimetres of the rim that the camera can see have points on them
     a, b = (band[:, :2] - center) @ u, (band[:, :2] - center) @ v
     out = np.maximum(np.abs(a) - inner[0] / 2, np.abs(b) - inner[1] / 2)
     on = (out > -0.005) & (out < RIM_WIDTH[1])
@@ -585,21 +576,55 @@ def _place_opening(P, inner, frame):
         return None
     side = np.where(np.abs(a) - inner[0] / 2 > np.abs(b) - inner[1] / 2, np.where(a > 0, 0, 1), np.where(b > 0, 2, 3))
     along = np.where(side < 2, b, a)
-    seen = covered = total = 0
     h, w = frame.depth.shape
+    seen = covered = total = sides = 0
     for k, (length, fixed) in enumerate(((inner[1], inner[0] / 2), (inner[1], -inner[0] / 2), (inner[0], inner[1] / 2), (inner[0], -inner[1] / 2))):
-        cells = np.unique(np.floor(along[on & (side == k)] / 0.01).astype(int))
+        cells = set(np.unique(np.floor(along[on & (side == k)] / 0.01).astype(int)).tolist())
+        side_seen = side_covered = 0
         for t in np.arange(-length / 2 + 0.005, length / 2, 0.01):
-            p = center + (fixed * u + t * v if k < 2 else t * u + fixed * v)
-            px = frame.pixel(np.append(p, z0))
+            px = frame.pixel(np.append(center + (fixed * u + t * v if k < 2 else t * u + fixed * v), z0))
             total += 1
             if px is not None and 4 <= px[0] < w - 4 and 4 <= px[1] < h - 4:
-                seen += 1
-                covered += int(np.floor(t / 0.01)) in cells
+                side_seen += 1
+                side_covered += int(np.floor(t / 0.01)) in cells
+        seen, covered = seen + side_seen, covered + side_covered
+        sides += side_seen >= 10 and side_covered >= 0.5 * side_seen
     if seen < 20:
         return None
-    yaw = (turn + np.pi / 2) % np.pi - np.pi / 2
-    return center, float(yaw), float(np.percentile(band[on, 2], 90)), covered / seen, seen / total
+    return covered, covered / seen, seen / total, sides, center, float(np.percentile(band[on, 2], 90))
+
+
+def _place_opening(P, colour, inner, frame):
+    """Where an opening of known size is: the place, turn and height at which its rim lies on the points.
+    `colour` is the Lab colour of each point. Only the rim counts, and nothing just outside it, so a chair back or a person at the same height, a heap that
+    reaches the rim and a side that is out of the picture do not move it. Of the places where most points fall
+    under the rim, the one whose rim is borne out over the greatest length is taken.
+    Returns (centre, yaw, rim_z, share of the rim in view that is covered, share of the rim in view, sides borne
+    out), or None."""
+    inner = np.asarray(inner, float)
+    lo = P[:, :2].min(0) - 0.02
+    turns = np.radians(np.arange(0.0, 180.0, 4.0))
+    coarse = [(score, z0, turn, at) for z0 in np.arange(np.percentile(P[:, 2], 40), np.percentile(P[:, 2], 99.5) + 0.01, 0.02)
+              for score, turn, at in _rim_scores(P, lo, inner, 0.01, z0, turns)]
+    best = None
+    taken = []
+    for score, z0, turn, at in sorted(coarse, key=lambda c: -c[0]):
+        if any(abs(z0 - z1) < 0.03 and abs(np.sin(turn - t1)) < 0.15 and np.linalg.norm(at - a1) < 0.05 for z1, t1, a1 in taken):
+            continue                                       # the same place again, one step of height or turn away
+        taken.append((z0, turn, at))
+        near = P[(np.abs(P[:, 0] - at[0]) < 0.6) & (np.abs(P[:, 1] - at[1]) < 0.6)]
+        fine = max(_rim_scores(near, lo, inner, 0.005, z0, turn + np.radians(np.arange(-3.0, 3.1, 1.5))), default=None, key=lambda c: c[0])
+        if fine is not None and np.linalg.norm(fine[2] - at) < 0.04:
+            turn, at = fine[1], fine[2]
+        cover = _rim_cover(P, colour, inner, frame, z0, turn, at)
+        if cover is not None and (best is None or cover[0] > best[0][0]):
+            best = (cover, turn)
+        if len(taken) >= RIM_TRIES:
+            break
+    if best is None:
+        return None
+    (_, share, in_view, sides, center, rim_z), turn = best
+    return center, float((turn + np.pi / 2) % np.pi - np.pi / 2), rim_z, share, in_view, sides
 
 
 def without_robot(frame, robot, margin=0.02):
@@ -637,21 +662,18 @@ def _cut_sides(frame, center, yaw, size, rim_z, margin=8):
 
 def find_basket(frame, previous=None, floor=None, robot=None, size=None):
     """What the items come in, in front of the robot: a shopping basket or an open carton. None if there is none.
-    A carton with its flaps spread out is found from the inside faces of its walls, so the flaps do not count;
-    anything else (a basket, a carton without flaps) from its outline seen from above. A basket that stands tilted gets
-    the height of its higher side. `previous` is the result of an earlier look: its depth is kept while the pile
-    hides the bottom, its size places a side that is out of the picture, and a result that jumps away
-    from it is not believed at once. `robot` (see without_robot) takes the arm out of the picture first.
-    `size`: the inner opening [long, short] when it is known (the container's own dimensions). Then nothing is
-    measured but where it stands, how it is turned and how high its rim is, by laying its rim over the points:
-    this holds with a side out of the picture and with a chair, a person or a heap against the rim, and gives
-    None when less than RIM_COVERED of the rim in view is found. Without `size`, `previous` gives it once a
-    container without flaps was measured in full.
-    The result also carries
+    In this order: the shopping basket of the event, by laying a rim of its known opening (BASKET_OPENING) over the
+    points, which holds with a side out of the picture and with a chair, a person or a heap against the rim; a carton
+    with its flaps spread out, from the inside faces of its walls; anything else from its outline seen from above.
+    `size`: the inner opening [long, short] when the container is known (BASKET_OPENING in the event); then only
+    that is looked for, and None is returned when less than RIM_COVERED of its rim in view is found.
+    `previous` is the result of an earlier look: its depth is kept while the pile hides the bottom. An outline that
+    jumps away from it gives None (look again) until DOUBTED_LOOKS looks in a row said so.
+    `robot` (see without_robot) takes the arm out of the picture first. A basket that stands tilted gets the height
+    of its higher side. The result also carries
       clear_z   the top of standing flaps: the height to stay above when crossing the sides (else rim_z)
-      fit       "size", "walls" or "outline": how it was found
-      partial   True when a side was out of the picture (placed from `previous`, or only as far as it was seen)
-      stale     how many looks in a row disagreed with `previous` and were answered with its values (0: measured now)"""
+      fit       "walls", "size" or "outline": how it was found, the last being the least sure
+      partial   True when a side was out of the picture"""
     floor = floor or find_floor(frame)
     frame = without_robot(white_balance(frame, floor), robot)
     P, vu = frame.points()
@@ -662,28 +684,32 @@ def find_basket(frame, previous=None, floor=None, robot=None, size=None):
     if len(P) < 500:
         return None
     colour = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2LAB)[vu[:, 0], vu[:, 1]].astype(np.float32)
-    known = size
-    if known is None and previous is not None and getattr(previous, "fit", "") in ("outline", "size") and not getattr(previous, "partial", True):
-        known = previous.size
-    if known is not None:
-        placed = _place_opening(P, known, frame)
-        if placed is None or placed[3] < RIM_COVERED:
+    known = BASKET_OPENING if size is None else size
+    placed = _place_opening(P, colour, known, frame)
+    share, sides = (placed[3], placed[5]) if placed is not None else (0.0, 0)
+    found = None
+    if size is None and (share < RIM_SURE or sides < 3):
+        # not clearly the basket: a carton with its flaps spread out? (A basket's lattice walls can look like one, so
+        # this is asked second.)
+        found = _opening_from_walls(frame, floor)
+        if found is not None and not _has_flaps(frame, *found[:4]):
+            found = None
+        if found is None and _cardboard(frame.rgb)[vu[:, 0], vu[:, 1]].sum() > CARTON_PX:
+            return None     # a carton whose walls do not show well enough this time: better no answer than a basket's
+    if found is None:
+        if share >= RIM_COVERED and sides >= 2:
+            center, yaw, rim_z, _, in_view, _ = placed
+            depth = previous.rim_z - previous.floor_z if previous is not None else BASKET_DEPTH
+            lx, ly = _local(P[:, :2], center, yaw)
+            inside = ((np.abs(lx) < known[0] / 2 - 0.06) & (np.abs(ly) < known[1] / 2 - 0.06) & (P[:, 2] < rim_z)
+                      & _through_opening(P, frame.T_base_cam[:3, 3], center, yaw, known, rim_z))
+            if inside.sum() > 200:
+                depth = float(np.clip(rim_z - np.percentile(P[inside, 2], 1), depth, BASKET_DEEPEST))
+            basket = Basket(center=center, yaw=yaw, size=np.array(known, float), rim_z=rim_z, floor_z=rim_z - depth)
+            basket.clear_z, basket.fit, basket.partial, basket.doubted = rim_z, "size", in_view < 0.9, 0
+            return basket
+        if size is not None:
             return None
-        center, yaw, rim_z, _, in_view = placed
-        depth = previous.rim_z - previous.floor_z if previous is not None else BASKET_DEPTH
-        lx, ly = _local(P[:, :2], center, yaw)
-        inside = ((np.abs(lx) < known[0] / 2 - 0.06) & (np.abs(ly) < known[1] / 2 - 0.06) & (P[:, 2] < rim_z)
-                  & _through_opening(P, frame.T_base_cam[:3, 3], center, yaw, known, rim_z))
-        if inside.sum() > 200:
-            depth = float(np.clip(rim_z - np.percentile(P[inside, 2], 1), depth, BASKET_DEEPEST))
-        basket = Basket(center=center, yaw=yaw, size=np.array(known, float), rim_z=rim_z, floor_z=rim_z - depth)
-        basket.clear_z, basket.fit, basket.partial, basket.stale = rim_z, "size", in_view < 0.9, 0
-        return basket
-    found = _opening_from_walls(frame, floor)
-    if found is not None and not _has_flaps(frame, *found[:4]):
-        found = None        # no flaps spread out around it: the outline is not spoilt and measures the rim itself.
-        #                     (The leaning lattice walls of a basket give planes on some frames and not on others,
-        #                     and a few centimetres inside the rim: one method must answer for one container.)
     fit = "walls"
     if found is None:
         # the outline of the largest thing of basket size. An arm held over it joins its outline: look again
@@ -727,16 +753,14 @@ def find_basket(frame, previous=None, floor=None, robot=None, size=None):
         if inner[1] > inner[0]:
             inner, yaw = inner[::-1], (yaw + np.pi) % np.pi - np.pi / 2
     basket = Basket(center=center, yaw=yaw, size=inner, rim_z=rim_z, floor_z=rim_z - depth)
-    basket.clear_z, basket.fit, basket.partial, basket.stale = clear_z, fit, partial, 0
-    # a container does not jump between two looks: one answer far from the last is taken for a bad look
-    if previous is not None and getattr(previous, "stale", 0) < STALE_LOOKS and (
+    basket.clear_z, basket.fit, basket.partial, basket.doubted = clear_z, fit, partial, 0
+    # a container does not jump between two looks: an answer far from the last one is not given out. The last place
+    # is not given out in its stead either: after a walk it is only an estimate, and the hand would go by it.
+    if previous is not None and getattr(previous, "doubted", 0) < DOUBTED_LOOKS and (
             np.linalg.norm(basket.center - previous.center) > JUMP or abs(basket.rim_z - previous.rim_z) > JUMP
             or np.abs(np.sort(basket.size) - np.sort(previous.size)).max() > JUMP):
-        kept = Basket(center=np.array(previous.center, float), yaw=previous.yaw, size=np.array(previous.size, float),
-                      rim_z=previous.rim_z, floor_z=min(previous.floor_z, previous.rim_z - depth))
-        kept.clear_z, kept.fit = getattr(previous, "clear_z", previous.rim_z), getattr(previous, "fit", fit)
-        kept.partial, kept.stale = getattr(previous, "partial", False), getattr(previous, "stale", 0) + 1
-        return kept
+        previous.doubted = getattr(previous, "doubted", 0) + 1
+        return None
     return basket
 
 
@@ -785,7 +809,7 @@ def _flat(points):
     return np.linalg.svd(points - points.mean(0), compute_uv=False)[-1] / np.sqrt(len(points)) < FLAT_RMS
 
 
-def _fill(lab, depth, reach):
+def _fill(lab, depth, reach, steps=None):
     """Give the pixels of `reach` that belong to no patch (creases, steep sides, print) to the patch they are
     connected to without a jump in depth. Patches do not grow into each other."""
     w = lab.shape[1]
@@ -793,7 +817,7 @@ def _fill(lab, depth, reach):
     d = np.pad(depth, 1).ravel()
     free = np.pad(reach & (depth > 0.1), 1).ravel() & (lab == 0)
     front = np.nonzero(lab)[0]
-    for _ in range(FILL_PX):
+    for _ in range(steps or FILL_PX):
         new = []
         for step in (1, -1, w + 2, -w - 2):
             to = front + step if len(front) else front
