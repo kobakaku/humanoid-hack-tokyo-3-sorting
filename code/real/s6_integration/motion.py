@@ -16,6 +16,7 @@ import numpy as np
 from kinematics import LEFT_ARM, MOTORS, pose, tool_pose
 
 MARGIN = 0.012            # required distance between the robot spheres and the scene [m]
+BODY_MARGIN = 0.005       # required distance to the robot's own trunk and legs: their shape is known, unlike the scene [m]
 PAYLOAD_MARGIN = -0.010   # what the hand holds may brush a wall this deep: a hanging bag gives way, the arm must not [m]
 STEP = 0.03               # largest joint change between two samples of a path [rad]
 LINE_STEP = 0.01          # sample spacing of straight tool moves [m]
@@ -168,6 +169,8 @@ class Planner:
     def __init__(self, arm, world, q29, margin=MARGIN):
         """q29: the measured joint angles; the right arm, waist roll and pitch stay as they are in it."""
         self.arm, self.world, self.margin = arm, world, margin
+        self.body_world = [c for c in world if c.name in ("trunk", "legs")]
+        self.scene_world = [c for c in world if c.name not in ("trunk", "legs")]
         self.q = np.asarray(q29, float).copy()
         self.carry = self._carry_pose()
 
@@ -193,9 +196,13 @@ class Planner:
         P, R = spheres(self.arm, q, hand, payload)
         n = len(P) - (0 if payload is None else self._payload_spheres(payload))
         T_torso = self.arm.fk(q, "torso_link")
-        d, who = clearance(P[:n], R[:n], self.world, T_torso, skip)
+        d, who = clearance(P[:n], R[:n], self.scene_world, T_torso, skip)
         if d < self.margin:
             raise Rejected(f"{what}: {d * 1000:.0f} mm from {who}")
+        db, who = clearance(P[:n], R[:n], self.body_world, T_torso, skip)
+        if db < BODY_MARGIN:
+            raise Rejected(f"{what}: {db * 1000:.0f} mm from {who}")
+        d = min(d, db)
         if n < len(P):
             dp, who = clearance(P[n:], R[n:], self.world, T_torso, skip)
             if dp < PAYLOAD_MARGIN:

@@ -32,8 +32,7 @@ PILE_DROP = 0.012         # ... unless the pile under the grasp went down by thi
 TRIES = 4                 # grasps tried for one order
 SURE = 0.8                # an item's kind is trusted from this score on
 MAX_TILT = 5.0            # the floor may look this tilted before the camera pose is distrusted [deg] (on the gantry the pelvis hangs 2 to 3 deg off level)
-HAND_BODY = 0.035         # half thickness of the gripper body: the camera sees its top surface [m]
-HAND_MISMATCH = 0.04      # the hand may be seen this far from where the joint angles put it [m]
+HAND_MISMATCH = 0.04      # the arm may be seen this far from where the joint angles put it [m]
 BASKET_DIST = 0.42        # the robot stands with the basket centre this far ahead of the waist [m] (the chair under it must stay clear of the legs)
 BOX_DIST = 0.46           # ... and a box centre this far [m]
 NEAR_ENOUGH = 0.04        # no walking for less than this [m]
@@ -149,7 +148,7 @@ class Sorter:
         for b in self.scene.boxes:
             self.log(f"box {b.number}: centre {b.center.round(3)}, {np.hypot(*b.center):.2f} m from the waist, top {b.rim_z + PELVIS_Z:.2f} m above the floor")
 
-    def look(self, go):
+    def look(self, go, locate=False):
         """Face the basket and measure it and the pile. Returns (frame, items)."""
         if self.scene.basket is not None:                           # it may have moved in the base frame: the feet stepped
             self.basket_yaw = float(np.clip(np.arctan2(*self.scene.basket.center[::-1]), -WAIST_COVERS, WAIST_COVERS))
@@ -160,7 +159,8 @@ class Sorter:
         if basket is None:
             raise motion.Rejected("the basket is not in view")
         self.scene.basket = basket
-        items = geometry.find_items(frame, basket)
+        hints = vlm.locate_items(frame.rgb) if locate else []        # boxes around each product from the VLM, when one is set up
+        items = geometry.find_items(frame, basket, hints=hints or None)
         for it, (kind, score) in zip(items, vlm.classify_items(frame.rgb, items)):
             if kind is not None:
                 it.kind, it.score = kind, score
@@ -173,7 +173,7 @@ class Sorter:
     def pick(self, kind, go):
         """Take one item of this kind. Returns its payload size, or None if nothing of the kind could be taken."""
         for attempt in range(TRIES):
-            frame, items = self.look(go)
+            frame, items = self.look(go, locate=True)
             if self.robot.can_walk and np.abs(self.q7 - self.planner.carry).max() < 1e-3 and \
                     self.stand_for(self.scene.basket.center, BASKET_DIST, go):
                 frame, items = self.look(go)                        # measured again from the new place
@@ -207,36 +207,38 @@ class Sorter:
         return None
 
     def _check_hand(self):
-        """Compare where the hand is seen with where the joint angles say it is, before it goes down between things.
+        """Compare where the arm is seen with where the joint angles say it is, before the hand goes down between things.
 
-        The gripper body and the two finger pads are projected into the picture; the depth measured there must match.
-        A mismatch means the camera pose or the arm model is off, and the reach would go to the wrong place.
+        The centres of the model's forearm, wrist and gripper spheres are projected into the picture. What the depth
+        camera measures at those pixels must lie on the model of the arm (on any of its spheres: the forearm may hide
+        the hand). If most of them do not, the camera pose or the arm model is off and the reach would miss.
         """
         self.robot.hold(0.3, self.q7, self.waist, self.hand)
         frame = self.robot.frame()
-        q = frame.q
-        Tb = self.arm.fk(q, "left_dex1_base_link")
-        Tc = np.linalg.inv(frame.T_base_cam)
-        errs = []
-        for p in ([0.02, 0.0, 0.0], [0.06, 0.0, 0.0]):                       # points on the gripper body, seen from above
-            pb = (Tb @ np.append(p, 1.0))[:3]
-            px = frame.pixel(pb)
-            if px is None or not (4 <= px[0] < frame.depth.shape[1] - 4 and 4 <= px[1] < frame.depth.shape[0] - 4):
+        centres, radii = motion.spheres(self.arm, frame.q, self.hand)
+        h, w = frame.depth.shape
+        off = []
+        for c in centres:
+            px = frame.pixel(c)
+            if px is None or not (4 <= px[0] < w - 4 and 4 <= px[1] < h - 4):
                 continue
             u, v = int(px[0]), int(px[1])
-            patch = frame.depth[v - 3:v + 4, u - 3:u + 4]
+            patch = frame.depth[v - 2:v + 3, u - 2:u + 3]
             patch = patch[patch > 0.1]
-            if len(patch) < 8:
+            if len(patch) < 6:
                 continue
-            expected = float((Tc @ np.append(pb, 1.0))[2])
-            errs.append(float(np.median(patch)) - (expected - HAND_BODY))    # the camera sees the top surface of the body
-        if not errs:
-            self.log("  hand check: the gripper is not in view (nothing compared)")
+            z = float(np.median(patch))
+            cam = np.array([(u - frame.K[0, 2]) / frame.K[0, 0] * z, (v - frame.K[1, 2]) / frame.K[1, 1] * z, z, 1.0])
+            seen = (frame.T_base_cam @ cam)[:3]
+            off.append(float(np.min(np.linalg.norm(centres - seen, axis=1) - radii)))    # distance from the model's surface
+        if len(off) < 3:
+            self.log("  hand check: the arm is not in view (nothing compared)")
             return
-        worst = max(errs, key=abs)
-        self.log(f"  hand check: seen {worst * 1000:+.0f} mm from where the joint angles put it")
-        if abs(worst) > HAND_MISMATCH:
-            raise Stopped(f"the hand is seen {worst * 1000:+.0f} mm away from where the joint angles put it")
+        off = np.array(off)
+        on_arm = np.abs(off) < HAND_MISMATCH
+        self.log(f"  hand check: {int(on_arm.sum())} of {len(off)} points of the arm are seen where the joint angles put them (median {np.median(np.abs(off)) * 1000:.0f} mm off)")
+        if on_arm.mean() < 0.5:
+            raise Stopped(f"the arm is not seen where the joint angles put it (median {np.median(np.abs(off)) * 1000:.0f} mm off)")
 
     def _holding(self, before, tip):
         gap = self.robot.hand_gap()
