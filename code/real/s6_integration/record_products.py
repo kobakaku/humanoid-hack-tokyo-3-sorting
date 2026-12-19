@@ -22,7 +22,8 @@ pictures differ is thrown away.
   python code/real/s6_integration/record_products.py bag               # Enter: one shot, q + Enter: quit
   python code/real/s6_integration/record_products.py can --every 3     # a shot every 3 s instead of Enter
   python code/real/s6_integration/record_products.py caramel --roi 120 150 560 470   # only inside this pixel box
-  python code/real/s6_integration/record_products.py bag --no-robot   # without the joint angles (no basket check)
+  python code/real/s6_integration/record_products.py bag --no-robot   # without the joint angles: no basket check, and no
+                                                                      # T_base_cam, which product_classifier.py needs
 
 It only reads rt/lowstate and the camera: the arms stay with Unitree's controller.
 """

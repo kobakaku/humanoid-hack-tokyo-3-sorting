@@ -53,7 +53,7 @@ FLAP_AREA = 0.01                 # this much cardboard seen from above around an
 CARTON_PX = 35000                # a carton with open flaps shows at least this much cardboard [pixels]
 WALL_MEET = 0.04                 # two walls whose ends are this close meet in a corner [m]
 RIM_WIDTH = (0.005, 0.035)       # the rim lip is between these widths; the opening is smaller by it on each side [m]
-BASKET_DEPTH = 0.22              # inside depth used until a frame has shown the bottom [m]
+BASKET_DEPTH = 0.23              # inside depth used until a frame has shown the bottom [m] (measured on the real basket)
 BASKET_DEEPEST = 0.35            # no hand basket is deeper than this [m]
 WALL_LEAN = 0.20                 # the walls come in by this much per metre below the rim
 
