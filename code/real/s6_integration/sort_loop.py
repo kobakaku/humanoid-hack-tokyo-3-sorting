@@ -52,6 +52,7 @@ LOOK_LEANS = (0.0, 0.2, 0.35)   # trunk leans tried to get the box labels into t
 ORDER_TIME = 70.0         # no new order with less time than this left [s]
 PLACE_TIME = 25.0         # no place into a box with less time than this left: the item goes back into the basket [s]
 PER_ROW = 3               # boxes in one row on the table
+BOXES = 6                 # boxes on the table, numbered from 1
 MAX_OPENING = 0.55        # a basket opening longer than this is a wrong measurement [m]
 LOOK_SETTLE = 0.8         # stand still this long before a picture of the basket [s]
 USE_SAM = False           # outlines from SAM3 (set by --sam): bags came out in many small pieces on the real pile
@@ -542,6 +543,22 @@ class Sorter:
         self.log(f"  box {number} is not seen from here: using where it was")
         return self._check_spacing(number)
 
+    def _only_one_left(self, number):
+        """True if the guessed box can be no other: the numbers of all other boxes have been read, and it stands in the
+        middle between two of them. Its place is then taken from those two."""
+        read = [b for b in self.scene.boxes if b.number is not None and b.number not in self.guessed]
+        if number not in self.guessed or {b.number for b in read} != set(range(1, BOXES + 1)) - {number}:
+            return False
+        box = next(b for b in self.scene.boxes if b.number == number)
+        for i, a in enumerate(read):
+            for b in read[i + 1:]:
+                middle, apart = (a.center + b.center) / 2, np.linalg.norm(a.center - b.center)
+                if 1.6 * box.size[0] < apart < 2.6 * box.size[0] and np.linalg.norm(middle - box.center) < 0.04:
+                    box.center = middle
+                    self.log(f"  box {number}: every other number is read and it stands between {a.number} and {b.number}")
+                    return True
+        return False
+
     def _fit_map(self, seen, number):
         """Move the map of boxes so that it fits the boxes seen now (all with numbers), and take over the seen ones.
         False if none of them is in the map or they do not fit it."""
@@ -577,6 +594,8 @@ class Sorter:
         read = {b.number: b for b in seen}
         self.scene.boxes = [read.pop(b.number) if b.number in read else b for b in self.scene.boxes] + list(read.values())
         self.guessed -= {b.number for b in seen}
+        if self._only_one_left(number):
+            self.guessed.discard(number)
         now = next(b for b in self.scene.boxes if b.number == number)
         self.log(f"  boxes measured again from {', '.join(str(b.number) for b in seen)}: box {number} at {now.center.round(3)}"
                  + (f", {np.linalg.norm(now.center - before) * 1000:.0f} mm from where the others put it" if number not in self.guessed else ", from the order of the row"))
