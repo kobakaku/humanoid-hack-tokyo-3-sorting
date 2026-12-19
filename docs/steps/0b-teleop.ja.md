@@ -67,10 +67,10 @@ cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/
 cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/lib
 .conda-teleop/bin/python code/real/s0b_teleop/poses/make_path.py init                          # 道を作る（腕を動かしたら作り直す）
 .conda-teleop/bin/python code/real/s0b_teleop/poses/render_path.py path_init --out /tmp/path_init.mp4  # MuJoCo で動画にして見る
-.conda-teleop/bin/python code/real/s0b_teleop/poses/goto_pose.py path_init --speed 0.3          # 動かす（約 17 秒）
+.conda-teleop/bin/python code/real/s0b_teleop/poses/goto_pose.py path_init                      # 動かす（約 10 秒）
 ```
 
-- `--side 90`（既定）が回り込む角度、`--top 0.20`（既定）が最初に上げる高さ（骨盤から m。0.25 より上では初期姿勢に着かない）。`--side 0` で「まっすぐ上げてから前へ直線」、`--right hold` で右腕を動かさない
+- `--side 90`（既定）が回り込む角度、`--top 0.20`（既定）が最初に上げる高さ（骨盤から m。0.25 より上では初期姿勢に着かない）。`--side 0` で「まっすぐ上げてから前へ直線」、`--right hold` で右腕を動かさない。`--speed`（既定 0.47 rad/s）は道に書き、`goto_pose.py` が `--speed` なしのときに使う
 - 各点の手の位置を左腕 7 関節の減衰付き最小二乗 IK で解く。手の位置のずれは道の上で 0.1 mm、点の間で関節が動く量は最大 0.19 rad（2026-12-19、腕を下ろした姿勢から）。ひじの角度は保存した関節と 0.1 rad ほど違うことがある
 - 実機の G1 で動かした（2026-12-19）
 

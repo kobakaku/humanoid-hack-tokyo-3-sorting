@@ -6,7 +6,7 @@
   goto_pose.py arms_up init --arms both   # via arms_up, then to init (waypoints, in order)
 
 The weight ramps 0 -> 1 holding the current arm (no motion). Then the arm goes to each pose in turn,
-each leg a straight line in joint space at --speed rad/s (the joint that has farthest to go sets its time).
+each leg a straight line in joint space at --speed rad/s (default 0.5, or the speed a make_path.py path names) (the joint that has farthest to go sets its time).
 The last pose is held until Enter or Ctrl-C. Enter first goes back the same way (every leg in reverse, so a
 make_path.py path is retraced) to where the arm was at the start, then the weight ramps 1 -> 0 and Unitree's own
 arm control takes over again from there (--no-return: ramp down at once). Ctrl-C at any time ramps down at once.
@@ -43,7 +43,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("poses", nargs="+", help="names in saved/ (or paths to json) written by save_pose.py, visited in order")
     p.add_argument("--arms", choices=["left", "right", "both"], default=None, help="default: the path json's arms (make_path.py), else left")
-    p.add_argument("--speed", type=float, default=0.5, help="max joint speed, rad/s")
+    p.add_argument("--speed", type=float, default=None, help="max joint speed, rad/s (default: the path json's speed (make_path.py), else 0.5)")
     p.add_argument("--no-hand", action="store_true", help="leave the Dex1-1 alone")
     p.add_argument("--iface", default="enP2p1s0")
     p.add_argument("--hz", type=float, default=50.0)
@@ -55,6 +55,9 @@ def main():
     if args.arms is None:
         args.arms = poses[0].get("arms", "left")
         print(f"arms: {args.arms}")
+    if args.speed is None:
+        args.speed = poses[0].get("speed", 0.5)
+        print(f"speed: {args.speed} rad/s")
 
     s = ArmSdkSender(iface=args.iface, ramp_time=2.0, hand_side="left")
     if not s.wait_state(3.0):

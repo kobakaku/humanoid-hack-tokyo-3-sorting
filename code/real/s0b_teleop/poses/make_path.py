@@ -3,7 +3,7 @@ for when a box is in front of the robot.
 
   make_path.py init                         # from the current arm (rt/lowstate) -> saved/path_init.json (side swing)
   make_path.py init --side 0                # straight up, then a straight line forward
-  goto_pose.py path_init --speed 0.3 --dry-run   # then run it like a saved pose (left arm only by default)
+  goto_pose.py path_init --dry-run              # then run it like a saved pose (the arms and speed the path names)
 
 With --side 0 the left wrist (L_ee of xr_teleoperate's G1_29_ArmIK model; pelvis frame, waist at 0) moves in straight lines:
   1. straight up from where it is now to the height --top (or --lift above the higher of the two hand heights),
@@ -70,6 +70,7 @@ def main():
     p.add_argument("--end-saved", action="store_true", help="finish with the saved joints themselves (the elbow may swing at the end)")
     p.add_argument("--side", type=float, default=90.0, help="degrees around the shoulder to the left of the target to swing in from (0: straight up, then forward)")
     p.add_argument("--right", choices=["target", "hold"], default="target", help="right arm: go to the saved pose along the path, or stay")
+    p.add_argument("--speed", type=float, default=0.47, help="rad/s written into the path for goto_pose.py (0.47: about 10 s on the default path from the arms down)")
     p.add_argument("--step", type=float, default=0.02, help="m between path points")
     p.add_argument("--iface", default="enP2p1s0")
     p.add_argument("--out", default=None, help="name for saved/<out>.json (default path_<target>)")
@@ -179,7 +180,7 @@ def main():
         out29.append(full)
     name = args.out or f"path_{target['name']}"
     out = {"name": name, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "path": out29,
-           "q": out29[-1], "arms": "both" if args.right == "target" else "left", "dex1_left_q": target.get("dex1_left_q"),
+           "q": out29[-1], "arms": "both" if args.right == "target" else "left", "speed": args.speed, "dex1_left_q": target.get("dex1_left_q"),
            "note": f"left wrist {np.linalg.norm(b - a):.3f} m up{' and out' if args.side else ''} to z {top:.3f}, then {'a sideways swing around the shoulder' if args.side else f'{np.linalg.norm(c - b):.3f} m in a straight line'}, then {np.linalg.norm(d - c):.3f} m {'in from the side' if args.side else 'down'} to {target['name']}; right arm {'to the saved pose along the way' if args.right == 'target' else 'held'}"}
     path_out = HERE / "saved" / f"{name}.json"
     json.dump(out, open(path_out, "w"), indent=1)
