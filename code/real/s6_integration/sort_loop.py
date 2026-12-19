@@ -24,12 +24,13 @@ import perceive_geometry as geometry
 import perceive_vlm as vlm
 from kinematics import LEFT_ARM, Arm
 from robot_io import Robot, Stopped
-from scene_types import KINDS, PELVIS_Z, Scene
+from scene_types import KINDS, PELVIS_Z, Box, Scene
 
 BOX_MERGE = 0.08          # two sightings of a box closer than this are the same box [m]
 EMPTY_GAP = 0.004         # fingers closed tighter than this hold nothing [m]
 PILE_DROP = 0.012         # ... unless the pile under the grasp went down by this much [m]
 TRIES = 4                 # grasps tried for one order
+MOVES = 3                 # other items moved aside for one order
 SURE = 0.8                # an item's kind is trusted from this score on
 MAX_TILT = 5.0            # the floor may look this tilted before the camera pose is distrusted [deg] (on the gantry the pelvis hangs 2 to 3 deg off level)
 HAND_MISMATCH = 0.04      # the arm may be seen this far from where the joint angles put it [m]
@@ -48,6 +49,7 @@ class Sorter:
         self.robot, self.arm, self.log = robot, arm, log
         self.basket_yaw, self.box_yaws = basket_yaw, box_yaws
         self.scene = Scene()
+        self.walked = False         # the feet moved since the boxes were last measured
         q = robot.q()
         self.q7, self.waist, self.hand = q[LEFT_ARM].copy(), np.array([q[12], q[14]]), motion.HAND_OPEN
         self.planner = motion.Planner(arm, motion.world_of(self.scene), q)
@@ -91,6 +93,7 @@ class Sorter:
         self.log(f"walk: {dx:+.2f} m ahead, {dy:+.2f} m left, turn {np.degrees(dyaw):+.0f} deg")
         if go:
             self.robot.walk(dx, dy, dyaw, self.q7, self.waist, hand)
+            self.walked = True
         c, s = np.cos(-dyaw), np.sin(-dyaw)
         def moved(p):
             v = np.asarray(p, float) - [dx, dy]
@@ -139,7 +142,7 @@ class Sorter:
             frame = self.robot.frame()
             boxes = geometry.find_boxes(frame)
             for box, number in zip(boxes, vlm.read_box_numbers(frame, boxes)):
-                box.number = number
+                number = box.number = box.number if box.number is not None else number    # a number read from a marker stays
                 old = next((b for b in self.scene.boxes if np.linalg.norm(b.center - box.center) < BOX_MERGE), None)
                 if old is None:
                     self.scene.boxes.append(box)
@@ -170,6 +173,8 @@ class Sorter:
         for it, (kind, score) in zip(items, vlm.classify_items(frame.rgb, items)):
             if kind is not None:
                 it.kind, it.score = kind, score
+            if (kind is None or (kind != "caramel" and score < SURE)) and grasping.looks_like_caramel(frame, it):
+                it.kind, it.score = "caramel", SURE             # the white back of the box: told by its shape
         self.scene.items = items
         self._replan()
         self.log(f"basket: centre {basket.center.round(3)} ({np.hypot(*basket.center):.2f} m from the waist), rim {basket.rim_z + PELVIS_Z:.2f} m above the floor; "
@@ -177,50 +182,101 @@ class Sorter:
         return frame, items
 
     def pick(self, kind, go):
-        """Take one item of this kind. Returns its payload size, or None if nothing of the kind could be taken."""
-        for attempt in range(TRIES):
+        """Take one item of this kind. Returns its payload size, or None if nothing of the kind could be taken.
+
+        If nothing of the kind can be gripped, what lies on top is moved to another part of the basket and the pile is
+        looked at again.
+        """
+        moved, missed = 0, []
+        for attempt in range(TRIES + MOVES):
             frame, items = self.look(go, locate=True)
             if self.robot.can_walk and np.abs(self.q7 - self.planner.carry).max() < 1e-3 and \
                     self.stand_for(self.scene.basket.center, BASKET_DIST, go):
                 frame, items = self.look(go)                        # measured again from the new place
-            basket = self.scene.basket
-            grasps = grasping.find_grasps(frame, basket, items, kind)
-            grasps.sort(key=lambda g: g.item is None or g.item.score < SURE)   # items whose kind is doubtful come last
-            if kind == "caramel" and not any(g.item is not None and g.item.score >= SURE for g in grasps):
-                # no sure caramel in view: among those read as caramel, the shortest and highest is the best guess
-                size = lambda it: float(np.ptp(it.points[:, :2], axis=0).max())
-                grasps.sort(key=lambda g: (size(g.item) if g.item is not None else 9.0, -(g.item.top_z if g.item is not None else 0.0)))
-            payload = grasping.PAYLOAD[kind]
-            top = max(basket.clear_z or basket.rim_z, max((i.top_z for i in items), default=basket.rim_z))
-            plan, why = None, "no place to grip"
-            for g in grasps:
-                try:
-                    plan, _ = self.planner.pick(g, self.q7, self.waist, top, payload)
-                    chosen = g
-                    break
-                except motion.Rejected as e:
-                    why = str(e).split(" | ")[0]
+                missed = []
+            grasps = [g for g in grasping.find_grasps(frame, self.scene.basket, items, kind)
+                      if not any(np.linalg.norm(g.T_base_tcp[:3, 3] - T[:3, 3]) < 0.025 and abs(g.T_base_tcp[:3, 1] @ T[:3, 1]) > 0.9 for T in missed)]
+            grasps.sort(key=lambda g: g.item.score < SURE)          # items whose kind is doubtful come last
+            plan, chosen, why = self._plan_first(grasps, kind)
             if plan is None:
                 self.log(f"pick {kind}: no grasp that can be reached ({len(grasps)} found; {why})")
+                if moved >= MOVES or not self._move_aside(kind, frame, items, go):
+                    return None
+                moved += 1
+                continue
+            if self._take(plan, chosen, frame, kind, attempt + 1, go):
+                return grasping.PAYLOAD[kind]
+            missed.append(chosen.T_base_tcp)
+            if len(missed) >= TRIES:
                 return None
-            tip = chosen.T_base_tcp[:3, 3]
-            self.log(f"pick {kind}: grasp at {tip.round(3)}, opening {chosen.width * 1000:.0f} mm, try {attempt + 1}")
-            k = next(i for i, s in enumerate(plan) if s.name == "approach") + 1
-            self._play(plan[:k], go)                      # the hand is now over the basket, in the camera's view
-            if go and getattr(self.robot, "sees_arm", True):
-                self._check_hand()
-            self._play(plan[k:], go)
-            if not go or self._holding(frame, tip):
-                gap = self.robot.hand_gap() if go else None
-                if kind == "caramel" and gap is not None and not CARAMEL_GAP[0] <= gap <= CARAMEL_GAP[1]:
-                    # a bag fragment was read as a caramel box: put it back and look again
-                    self.log(f"  the fingers are {gap * 1000:.0f} mm apart: not a caramel box. Putting it back")
-                    self._play([motion.Segment("open", self.q7[None], self.waist[None], motion.HAND_OPEN, pause=0.6)], go)
-                    continue
-                return payload
-            self.log("  nothing in the hand: opening and trying again")
-            self._play([motion.Segment("open", self.q7[None], self.waist[None], motion.HAND_OPEN, pause=0.4)], go)
         return None
+
+    def _plan_first(self, grasps, kind):
+        """The motion for the first grasp that can be reached without touching anything: (segments, grasp, reason if none)."""
+        basket, why = self.scene.basket, "no place to grip"
+        top = max(basket.clear_z or basket.rim_z, max((i.top_z for i in self.scene.items), default=basket.rim_z))
+        for g in grasps:
+            try:
+                return self.planner.pick(g, self.q7, self.waist, top, grasping.PAYLOAD[kind])[0], g, ""
+            except motion.Rejected as e:
+                why = str(e).split(" | ")[0]
+        return None, None, why
+
+    def _take(self, plan, grasp, frame, kind, n, go):
+        """Play a pick. True if the hand holds something of the right width in the carry posture; opens the hand otherwise."""
+        tip = grasp.T_base_tcp[:3, 3]
+        self.log(f"pick {kind} ({grasp.style}): grasp at {tip.round(3)}, try {n}")
+        k = next(i for i, s in enumerate(plan) if s.name == "approach") + 1
+        self._play(plan[:k], go)                                    # the hand is now over the basket, in the camera's view
+        if go and getattr(self.robot, "sees_arm", True):
+            self._check_hand()
+        self._play(plan[k:], go)
+        if not go:
+            return True
+        if self._holding(frame, tip):
+            gap = self.robot.hand_gap()
+            if kind != "caramel" or gap is None or CARAMEL_GAP[0] <= gap <= CARAMEL_GAP[1]:
+                return True
+            self.log(f"  the fingers are {gap * 1000:.0f} mm apart: not a caramel box. Putting it back")
+        else:
+            self.log("  nothing in the hand: opening and trying again")
+        self._play([motion.Segment("open", self.q7[None], self.waist[None], motion.HAND_OPEN, pause=0.6)], go)
+        return False
+
+    def _move_aside(self, kind, frame, items, go):
+        """Take something of another kind off the pile and let it go over another part of the basket. False if that is not possible."""
+        basket = self.scene.basket
+        wanted = [i.center[:2] for i in items if i.kind == kind]
+        grasps = [g for g in grasping.find_grasps(frame, basket, [i for i in items], None) if g.item.kind not in (None, kind) and g.style != "squeeze"]
+        # what lies next to a wanted item first, then the best grip
+        near = lambda g: min((np.linalg.norm(g.item.center[:2] - w) for w in wanted), default=1.0)
+        grasps.sort(key=lambda g: (round(max(near(g), 0.10), 2), -g.score))
+        plan, g = None, None
+        for other in ("can", "caramel", "bag"):
+            if plan is None:
+                plan, g, _ = self._plan_first([q for q in grasps if q.item.kind == other][:12], other)
+        if plan is None:
+            self.log("  nothing else can be moved aside")
+            return False
+        c, s = np.cos(basket.yaw), np.sin(basket.yaw)
+        spots = [basket.center + np.array([c * u - s * v, s * u + c * v]) for u in (-0.14, -0.05, 0.05, 0.14) for v in (-0.04, 0.04)]
+        away = lambda p: min([np.linalg.norm(p - g.item.center[:2])] + [np.linalg.norm(p - w) + 0.04 for w in wanted])
+        spots = sorted((p for p in spots if away(p) > 0.10), key=lambda p: -away(p))
+        self.log(f"  moving a {g.item.kind} aside")
+        if not self._take(plan, g, frame, g.item.kind, 1, go):
+            return True                                             # the pile has changed: look again
+        payload = grasping.PAYLOAD[g.item.kind]
+        for p in spots:
+            over = Box(number=None, center=p, yaw=basket.yaw, size=np.array([0.16, 0.16]), rim_z=basket.clear_z or basket.rim_z, floor_z=basket.floor_z)
+            try:
+                segs, _ = self.planner.place(over, self.waist, payload)
+                break
+            except motion.Rejected:
+                segs = None
+        if segs is None:                                            # no other place can be reached: let it go where the hand is
+            segs = [motion.Segment("open", self.q7[None], self.waist[None], motion.HAND_OPEN, pause=0.6)]
+        self._play(segs, go)
+        return True
 
     def _check_hand(self):
         """Compare where the arm is seen with where the joint angles say it is, before the hand goes down between things.
@@ -299,11 +355,15 @@ class Sorter:
         frame = self.robot.frame()
         seen = geometry.find_boxes(frame)
         for b, n in zip(seen, vlm.read_box_numbers(frame, seen)):
-            b.number = n
-        new = next((b for b in seen if b.number == number), None) or next((b for b in seen if np.linalg.norm(b.center - box.center) < BOX_MERGE), None)
+            b.number = b.number if b.number is not None else n
+        new = next((b for b in seen if b.number == number), None) or \
+            next((b for b in seen if b.number is None and not self.walked and np.linalg.norm(b.center - box.center) < BOX_MERGE), None)
         if new is None:
+            if self.walked:     # where it was is only a guess after a walk: the item would go into the box next to it
+                raise motion.Rejected(f"box {number} is not seen after the walk: not letting go without a measurement")
             self.log(f"  box {number} is not seen from here: using where it was")
             return box
+        self.walked = False
         new.number = number
         self.log(f"  box {number} measured again: moved {np.linalg.norm(new.center - box.center) * 1000:.0f} mm, top {new.rim_z + PELVIS_Z:.3f} m above the floor")
         self.scene.boxes[self.scene.boxes.index(box)] = new

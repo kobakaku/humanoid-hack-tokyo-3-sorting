@@ -8,6 +8,7 @@ Numbers on the labels and the final product of each item are read in perceive_vl
   find_basket(frame)        -> Basket or None
   find_boxes(frame)         -> list of Box (number is None), one per white label that is seen on a box side
   find_items(frame, basket) -> list of Item, highest first
+  shape_known(frame, item, items) -> whether that item's outline and depth are good enough to grasp by
   number_in_row(boxes)      -> fills in the numbers of boxes whose label was not read, from two that were
   expect_box(boxes, number) -> where a box that was not seen should stand, to look there
 
@@ -50,10 +51,18 @@ ITEM_INSET = 0.02                # points closer than this to the opening edge b
 ITEM_ABOVE_RIM = 0.20            # items do not stick out above the rim more than this [m]
 DEPTH_STEP = 0.012               # a depth range this large within 5 pixels separates two items [m]
 SMOOTH_JOIN = 0.004              # two parts that meet with less depth difference than this are one surface [m]
+JOIN_SHARE = 0.25                # two patches of one colour are one item when they share this much of the smaller one's border
 MIN_CORE_PX = 120                # smallest patch of one colour that starts an item [pixels]
 MIN_ITEM_PX = 300                # smallest item that is reported [pixels]
 GROW_STEPS = 30                  # how far a colour patch grows over print and labels [pixels]
+FILL_STEP = 0.006                # an item goes on to the next pixel while the depth changes less than this [m]
+FILL_PX = 40                     # and at most this far from its patch [pixels]
+OVERHANG = 0.08                  # an item that leans over the rim is followed this far outside the opening [m]
 FLAT_RMS = 0.003                 # two patches whose points stay this close to one plane are one flat side [m]
+
+KNOWN_PX = 2000                  # shape_known: an item seen on fewer pixels is taken for a piece [pixels]
+KNOWN_DEPTH = 0.80               # shape_known: at least this share of the item has depth
+KNOWN_OUTLINE = 0.80             # shape_known: at least this share of its border is a real edge
 
 # ---- the boxes ----
 BOX_MIN_HEIGHT = 0.30            # boxes stand on a table: ignore white and brown things below this height above the floor [m]
@@ -169,6 +178,25 @@ def find_floor(frame):
     return floor if abs(floor.z + PELVIS_Z) < FLOOR_NEAR_PELVIS else assumed
 
 
+def white_balance(frame, floor=None):
+    """The same frame with the colour cast of the light (or of the camera's own balance) taken out, using the grey
+    floor it shows. The colour thresholds in this module and the product colours hold only after this.
+    Returns the frame unchanged when the floor is not in view or too dark or bright to tell."""
+    floor = floor or find_floor(frame)
+    if not floor.count:
+        return frame
+    P, vu = frame.points()
+    on = np.abs(floor.height(P)) < 0.02
+    if on.sum() < 500:
+        return frame
+    grey = np.median(frame.rgb[vu[on, 0], vu[on, 1]], 0).astype(float)
+    if grey.min() < 25 or grey.max() > 235:
+        return frame
+    table = np.clip(np.arange(256)[:, None] * np.clip(grey[1] / grey, 0.6, 1.7), 0, 255).astype(np.uint8)
+    rgb = np.stack([table[frame.rgb[..., c], c] for c in range(3)], -1)
+    return Frame(rgb=rgb, depth=frame.depth, K=frame.K, T_base_cam=frame.T_base_cam, q=frame.q, stamp=frame.stamp)
+
+
 def level(frame, floor=None):
     """The same frame with T_base_cam turned so that the floor it shows is level (the floor height is kept).
     For a frame whose camera pose is only roughly known; with a pelvis that really leans this would be wrong."""
@@ -261,18 +289,50 @@ def _walls(along, across, z, facing):
     return out
 
 
-def _side(walls, guess, outward, lo, hi, top):
-    """Refine one side of the opening found from a corner: the wall on this side, seen from inside or outside,
-    that runs between `lo` and `hi` up to about `top`. `guess` is where the corner walls end; the real wall is
-    there or further out (a wall is not seen where the one in front of it hides it)."""
-    best = guess
+def _side(walls, guess, outward, lo, hi, top, confirmed=False):
+    """Refine one side of the opening: the wall on this side, seen from inside or outside, that runs between `lo`
+    and `hi` up to about `top`. `guess` is where the walls across it end; the real wall is there or further out
+    (a wall is not seen where the one in front of it hides it). With `confirmed`, returns (side, whether a wall
+    was found there); a side that no wall confirms is only as far as the walls across it were seen to reach."""
+    best, found = guess, False
     for w in walls:
         part = (w["across"] > lo) & (w["across"] < hi) & (w["z"] < top + 0.03) & (w["z"] > top - 0.25)
         if part.sum() < WALL_MIN_PX or np.ptp(w["across"][part]) < 0.6 * (hi - lo):
             continue
-        if (w["at"] - guess) * outward > -0.03 and (w["at"] - best) * outward > 0:
-            best = w["at"]
-    return best
+        if (w["at"] - guess) * outward > -0.03:
+            found = True
+            if (w["at"] - best) * outward > 0:
+                best = w["at"]
+    return (best, found) if confirmed else best
+
+
+def _flap_reach(along, across, z, sides, top):
+    """How far the cardboard just outside two opposite sides reaches along them, (lo, hi), or None. A flap is as
+    wide as the side it hangs on, so it shows where a side ends that the items hide. Of two flaps the narrower
+    counts: what makes one look wider is a neighbouring flap, and an opening taken too wide lets the hand hit a wall."""
+    reach = []
+    for side, outward in zip(sides, (-1, 1)):
+        off = (across - side) * outward
+        m = (off > 0.005) & (off < 0.05) & (z > top - 0.05) & (z < top + 0.15)
+        if m.sum() > 300:
+            reach.append(np.percentile(along[m], [1, 99]))
+    return (max(r[0] for r in reach), min(r[1] for r in reach)) if reach else None
+
+
+def _hidden_side(guess, outward, along, across, z, sides, top):
+    """Where a side of the opening is that the items hide. `guess` is how far the walls next to it were seen to
+    reach, so it is there or further out: as far as the flaps of the two neighbouring sides go, but not past the
+    point where the flap of this side itself begins."""
+    reach = _flap_reach(along, across, z, sides, top)
+    if reach is None:
+        return guess
+    end = reach[1] if outward == 1 else reach[0]
+    own = ((across > sides[0] + 0.03) & (across < sides[1] - 0.03) & (z > top - 0.03) & (z < top + 0.15)
+           & ((along - guess) * outward > 0))
+    if own.sum() > 200:
+        begin = np.percentile(along[own] * outward, 2) * outward
+        end = min(end, begin) if outward == 1 else max(end, begin)
+    return max(guess, end) if outward == 1 else min(guess, end)
 
 
 def _opening_from_walls(frame, floor):
@@ -306,23 +366,47 @@ def _opening_from_walls(frame, floor):
                         continue
                     if best is None or wu["n"] + wv["n"] > best[0]:
                         best = (wu["n"] + wv["n"], wu, wv, face_a, face_b)
-    if best is None:
-        return None
-    _, wu, wv, face_a, face_b = best
-    top = min(wu["top"], wv["top"])
-    # the far ends: the longest reach of the walls on this axis that belong to the box, or a wall found there
-    reach_b = [w for w in Wu if abs(w["at"] - wu["at"]) < 0.05] + [wu]
-    reach_a = [w for w in Wv if abs(w["at"] - wv["at"]) < 0.05] + [wv]
-    a0, a1 = (wu["at"], max(w["hi"] for w in reach_a)) if face_a == 1 else (min(w["lo"] for w in reach_a), wu["at"])
-    b0, b1 = (wv["at"], max(w["hi"] for w in reach_b)) if face_b == 1 else (min(w["lo"] for w in reach_b), wv["at"])
-    if face_a == 1:
-        a1 = _side(Wu, a1, 1, b0, b1, top)
+    if best is not None:
+        _, wu, wv, face_a, face_b = best
+        top = min(wu["top"], wv["top"])
+        # the far ends: the longest reach of the walls on this axis that belong to the box, or a wall found there
+        reach_b = [w for w in Wu if abs(w["at"] - wu["at"]) < 0.05] + [wu]
+        reach_a = [w for w in Wv if abs(w["at"] - wv["at"]) < 0.05] + [wv]
+        a0, a1 = (wu["at"], max(w["hi"] for w in reach_a)) if face_a == 1 else (min(w["lo"] for w in reach_a), wu["at"])
+        b0, b1 = (wv["at"], max(w["hi"] for w in reach_b)) if face_b == 1 else (min(w["lo"] for w in reach_b), wv["at"])
+        product = cv2.dilate((_colour_classes(frame.rgb) > 0).astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
+        card = np.isfinite(P[..., 0]) & _cardboard(frame.rgb) & ~product & (h > BASKET_HEIGHT[0]) & (h < BASKET_HEIGHT[1])
+        ca, cb, cz = P[card][:, :2] @ u, P[card][:, :2] @ v, P[card][:, 2]
+        a_end, a_seen = _side(Wu, a1 if face_a == 1 else a0, face_a, b0, b1, top, confirmed=True)
+        b_end, b_seen = _side(Wv, b1 if face_b == 1 else b0, face_b, a0, a1, top, confirmed=True)
+        if not a_seen:                                     # hidden: take the end of the flaps on the other two sides
+            a_end = _hidden_side(a_end, face_a, ca, cb, cz, (b0, b1), top)
+        a0, a1 = (a0, a_end) if face_a == 1 else (a_end, a1)
+        if not b_seen:
+            b_end = _hidden_side(b_end, face_b, cb, ca, cz, (a0, a1), top)
+        b0, b1 = (b0, b_end) if face_b == 1 else (b_end, b1)
     else:
-        a0 = _side(Wu, a0, -1, b0, b1, top)
-    if face_b == 1:
-        b1 = _side(Wv, b1, 1, a0, a1, top)
-    else:
-        b0 = _side(Wv, b0, -1, a0, a1, top)
+        # no corner in view (items leaning on the walls hide them): two walls that face each other give two
+        # sides, and how far they reach (or a wall found at their ends) the other two
+        pairs = []
+        for same, other, swap in ((Wu, Wv, False), (Wv, Wu, True)):
+            for w0 in same:
+                for w1 in same:
+                    gap = w1["at"] - w0["at"]
+                    if (w0["facing"] != 1 or w1["facing"] != -1 or not BASKET_SHORT[0] < gap < BASKET_LONG[1]
+                            or min(w0["top"], w1["top"]) - max(w0["bottom"], w1["bottom"]) < 0.03
+                            or min(w0["hi"], w1["hi"]) - max(w0["lo"], w1["lo"]) < 0.5 * BASKET_SHORT[0]):
+                        continue
+                    pairs.append((w0["n"] + w1["n"], w0, w1, other, swap))
+        if not pairs:
+            return None
+        _, w0, w1, other, swap = max(pairs, key=lambda t: t[0])
+        top = min(w0["top"], w1["top"])
+        lo, near = _side(other, min(w0["lo"], w1["lo"]), -1, w0["at"], w1["at"], top, confirmed=True)
+        hi, far = _side(other, max(w0["hi"], w1["hi"]), 1, w0["at"], w1["at"], top, confirmed=True)
+        if not (near and far):                             # an end that only the reach of the walls gives can be
+            return None                                    # short by what hides it: measure the outline instead
+        (a0, a1), (b0, b1) = ((w0["at"], w1["at"]), (lo, hi)) if not swap else ((lo, hi), (w0["at"], w1["at"]))
     size = np.array([a1 - a0, b1 - b0])
     if not (BASKET_SHORT[0] < size.min() < BASKET_SHORT[1] and BASKET_LONG[0] < size.max() < BASKET_LONG[1]):
         return None
@@ -367,6 +451,20 @@ def _opening_from_outline(P):
     return center, yaw, size - 2 * _lip_width(best, center, yaw, size), rim_z
 
 
+def _rim_share(points, center, yaw, inner, rim_z):
+    """Share of the border of an opening, in 4 cm pieces, that has something at rim height."""
+    lx, ly = _local(points[:, :2], center, yaw)
+    hl, hs = inner[0] / 2, inner[1] / 2
+    near = (np.abs(np.maximum(np.abs(lx) - hl, np.abs(ly) - hs)) < 0.04) & (np.abs(points[:, 2] - rim_z) < 0.035)
+    lx, ly = lx[near], ly[near]
+    end = np.abs(lx) - hl > np.abs(ly) - hs
+    piece = np.where(end, np.where(lx > 0, 0, 1), np.where(ly > 0, 2, 3)) * 100 + np.floor(np.where(end, ly + hs, lx + hl) / 0.04).astype(int)
+    along = np.where(end, np.abs(ly) < hs, np.abs(lx) < hl)
+    pieces, count = np.unique(piece[along], return_counts=True)
+    total = 2 * (np.ceil(inner[0] / 0.04) + np.ceil(inner[1] / 0.04))
+    return float((count >= 5).sum() / total)
+
+
 def find_basket(frame, previous=None, floor=None):
     """What the items come in, in front of the robot: a shopping basket or an open carton. None if there is none.
     A carton is found from the inside faces of its walls, so flaps around the opening do not count; a basket,
@@ -375,6 +473,7 @@ def find_basket(frame, previous=None, floor=None):
     hides the bottom. With standing flaps the result carries `clear_z`, the height to stay above when crossing
     the sides; without them `clear_z` equals `rim_z`."""
     floor = floor or find_floor(frame)
+    frame = white_balance(frame, floor)
     P, _ = frame.points()
     h = floor.height(P)
     P = P[(h > BASKET_HEIGHT[0]) & (h < BASKET_HEIGHT[1]) & (P[:, 0] > BASKET_AHEAD[0]) & (P[:, 0] < BASKET_AHEAD[1])
@@ -383,10 +482,20 @@ def find_basket(frame, previous=None, floor=None):
         return None
     found = _opening_from_walls(frame, floor)
     if found is None:
-        found = _opening_from_outline(P)
+        # an arm held over the basket joins its outline: look again without what is higher, and keep the outline
+        # that has a rim at one height on most of its border
+        best = 0.5
+        h = floor.height(P)
+        for ceiling in (BASKET_HEIGHT[1], 1.1, 1.0, 0.95, 0.9, 0.85):
+            low = P[h < ceiling]
+            outline = _opening_from_outline(low) if len(low) >= 500 else None
+            if outline is None or not (outline[2][1] > BASKET_SHORT[0] and outline[2][0] > BASKET_LONG[0]):
+                continue
+            share = _rim_share(low, *outline)
+            if share > best + 0.05:
+                found, best = outline + (outline[3],), share
         if found is None:
             return None
-        found += (found[3],)
     center, yaw, inner, rim_z, clear_z = found
     # the bottom: the lowest point seen through the opening well inside it, if any item-free spot shows it
     lx, ly = _local(P[:, :2], center, yaw)
@@ -408,9 +517,16 @@ def _colour_classes(rgb):
     hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
     cls = np.zeros(hue.shape, np.uint8)
     cls[(hue >= 12) & (hue <= 38) & (sat > 80) & (val > 80)] = 1
+    cls[(hue < 20) & (sat < 200) & (cls == 1)] = 0         # cardboard is a dull orange
     cls[(hue > 38) & (hue <= 95) & (sat > 60) & (val > 40)] = 2
-    cls[((hue < 12) | (hue >= 165)) & (sat > 90) & (val > 60)] = 3
+    cls[((hue < 12) | (hue >= 165)) & (sat > 150) & (val > 60)] = 3    # printed red; cardboard in a cold light is paler
     return cls
+
+
+def _cardboard(rgb):
+    """Pixels with the dull orange of plain cardboard (the walls of a carton)."""
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    return (hsv[..., 0] >= 4) & (hsv[..., 0] < 20) & (hsv[..., 1] > 60) & (hsv[..., 1] < 200)
 
 
 def _depth_edges(depth):
@@ -434,6 +550,30 @@ def _join(a, b, parent):
 def _flat(points):
     """True when the points lie on one plane to within FLAT_RMS."""
     return np.linalg.svd(points - points.mean(0), compute_uv=False)[-1] / np.sqrt(len(points)) < FLAT_RMS
+
+
+def _fill(lab, depth, reach):
+    """Give the pixels of `reach` that belong to no patch (creases, steep sides, print) to the patch they are
+    connected to without a jump in depth. Patches do not grow into each other."""
+    w = lab.shape[1]
+    lab = np.pad(lab, 1).ravel()                           # a closed border, so that steps need no bounds check
+    d = np.pad(depth, 1).ravel()
+    free = np.pad(reach & (depth > 0.1), 1).ravel() & (lab == 0)
+    front = np.nonzero(lab)[0]
+    for _ in range(FILL_PX):
+        new = []
+        for step in (1, -1, w + 2, -w - 2):
+            to = front + step if len(front) else front
+            inside = (to >= 0) & (to < len(lab))
+            src, to = front[inside], to[inside]
+            ok = free[to] & (np.abs(d[to] - d[src]) < FILL_STEP)
+            lab[to[ok]] = lab[src[ok]]
+            free[to[ok]] = False
+            new.append(to[ok])
+        front = np.concatenate(new)
+        if not len(front):
+            break
+    return lab.reshape(-1, w + 2)[1:-1, 1:-1]
 
 
 def _segments(frame, roi, points):
@@ -469,7 +609,8 @@ def _segments(frame, roi, points):
         if len(steps) < 15 or np.median(steps) > SMOOTH_JOIN:
             continue
         small, big = sorted((area[i], area[j]))
-        if small < 0.35 * big or _flat(np.concatenate([points[lab == i][::7], points[lab == j][::7]])):
+        mixed = (kind_of[i] == 1) != (kind_of[j] == 1)     # yellow against green or red: a logo, or a can beside a bag
+        if small < (0.12 if mixed else 0.35) * big or _flat(np.concatenate([points[lab == i][::7], points[lab == j][::7]])):
             _join(i, j, parent)                            # a lid on a can, a logo on a bag, two prints on one flat side
     for i in range(n):
         j = i
@@ -494,6 +635,35 @@ def _guess_kind(rgb, mask, points):
     if length < 0.11:
         return "caramel", 0.5
     return "bag", 0.6 if length > 0.13 else 0.4
+
+
+def _join_smooth(lab, depth, kinds):
+    """Join patches of one product colour that meet along a long border without a step: one bag that its print has
+    cut up. `kinds` is the colour class picture."""
+    n = int(lab.max()) + 1
+    area = np.bincount(lab.ravel(), minlength=n)
+    yellow = np.bincount(lab.ravel(), (kinds == 1).ravel(), n) > np.bincount(lab.ravel(), (kinds > 1).ravel(), n)
+    pairs, perimeter = {}, np.zeros(n)
+    for a, b, da, db in ((lab[:, :-1], lab[:, 1:], depth[:, :-1], depth[:, 1:]), (lab[:-1], lab[1:], depth[:-1], depth[1:])):
+        m = a != b
+        perimeter += np.bincount(a[m], minlength=n) + np.bincount(b[m], minlength=n)
+        m &= (a > 0) & (b > 0)
+        lo, hi = np.minimum(a[m], b[m]).astype(int), np.maximum(a[m], b[m]).astype(int)
+        for key in np.unique(lo * n + hi):
+            pairs.setdefault(int(key), []).append(np.abs(da[m] - db[m])[lo * n + hi == key])
+    parent = list(range(n))
+    for key, steps in pairs.items():
+        i, j = divmod(key, n)
+        steps = np.concatenate(steps)
+        shared = len(steps) / min(perimeter[i], perimeter[j])
+        if yellow[i] == yellow[j] and shared > JOIN_SHARE and np.percentile(steps, 80) < SMOOTH_JOIN and min(area[i], area[j]) > 0:
+            _join(i, j, parent)
+    for i in range(n):
+        j = i
+        while parent[j] != j:
+            j = parent[j]
+        parent[i] = j
+    return np.asarray(parent, lab.dtype)[lab]
 
 
 def _apply_hints(lab, hints):
@@ -523,6 +693,7 @@ def find_items(frame, basket, hints=None):
     outline become one item of that kind; where and how high it is still comes from the depth."""
     if basket is None:
         return []
+    frame = white_balance(frame)
     P = _point_image(frame)
     xy = np.nan_to_num(P[..., :2].reshape(-1, 2), nan=1e3)
     lx, ly = _local(xy, basket.center, basket.yaw)
@@ -532,7 +703,19 @@ def find_items(frame, basket, hints=None):
                                        basket.center, basket.yaw, basket.size, basket.rim_z)
     roi = (seen_from_above & (np.abs(lx) < basket.size[0] / 2 - inset) & (np.abs(ly) < basket.size[1] / 2 - inset)
            & (z > basket.floor_z - 0.02) & (z < basket.rim_z + ITEM_ABOVE_RIM)).reshape(frame.depth.shape)
-    lab, hinted = _apply_hints(_segments(frame, roi, P), hints or [])
+    # items may lie on the rim or lean over it: around the opening only product colours count, and an item is
+    # started only where it is above the rim (what is lower is behind the wall or beside the container)
+    shape = frame.depth.shape
+    around = (np.abs(lx) < basket.size[0] / 2 + OVERHANG) & (np.abs(ly) < basket.size[1] / 2 + OVERHANG) & (z < basket.rim_z + ITEM_ABOVE_RIM)
+    within = (np.abs(lx) < basket.size[0] / 2) & (np.abs(ly) < basket.size[1] / 2)
+    classes = _colour_classes(frame.rgb) > 0
+    vivid = cv2.dilate(classes.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    near = cv2.dilate(classes.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0      # white print close to a product colour
+    on_rim = (around & (z > basket.rim_z + 0.005)).reshape(shape)
+    reach = ((seen_from_above & (z > basket.floor_z)) | (around & ~within & (z > basket.rim_z - OVERHANG))).reshape(shape) | on_rim
+    lab = _fill(_segments(frame, roi | (on_rim & classes), P), frame.depth, ((roi & near) | (reach & vivid)) & ~_cardboard(frame.rgb))
+    lab = _join_smooth(lab, frame.depth, _colour_classes(frame.rgb))
+    lab, hinted = _apply_hints(lab, hints or [])
     items = []
     for i in np.unique(lab)[1:]:
         mask = lab == i
@@ -540,8 +723,41 @@ def find_items(frame, basket, hints=None):
             continue
         pts = P[mask].astype(np.float64)
         kind, score = (hinted[i], 0.8) if i in hinted else _guess_kind(frame.rgb, mask, pts)
+        cx, cy = _local(pts[:, :2].mean(0), basket.center, basket.yaw)
+        outside = abs(cx) > basket.size[0] / 2 or abs(cy) > basket.size[1] / 2
+        if outside and i not in hinted and kind != "bag" and kind != "caramel":
+            continue                                       # print or a reflection on a flap
         items.append(Item(kind=kind, points=pts, mask=mask, score=score))
     return sorted(items, key=lambda it: -it.top_z)
+
+
+def measured(frame, item, items):
+    """How far the shape of one item can be trusted, (depth, outline), each 0..1.
+    depth: share of the pixels inside its outline that have a depth reading.
+    outline: share of its border where something in the depth or the colour ends it: a jump, a hole, or a surface
+    that is no product. The rest of the border runs on into another item without a step, so the cut there is a guess."""
+    mask = item.mask.astype(np.uint8)
+    filled = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)) > 0
+    depth = float((frame.depth[filled] > 0.1).mean())
+    others = np.zeros(mask.shape, np.uint8)
+    for it in items:
+        if it is not item:
+            others |= it.mask.astype(np.uint8)
+    k = np.ones((7, 7), np.uint8)
+    border = (cv2.dilate(mask, np.ones((3, 3), np.uint8)) > 0) & (mask == 0)
+    near_other = cv2.dilate(others, k) > 0
+    d = frame.depth.astype(np.float32)
+    jump = cv2.dilate(d, k) - cv2.erode(np.where(d > 0.1, d, 1e3).astype(np.float32), k) > DEPTH_STEP
+    open_border = border & near_other & ~jump
+    return depth, float(1.0 - open_border.sum() / max(1, border.sum()))
+
+
+def shape_known(frame, item, items):
+    """True when the outline and depth of an item are measured well enough to plan a grasp from them. A caller with
+    another way to grasp (a learned policy, a second look from another angle) uses it when this is False.
+    The outline share alone does not tell; small patches are mostly pieces of something larger."""
+    depth, outline = measured(frame, item, items)
+    return len(item.points) >= KNOWN_PX and depth >= KNOWN_DEPTH and outline >= KNOWN_OUTLINE
 
 
 # ---------- the boxes ----------
@@ -619,10 +835,12 @@ def find_boxes(frame, floor=None):
     """The boxes whose label is in view, nearest first. `yaw` is the direction along the side with the label,
     with the box on its left; `center` and `size` describe the opening at the top. A box whose back wall is
     hidden gets the depth of the boxes beside it."""
+    floor = floor or find_floor(frame)
+    frame = white_balance(frame, floor)
     hsv = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2HSV)
     hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
     P = _point_image(frame)
-    up = np.nan_to_num((floor or find_floor(frame)).height(P), nan=-1e3) > BOX_MIN_HEIGHT
+    up = np.nan_to_num(floor.height(P), nan=-1e3) > BOX_MIN_HEIGHT
     card_mask = up & (hue >= 8) & (hue <= 28) & (sat > 50) & (sat < 200) & (val > 90)
     card = P[card_mask].astype(np.float64)
     if len(card) < 500:

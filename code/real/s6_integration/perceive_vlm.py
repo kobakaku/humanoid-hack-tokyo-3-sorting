@@ -30,6 +30,10 @@ MODEL = os.environ.get("VLM_MODEL", "")
 TIMEOUT_S = float(os.environ.get("VLM_TIMEOUT", "6"))
 LOCATE_TIMEOUT_S = 20.0    # listing boxes is a long answer: about 9 s on an A40
 NUMBERS = (1, 2, 3, 4, 5, 6)
+# The caramel box is more orange than the chips bag (OpenCV hue). Light and camera shift both, so the limit is taken
+# from the bags in the same picture where one is seen for sure, and from the head camera's usual values otherwise.
+CARAMEL_HUE_MAX = 20       # head camera: caramel box about 18, chips bag 22 to 29
+CARAMEL_HUE_BELOW_BAG = 4
 BOX_GRID = 1000.0          # Qwen3-VL gives box corners on a 0..1000 grid over the picture
 
 # Names the display may use for each product (Japanese and English), for the prompt and for matching the answer.
@@ -41,7 +45,7 @@ PRODUCT_NAMES = {
 PRODUCT_LOOKS = ("can = a Pringles potato-crisp tube: a cylinder about 12 cm long with a round plastic lid, "
                  "often green or red with a moustached face logo; "
                  "bag = a small pillow-shaped bag of potato chips: yellow, shiny, crinkled film with sealed ends, about 16 x 21 cm; "
-                 "caramel = a small rigid flat cardboard box of Morinaga milk caramel: yellow-orange, about 9 x 4.5 x 2 cm")
+                 "caramel = a small rigid flat cardboard box of Morinaga milk caramel: orange front and long sides, white back and white ends with small purple print, about 9 x 4.5 x 2 cm")
 
 
 # ---------- vision LLM ----------
@@ -246,11 +250,14 @@ def _label_pixel(frame, box):
 def read_box_numbers(frame, boxes):
     """The number on each box's label, in the order of `boxes`; None where no label is read with confidence.
 
-    The labels are found in the picture, read by their digit shape and, when the LLM is up, read again by it;
+    A box that already has a number (from its marker) keeps it, and no other box gets that number. The labels are found in the picture, read by their digit shape and, when the LLM is up, read again by it;
     a label counts when the two agree or when only one of them has an answer it is sure of. Each label goes to
     the box whose camera-facing side is nearest to it in the picture.
     """
-    labels = [lb for lb in find_labels(frame.rgb)]
+    out = [box.number for box in boxes]
+    if all(n is not None for n in out):
+        return out
+    labels = find_labels(frame.rgb)
     if labels and vlm_ready():
         a = ask([lb["patch"] for lb in labels],
                 f"Each of the {len(labels)} pictures is a paper label with one printed digit from 1 to 6. "
@@ -267,13 +274,14 @@ def read_box_numbers(frame, boxes):
                     lb["number"], lb["score"] = d, 0.7
                 else:                                      # two confident readings that differ: trust neither
                     lb["score"] = 0.0
-    labels = [lb for lb in labels if lb["number"] is not None and lb["score"] >= 0.5]
-    out = [None] * len(boxes)
+    labels = [lb for lb in labels if lb["number"] is not None and lb["score"] >= 0.5 and lb["number"] not in out]
     if not labels:
         return out
     # nearest label per box, each label used once; a label further than one label width from the box side is not its label
     pairs = []
     for i, box in enumerate(boxes):
+        if out[i] is not None:
+            continue
         px = _label_pixel(frame, box)
         if px is None:
             continue
@@ -307,10 +315,25 @@ def _crop(rgb, mask, pad=0.6, side=256):
     return crop
 
 
-def _kind_by_look(rgb, item):
+def _yellow_hue(rgb, mask):
+    """Median hue of the vivid yellow to orange pixels in a mask, or None if there are too few."""
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)[mask]
+    hue = hsv[(hsv[:, 1] > 80) & (hsv[:, 2] > 60) & (hsv[:, 0] >= 8) & (hsv[:, 0] <= 38), 0]
+    return float(np.median(hue)) if len(hue) > 20 else None
+
+
+def _caramel_hue_max(rgb, items):
+    """The hue up to which a patch is a caramel box in this picture."""
+    bags = [_yellow_hue(rgb, it.mask) for it in items if _kind_by_look(rgb, it) == ("bag", 0.8)]
+    bags = [h for h in bags if h is not None]
+    return float(np.median(bags)) - CARAMEL_HUE_BELOW_BAG if bags else CARAMEL_HUE_MAX
+
+
+def _kind_by_look(rgb, item, caramel_hue_max=CARAMEL_HUE_MAX):
     """(kind, score) from colour and size alone. The can is the only product with a green body or a red lid.
-    The bag and the caramel box are both yellow: a patch longer than the box can only be a bag, a short one is
-    a caramel box or a bag that is partly covered, so its score stays low."""
+    The caramel box is orange and the bag yellow, so the hue of the yellow-orange part tells them apart; a patch
+    longer than the box can only be a bag. A short yellow patch is most likely a part of a bag, but a side of the
+    box can look the same, so its score stays low."""
     if item.mask is None or not item.mask.any():
         return None, 0.0
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)[item.mask]
@@ -319,23 +342,75 @@ def _kind_by_look(rgb, item):
         return None, 0.0
     hue = vivid[:, 0]                                             # OpenCV hue: red 0 / 180, yellow 30, green 60
     green, red = ((hue >= 40) & (hue <= 90)).mean(), ((hue <= 6) | (hue >= 172)).mean()
+    blue = ((hue >= 91) & (hue <= 130)).mean()
+    if blue > 0.15:                                               # the bag's front also has green and red print, but only it has blue
+        return "bag", 0.8
     if green > 0.3 or red > 0.4:
         return "can", 0.85
     xy = item.points[:, :2] - item.points[:, :2].mean(0)
     length = 4.0 * np.sqrt(np.linalg.eigvalsh(np.cov(xy.T))[-1]) if len(xy) > 10 else 0.0   # ~ full length of the long side
     if length > 0.13:
         return "bag", 0.8
-    return ("caramel", 0.5) if length and length < 0.11 else ("bag", 0.5)
+    warm = _yellow_hue(rgb, item.mask)
+    if warm is not None and warm <= caramel_hue_max:
+        return "caramel", 0.85
+    return "bag", 0.5
+
+
+_BOX = re.compile(r'\[\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*"([a-z]+)"')
+
+
+def locate_items(rgb, max_items=10):
+    """[(kind, (u0, v0, u1, v1))] for the products the model sees in the picture, boxes in pixels of `rgb`;
+    [] without the LLM. The boxes are rough: they say which patches of the picture belong to one product,
+    not where its edges are, and the kind is a first reading (classify_items reads it again on the patch)."""
+    h, w = rgb.shape[:2]
+    text = ask_text([rgb], "The picture is from a robot's head camera looking down into a shopping basket. "
+                           f"Find the products you can see in the basket, the ones on top first, at most {max_items}. "
+                           f"Products: {PRODUCT_LOOKS}. "
+                           'Answer with one line of JSON and nothing else: {"items": [[x1, y1, x2, y2, "bag"], ...]}, '
+                           'one entry per product, the last element "can", "bag" or "caramel".',
+                    max_tokens=40 + 22 * max_items, timeout=max(TIMEOUT_S, LOCATE_TIMEOUT_S))
+    out, last = [], None
+    # read entry by entry, so that an answer cut off at the token limit still gives its complete entries
+    for x0, y0, x1, y1, label in _BOX.findall(text or ""):
+        kind = _kind(label)
+        # the model answers on a 0..1000 grid over the picture, whatever its size
+        u0, u1 = sorted((float(x0) * w / BOX_GRID, float(x1) * w / BOX_GRID))
+        v0, v1 = sorted((float(y0) * h / BOX_GRID, float(y1) * h / BOX_GRID))
+        box = (round(max(0.0, u0)), round(max(0.0, v0)), round(min(w - 1.0, u1)), round(min(h - 1.0, v1)))
+        # a model that has run out of products keeps writing the last box again, moved by a step: same size, same column or row
+        step = last is not None and abs((box[2] - box[0]) - (last[2] - last[0])) <= 3 and abs((box[3] - box[1]) - (last[3] - last[1])) <= 3 \
+            and (abs(box[0] - last[0]) <= 3 or abs(box[1] - last[1]) <= 3)
+        last = box
+        if step or kind is None or box[2] - box[0] < 8 or box[3] - box[1] < 8 or (box[2] - box[0]) * (box[3] - box[1]) > 0.5 * w * h:
+            continue
+        if any(_overlap(box, b) > 0.8 for _, b in out):          # the same product listed again
+            continue
+        out.append((kind, box))
+        if len(out) >= max_items:
+            break
+    return out
+
+
+def _overlap(a, b):
+    """Intersection over union of two boxes (u0, v0, u1, v1)."""
+    iw, ih = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    if iw <= 0 or ih <= 0:
+        return 0.0
+    inter = iw * ih
+    return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)
 
 
 def classify_items(rgb, items, batch=12):
     """[(kind, score)] for each item, in order. A score of 0.8 or more means the kind can be relied on.
 
-    Colour decides the can, and a long yellow patch is a bag; the LLM cannot overrule these (it misnames them
-    more often than the rule does). The LLM decides the short yellow patches, where the rule cannot tell a
-    caramel box from a bag that is partly covered: its answer counts as sure only where it agrees with the rule.
+    Colour decides the can and the orange caramel box, and a long yellow patch is a bag; the LLM cannot overrule
+    these (it misnames them more often than the rule does). The LLM decides the short yellow patches, where the
+    rule is not sure: its answer counts as sure only where it agrees with the rule.
     """
-    out = [_kind_by_look(rgb, it) for it in items]
+    limit = _caramel_hue_max(rgb, items)
+    out = [_kind_by_look(rgb, it, limit) for it in items]
     open_ = [i for i, (kind, score) in enumerate(out) if kind is not None and score < 0.8]
     if not vlm_ready():
         return out
