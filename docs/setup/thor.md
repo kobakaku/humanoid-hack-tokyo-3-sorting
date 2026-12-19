@@ -24,6 +24,7 @@ source .venv/bin/activate
 
 - Work inside this folder. Code comes from GitHub with `git pull` (Thor cannot push)
 - The port to the G1 is `enP2p1s0`. Pass it where a program asks (`-n`, `--iface`)
+- Product classifier (trained on Thor, kept out of git): for each of `can`, `bag`, `caramel`, put only that product in the basket and run `python code/real/s6_integration/record_products.py <kind>`. Then run `python code/real/s6_integration/product_classifier.py train records/products`. sort_loop's `classify_items` picks up `records/products/model.npz` at its next start
 
 ## 3. What is inside
 
