@@ -32,6 +32,7 @@ MAX_TILT = 0.95                                # approach at most this far from 
 TOWARDS_ROBOT = 0.25                           # the hand cannot come from beyond an item towards the robot more than this (cosine)
 BOX_MATCH, BOX_GOES_ON = 0.70, 0.35            # a caramel box: this much of its seen side fits, and at most this much of the surface goes on past its edges
 BOX_SCORE = 0.55                               # fit minus what speaks against it: real boxes get 0.67 and more, flat bits of bags 0.5 and less
+BOX_TOL = 0.008                                # depth agreement on the box surface (the real camera is noisier than the simulated one) [m]
 NEAR = 110                                     # points used per place looked at
 MAX_HITS = 0.09                                # share of the gripper points that may be inside the pile (loose items give way)
 ON_SHAPE = 0.006                               # a point this close to the fitted surface belongs to it [m]
@@ -253,7 +254,7 @@ def find_caramels(frame, basket, items, spacing=12):
     warm = inb[(inb[:, 1] > 110) & (inb[:, 2] > 60) & (inb[:, 0] >= 12) & (inb[:, 0] <= 34), 0]
     bag_hue = float(np.median(warm)) if len(warm) > 500 else 25.0
     hb = hsv.astype(np.int16)
-    boxlike = ((hb[..., 1] > 110) & (hb[..., 2] > 60) & (hb[..., 0] <= bag_hue - 4)) | ((hb[..., 1] < 60) & (hb[..., 2] > 150))
+    boxlike = ((hb[..., 1] > 110) & (hb[..., 2] > 60) & (hb[..., 0] >= 8) & (hb[..., 0] <= bag_hue - 4)) | ((hb[..., 1] < 60) & (hb[..., 2] > 150))
     boxlike = cv2.dilate(boxlike.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0   # orange front or white back, and next to it
     N = _normals(frame)
     grid = np.full(frame.depth.shape, -1)
@@ -324,7 +325,7 @@ def find_caramels(frame, basket, items, spacing=12):
     seen_in = ((gp > -8) & face).sum(1) / np.maximum(face.sum(1), 1)     # share of the facing side inside the picture
     face &= gp > -8
     count = np.maximum(face.sum(1), 1)
-    match, through = ((np.abs(gp) < 0.005) & face).sum(1) / count, ((gp > 0.008) & face).sum(1) / count
+    match, through = ((np.abs(gp) < BOX_TOL) & face).sum(1) / count, ((gp > BOX_TOL + 0.004) & face).sum(1) / count
     found = []
     for j in np.nonzero((match > BOX_MATCH) & (through < 0.15) & (seen_in > 0.9))[0]:
         R1, c1 = R[j], ct[j]
@@ -339,7 +340,7 @@ def find_caramels(frame, basket, items, spacing=12):
             q[:, a1], q[:, a2], q[:, k] = ring[:, 0] * (half[a1] + 0.008), ring[:, 1] * (half[a2] + 0.008), side * half[k]
             g = gap(q @ R1.T + c1)
             g = g[g > -8]                                   # outside the picture: unknown
-            go_on, total = go_on + int((np.abs(g) < 0.004).sum()), total + len(g)
+            go_on, total = go_on + int((np.abs(g) < BOX_TOL - 0.001).sum()), total + len(g)
         if total and go_on / total <= BOX_GOES_ON:
             found.append((match[j] - go_on / total - through[j], R1, c1))
     found.sort(key=lambda f: -f[0])
@@ -354,11 +355,12 @@ def find_caramels(frame, basket, items, spacing=12):
         on = np.abs(_sd_box((pts - c1) @ R1)) < 0.005
         h = hsv[pix[on, 0], pix[on, 1]]
         vivid = (h[:, 1] > 110) & (h[:, 2] > 60)
-        orange = float((vivid & (h[:, 0] <= bag_hue - 4)).mean()) if len(h) else 0.0
+        orange = float((vivid & (h[:, 0] >= 8) & (h[:, 0] <= bag_hue - 4)).mean()) if len(h) else 0.0     # not the red print
         yellow = float((vivid & (h[:, 0] >= bag_hue - 2) & (h[:, 0] <= bag_hue + 7)).mean()) if len(h) else 1.0
         white = float(((h[:, 1] < 60) & (h[:, 2] > 150)).mean()) if len(h) else 0.0
-        if not ((orange >= 0.25 and yellow <= 0.45) or (white >= 0.5 and score >= 0.65)):
-            continue
+        by_colour = any(it.kind == "caramel" and it.score >= 0.8 and it.mask is not None and (it.mask[pix[on, 0], pix[on, 1]]).mean() > 0.5 for it in items)
+        if not (by_colour or (orange >= 0.5 and yellow <= 0.3)):
+            continue                                        # white parts (the basket, labels) and yellow-orange bag print are not enough
         mask = np.zeros(frame.depth.shape, bool)
         mask[pix[on, 0], pix[on, 1]] = True
         out.append((mask, R1, c1, float(score)))

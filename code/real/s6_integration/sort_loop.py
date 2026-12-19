@@ -54,7 +54,7 @@ ORDER_TIME = 70.0         # no new order with less time than this left [s]
 PLACE_TIME = 25.0         # no place into a box with less time than this left: the item goes back into the basket [s]
 PER_ROW = 3               # boxes in one row on the table
 BOXES = 6                 # boxes on the table, numbered from 1
-BASKET_SIZE = geometry.BASKET_OPENING   # the event's shopping basket; None (--carton) for another container
+BASKET_SIZE = None        # find_basket tries the event's basket at its known size first, then a carton, then the outline
 MAX_OPENING = 0.55        # a basket opening longer than this is a wrong measurement [m]
 LOOK_SETTLE = 0.8         # stand still this long before a picture of the basket [s]
 USE_SAM = False           # outlines from SAM3 (set by --sam): bags came out in many small pieces on the real pile
@@ -920,7 +920,7 @@ def main():
     ap.add_argument("--basket-yaw", type=float, default=0.0, help="waist yaw that faces the basket, deg")
     ap.add_argument("--box-yaws", default="-30,-60,-90", help="waist yaws from which the boxes are looked at, deg")
     ap.add_argument("--record", default=None, help="keep every grasp as an episode under this folder (for training a policy)")
-    ap.add_argument("--carton", action="store_true", help="the items are in an open carton, not the event's shopping basket")
+    ap.add_argument("--basket-only", action="store_true", help="accept only the event's shopping basket at its known size (no carton, no outline)")
     ap.add_argument("--sam", action="store_true", help="outline the items with the SAM3 server on Thor")
     ap.add_argument("--no-walk", action="store_true", help="never move the feet (only what the waist and arm reach)")
     ap.add_argument("--minutes", type=float, default=5.0, help="time allowed (also with --orders); without --orders: follow the display this long")
@@ -950,8 +950,8 @@ def main():
         robot.can_walk = False
     global USE_SAM, BASKET_SIZE
     USE_SAM = a.sam
-    if a.carton:
-        BASKET_SIZE = None
+    if a.basket_only:
+        BASKET_SIZE = geometry.BASKET_OPENING
     if a.record:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "s3b_grasp_vla"))
         import robot_io
