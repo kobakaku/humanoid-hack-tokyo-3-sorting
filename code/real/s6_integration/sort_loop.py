@@ -22,6 +22,7 @@ import numpy as np
 import grasp as grasping
 import motion
 import perceive_geometry as geometry
+import perceive_sam as sam
 import perceive_vlm as vlm
 from kinematics import LEFT_ARM, Arm
 from robot_io import Robot, Stopped
@@ -48,6 +49,7 @@ TURN_ROOM = 0.10          # step back this far from the basket before the feet t
 STANCE_OK = 0.03          # close enough to the wanted place in front of a box [m]
 LOOK_LEANS = (0.0, 0.2, 0.35)   # trunk leans tried to get the box labels into the picture [rad]
 PER_ROW = 3               # boxes in one row on the table
+SAM_TIMEOUT = 5.0         # longest wait for the SAM3 server on Thor [s]
 MARKER_SIZE = 0.075       # side of the printed ArUco markers on the boxes (DICT_4X4_50, id = box number) [m]
 CARAMEL_GAP = (0.012, 0.055)   # a caramel box holds the fingers this far apart (22 mm thick, 45 mm wide), with slack [m]
 START_POSE = np.array([-1.35, 0.57, -0.55, 1.0, 0.57, 0.19, -1.51])   # arm forward and up (the replay starts here)
@@ -186,8 +188,12 @@ class Sorter:
         if basket is None:
             raise motion.Rejected("the basket is not in view")
         self.scene.basket = basket
-        locate_items = getattr(vlm, "locate_items", None)        # boxes around each product from the VLM, when one is set up
-        hints = locate_items(self._only_basket(frame, basket)) if locate and locate_items else []
+        hints = []
+        if locate:      # outlines from SAM3 on Thor first (fast, exact), else boxes from the VLM (slower), else shape alone
+            hints = sam.locate(roi=sam.roi_of(frame, basket), timeout=SAM_TIMEOUT)
+            if not hints:
+                locate_items = getattr(vlm, "locate_items", None)
+                hints = locate_items(self._only_basket(frame, basket)) if locate_items else []
         items = geometry.find_items(frame, basket, hints=hints or None)
         for it, (kind, score) in zip(items, vlm.classify_items(frame.rgb, items)):
             if kind is not None:
@@ -573,6 +579,28 @@ class Sorter:
             raise
         self._leave_table(go)
 
+    def stage_pick(self, kind, number, go):
+        """Second check on the robot: take one item, turn to its box and measure the boxes, plan the place without doing it,
+        turn back and let the item go over the basket. The hand never opens over the boxes."""
+        self.start(go)
+        payload = self.pick(kind, go)
+        if payload is None:
+            self.log("stage pick: nothing could be taken")
+            return False
+        ok = False
+        try:
+            box = self._measure_box(number, payload, go)
+            self.planner.place(box, self.waist, payload, flat=kind == "bag")
+            self.log(f"stage pick: box {number} measured at {np.round(box.center, 3)}; the place can be planned")
+            ok = True
+        except motion.Rejected as e:
+            self.log(f"stage pick: the place into box {number} cannot be done from here: {e}")
+        if abs(self.waist[1]) > 1e-3:
+            self.face(self.waist[0], go)
+        self.let_go(go, payload)
+        self.finish(go)
+        return ok
+
     def stage_carry(self, go, wait):
         """First check on the robot: measure the basket, raise the arm to the carry posture, wait, and take it back."""
         if abs(self.waist[0] - self.basket_yaw) < 0.05:
@@ -715,7 +743,9 @@ def main():
     ap.add_argument("--no-walk", action="store_true", help="never move the feet (only what the waist and arm reach)")
     ap.add_argument("--minutes", type=float, default=5.0, help="without --orders: follow the display for this long")
     ap.add_argument("--display-yaw", type=float, default=0.0, help="waist yaw that faces the display, deg")
-    ap.add_argument("--stage", choices=["all", "carry"], default="all", help="carry: only raise the arm to the carry posture, wait for Enter, and take it back")
+    ap.add_argument("--stage", choices=["all", "carry", "pick"], default="all",
+                    help="carry: only raise the arm to the carry posture, wait for Enter, and take it back; "
+                         "pick: take the first order's item, turn to its box and measure it, then let it go over the basket again")
     ap.add_argument("--iface", default="enP2p1s0")
     a = ap.parse_args()
     orders = []
@@ -746,6 +776,12 @@ def main():
         if a.stage == "carry":
             sorter.stage_carry(go, (lambda: input("in the carry posture. Enter takes the arm back. ")) if a.go and not a.replay else (lambda: None))
             print("carry stage done" + ("" if go else " (plan only: nothing was sent)"))
+            return
+        if a.stage == "pick":
+            if not orders:
+                sys.exit("--stage pick needs --orders, e.g. --orders can:3")
+            ok = sorter.stage_pick(*orders[0], go)
+            print("pick stage: " + ("the place could be planned" if ok else "see the log") + ("" if go else " (plan only: nothing was sent)"))
             return
         if orders:
             done = sorter.run(orders, go)

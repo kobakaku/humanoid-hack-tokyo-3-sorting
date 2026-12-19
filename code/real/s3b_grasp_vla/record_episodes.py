@@ -9,7 +9,9 @@ writes, so unitree_IL_lerobot's convert_unitree_json_to_lerobot.py (robot type U
 The converter takes every folder under <root> as a task, so only episodes to train on are kept there.
 
 One sample every 1/30 s: the head-camera picture, the measured arm and hand (state) and the targets sent last
-(action), as 7 left-arm angles, 7 right-arm angles and the hand angle [rad] of each side.
+(action), as 7 left-arm angles, 7 right-arm angles and the hand angle [rad] of each side. Samples in which
+nothing moves (the program is measuring or waiting) are left out after the first 0.4 s. The waist is not among
+the 16 numbers a policy gets; where it stood and how far it moved is noted with each episode.
 
   rec = Recorder(robot, "records")          # robot: anything with the calls of robot_io.Robot
   rec.start("bag")                          # before the arm leaves for the item
@@ -32,6 +34,9 @@ import numpy as np
 
 FPS = 30
 MIN_FRAMES = 15                  # shorter than this is not an episode
+IDLE = 0.4                       # a standstill is recorded for this long, then left out until something moves [s]
+STILL = 0.003                    # an arm joint or a target that changed less than this between samples did not move [rad]
+STILL_HAND = 0.03                # the same for the measured hand angle, which is noisier [rad]
 LEFT_ARM, RIGHT_ARM, WAIST = slice(15, 22), slice(22, 29), slice(12, 15)
 GOALS = {"can": "pick up the can", "bag": "pick up the bag of chips", "caramel": "pick up the caramel box"}
 
@@ -102,7 +107,10 @@ class Recorder:
         (self._dir / "colors").mkdir(parents=True, exist_ok=True)
         self._goal, self._note = GOALS.get(kind, f"pick up the {kind}"), dict(note, kind=kind)
         self._rows, self._clock, self._due = [], 0.0, 0.0
-        self._right = np.asarray(self.robot.q(), float)[RIGHT_ARM].copy()    # the right arm is held where it is
+        self._pose, self._moved, self._still = None, 0.0, 0
+        q = np.asarray(self.robot.q(), float)
+        self._right = q[RIGHT_ARM].copy()                  # the right arm is held where it is
+        self._note["waist_start"] = [round(float(v), 3) for v in q[WAIST]]   # the policy does not see the waist
         if self.threaded:
             self._run = True
             self._thread = threading.Thread(target=self._loop, daemon=True)
@@ -120,7 +128,6 @@ class Recorder:
             due = max(due, time.monotonic() - 1.0 / FPS)   # after a stall, go on from now instead of catching up
 
     def _sample(self):
-        picture = self.grab()
         q = np.asarray(self.robot.q(), float)
         with self._lock:
             target = self._target
@@ -131,6 +138,17 @@ class Recorder:
         if seen is None:                                   # nothing known about the hand yet
             return
         sent = seen if sent is None else sent
+        # while the program measures, plans or waits for an answer the arm stands still: those samples would teach
+        # a policy to do nothing, so only the first moments of a standstill are kept
+        now = time.monotonic() if self.threaded else self._clock
+        pose = np.concatenate([q[LEFT_ARM], [seen], q7, [sent]])
+        if self._pose is None or np.abs(pose - self._pose)[[*range(7), *range(8, 16)]].max() > STILL or abs(pose[7] - self._pose[7]) > STILL_HAND:
+            self._moved = now
+        self._pose = pose
+        if now - self._moved > IDLE:
+            self._still += 1
+            return
+        picture = self.grab()
         i = len(self._rows)
         name = f"colors/{i:06d}_color_0.jpg"
         if isinstance(picture, (bytes, bytearray, memoryview)):
@@ -158,7 +176,9 @@ class Recorder:
             shutil.rmtree(folder, ignore_errors=True)
             return None
         shape = cv2.imread(str(folder / rows[0]["colors"]["color_0"])).shape
-        note = dict(self._note, success=bool(success), why=why, frames=len(rows), seconds=round(len(rows) / FPS, 1))
+        waist = np.array([r["states"]["body"]["qpos"] for r in rows])
+        note = dict(self._note, success=bool(success), why=why, frames=len(rows), seconds=round(len(rows) / FPS, 1),
+                    still_frames_left_out=self._still, waist_moved=round(float(np.abs(waist - waist[0]).max()), 3))
         data = {"info": {"version": "1.0.0", "date": time.strftime("%Y-%m-%d"), "author": "autonomous pick",
                          "image": {"width": shape[1], "height": shape[0], "fps": FPS},
                          "depth": {"width": shape[1], "height": shape[0], "fps": FPS},
