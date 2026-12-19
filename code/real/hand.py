@@ -10,11 +10,21 @@ moves it between 0.5 and 5.5 rad.
   python code/real/hand.py --to 2.0 --side left --iface enP2p1s0
 """
 import argparse
+import math
+import sys
 import time
+from pathlib import Path
 
-from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelPublisher, ChannelSubscriber
+from unitree_sdk2py.core.channel import (
+    ChannelFactoryInitialize,
+    ChannelPublisher,
+    ChannelSubscriber,
+)
 from unitree_sdk2py.idl.default import unitree_go_msg_dds__MotorCmd_
 from unitree_sdk2py.idl.unitree_go.msg.dds_ import MotorCmds_, MotorStates_
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from real.hand_feedback import HandFeedback
 
 Q_MIN, Q_MAX = 0.0, 5.4
 KP, KD = 5.0, 0.05   # same as Unitree's dex1_1_service/test and xr_teleoperate
@@ -27,19 +37,27 @@ def main():
     ap.add_argument("--iface", default="enP2p1s0")
     ap.add_argument("--seconds", type=float, default=4.0, help="how long to keep sending the target")
     a = ap.parse_args()
+    if a.to is not None and not math.isfinite(a.to):
+        ap.error("--to must be finite")
+    if not math.isfinite(a.seconds) or a.seconds <= 0:
+        ap.error("--seconds must be finite and positive")
     try:
         ChannelFactoryInitialize(0, a.iface)
-    except Exception:
-        print(f"cannot open {a.iface}. Is the LAN cable to the G1 plugged in? (`ip -br link` shows the ports)")
-        return
-    state = []
+    except Exception as exc:
+        raise SystemExit(f"Cannot open {a.iface}. Check the G1 LAN connection: {exc}") from exc
+    feedback = HandFeedback()
     sub = ChannelSubscriber(f"rt/dex1/{a.side}/state", MotorStates_)
-    sub.Init(lambda m: state.append(m.states[0].q), 10)
+    sub.Init(feedback.update, 1)
+
+    def current(stream=None):
+        sample, problem = feedback.read(stream)
+        if sample is None:
+            raise SystemExit(f"rt/dex1/{a.side}/state: {problem}")
+        return sample
+
     time.sleep(1.0)
-    if not state:
-        print(f"no rt/dex1/{a.side}/state. Is the hand server running with this side's port?")
-        return
-    print(f"{a.side} hand now {state[-1]:.2f} rad")
+    sample = current()
+    print(f"{a.side} hand now {sample.q:.2f} rad, sample {sample.sequence}, rejected {sample.lost}")
     if a.to is None:
         return
     q = min(max(a.to, Q_MIN), Q_MAX)
@@ -49,14 +67,15 @@ def main():
     msg.cmds = [unitree_go_msg_dds__MotorCmd_()]
     c = msg.cmds[0]
     c.mode, c.q, c.dq, c.tau, c.kp, c.kd = 1, q, 0.0, 0.0, KP, KD   # mode 1 as in Unitree's test_gripper2.cpp
-    t0 = time.time()
+    t0 = time.monotonic()
     try:
-        while time.time() - t0 < a.seconds:
+        while time.monotonic() - t0 < a.seconds:
+            current(sample.stream)
             pub.Write(msg)
             time.sleep(0.02)
     except KeyboardInterrupt:
         pass
-    print(f"{a.side} hand target {q:.2f} rad, now {state[-1]:.2f} rad")
+    print(f"{a.side} hand target {q:.2f} rad, now {current(sample.stream).q:.2f} rad")
 
 
 if __name__ == "__main__":

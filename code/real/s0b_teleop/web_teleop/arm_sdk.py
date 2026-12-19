@@ -4,17 +4,30 @@ Unitree's balance controller keeps running; motor_cmd[29].q is the weight betwee
 command (0) and this one (1). The weight ramps 0 -> 1 on engage and 1 -> 0 on release.
 motor_cmd 15-28 carry the arm joints, 12-14 hold the waist where it was at engage.
 The Dex1-1 gets its target on rt/dex1/<side>/cmd as code/real/hand.py sends it, only while engaged or ramping;
-from release on, the last target is kept until sending stops.
+from release on, the last target is kept until sending stops. A hand feedback fault
+blocks further hand commands until a fresh engage; the arm ramp stays independent.
 """
+import sys
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
-from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelPublisher, ChannelSubscriber
-from unitree_sdk2py.idl.default import unitree_go_msg_dds__MotorCmd_, unitree_hg_msg_dds__LowCmd_
+from unitree_sdk2py.core.channel import (
+    ChannelFactoryInitialize,
+    ChannelPublisher,
+    ChannelSubscriber,
+)
+from unitree_sdk2py.idl.default import (
+    unitree_go_msg_dds__MotorCmd_,
+    unitree_hg_msg_dds__LowCmd_,
+)
 from unitree_sdk2py.idl.unitree_go.msg.dds_ import MotorCmds_, MotorStates_
 from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 from unitree_sdk2py.utils.crc import CRC
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from real.hand_feedback import HandFeedback
 
 ARM_IDS = list(range(15, 29))
 WAIST_IDS = [12, 13, 14]
@@ -46,11 +59,13 @@ class ArmSdkSender:
         self.subscriber = ChannelSubscriber("rt/lowstate", LowState_)
         self.subscriber.Init(self._on_state, 10)
         self.hand_side = hand_side
-        self._hand_state = None
+        self.hand_feedback = HandFeedback()
+        self.hand_blocked = False
+        self.hand_stream = None
         self.hand_publisher = ChannelPublisher(f"rt/dex1/{hand_side}/cmd", MotorCmds_)
         self.hand_publisher.Init()
         self.hand_subscriber = ChannelSubscriber(f"rt/dex1/{hand_side}/state", MotorStates_)
-        self.hand_subscriber.Init(self._on_hand_state, 10)
+        self.hand_subscriber.Init(self.hand_feedback.update, 1)
         self.hand_msg = MotorCmds_()
         self.hand_msg.cmds = [unitree_go_msg_dds__MotorCmd_()]
         c = self.hand_msg.cmds[0]
@@ -80,14 +95,10 @@ class ArmSdkSender:
         with self._lock:
             self._state_msg = msg
 
-    def _on_hand_state(self, msg):
-        with self._lock:
-            self._hand_state = float(msg.states[0].q)
-
     def measured_hand(self):
-        """Dex1-1 angle from rt/dex1/<side>/state, or None if it has not arrived."""
-        with self._lock:
-            return self._hand_state
+        """Return None if the hand has no verified, current motor reply."""
+        sample, _ = self.hand_feedback.read()
+        return sample.q if sample else None
 
     def has_state(self):
         with self._lock:
@@ -118,6 +129,10 @@ class ArmSdkSender:
         with self._lock:
             self.msg.mode_machine = self._state_msg.mode_machine
         self.waist_hold = waist
+        self.hand_hold = None
+        sample, _ = self.hand_feedback.read()
+        self.hand_blocked = sample is None
+        self.hand_stream = sample.stream if sample else None
         self._start_ramp(RAMP_UP)
         return True
 
@@ -144,7 +159,11 @@ class ArmSdkSender:
         """
         if self.mode == IDLE:
             return None
-        if self.mode in (RAMP_UP, ENGAGED) and hand_q is not None:
+        # Do not replay an old target when feedback returns after a dropout.
+        if self.hand_feedback.read(self.hand_stream)[0] is None:
+            self.hand_blocked = True
+            self.hand_hold = None
+        if not self.hand_blocked and self.mode in (RAMP_UP, ENGAGED) and hand_q is not None:
             self.hand_hold = float(np.clip(hand_q, HAND_MIN, HAND_MAX))
         rate = 1.0 / self.ramp_time
         t = time.monotonic() - self._ramp_t0

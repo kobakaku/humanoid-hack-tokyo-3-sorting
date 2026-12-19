@@ -23,7 +23,6 @@ os.environ.setdefault("MUJOCO_GL", "egl")
 import numpy as np
 import pinocchio as pin
 import viser
-
 from arm_ik import ArmTeleop, pose_matrix, pose_wxyz
 from g1_scene import GRIPPER_MAX_RAD, HEAD_IMAGE_SIZE, SURROUNDINGS, G1Scene
 
@@ -60,10 +59,12 @@ class WebTeleop:
 
         self.recorder = None
         if record:
-            from teleop.utils.episode_writer import EpisodeWriter  # on sys.path via ArmTeleop
+            from teleop.utils.episode_writer import (
+                EpisodeWriter,  # on sys.path via ArmTeleop
+            )
             w, h = HEAD_IMAGE_SIZE
             self.recorder = EpisodeWriter(task_dir=os.path.join(task_dir, task_name), task_goal=task_goal,
-                                          frequency=int(round(hz)), image_size=[w, h], rerun_log=False)
+                                          frequency=round(hz), image_size=[w, h], rerun_log=False)
 
         self.server = viser.ViserServer(host=host, port=port)
         self._build_scene()
@@ -244,8 +245,7 @@ class WebTeleop:
                 if measured is not None:
                     q_state = measured
                 hand = self.sender.measured_hand()
-                if hand is not None:
-                    grip_state = hand
+                grip_state = hand
                 if self.sender.mode == "idle":
                     if measured is not None:
                         self.teleop.reset(measured)
@@ -255,12 +255,14 @@ class WebTeleop:
                 else:
                     q = self.teleop.q.copy()
                 weight = self.sender.update(q, grip)
+                if self.sender.hand_blocked and self.sender.busy():
+                    grip_state = None
                 if self.sender.mode == "idle" and hand is not None:
                     grip = hand  # not sending: show the hand where it is
             self.scene.set_arm(q)
             self.scene.set_gripper(*((grip, 0.0) if self.hand_side == "right" else (0.0, grip)))
             self.scene.forward()
-            if self.recording:
+            if self.recording and grip_state is not None:
                 self._record(q_state, q, grip_state, grip)
             self.history.append((time.monotonic(), mode, weight, q.copy(), self.teleop.last_ik_q.copy(), self.teleop.last_ik_ms))
         self._update_bodies()
@@ -288,7 +290,9 @@ class WebTeleop:
             if not self.sender.has_state():
                 lines.append("no rt/lowstate")
             hand = self.sender.measured_hand()
-            lines.append(f"Dex1-1 ({self.hand_side}): " + ("no state" if hand is None else f"{hand:.2f} rad"))
+            lines.append(f"Dex1-1 ({self.hand_side}): " + ("no verified state" if hand is None else f"{hand:.2f} rad"))
+            if self.sender.hand_blocked and self.sender.busy():
+                lines.append("Hand commands blocked; release and re-engage after checking the hand")
         if self.recorder is not None:
             lines.append("recording" if self.recording else "not recording")
         return "  \n".join(lines)

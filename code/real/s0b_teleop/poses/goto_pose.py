@@ -22,7 +22,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "web_teleop"))
-from arm_sdk import ARM_IDS, ArmSdkSender  # noqa: E402
+from arm_sdk import ARM_IDS, ArmSdkSender
 
 LEFT = slice(0, 7)    # motor 15-21 inside ARM_IDS (15-28)
 RIGHT = slice(7, 14)  # motor 22-28
@@ -40,7 +40,7 @@ def main():
     args = p.parse_args()
 
     path = Path(args.pose) if args.pose.endswith(".json") else HERE / "saved" / f"{args.pose}.json"
-    pose = json.load(open(path))
+    pose = json.loads(path.read_text())
     target_all = np.array([pose["q"][i] for i in ARM_IDS])
 
     s = ArmSdkSender(iface=args.iface, ramp_time=2.0, hand_side="left")
@@ -54,7 +54,8 @@ def main():
     if args.arms in ("right", "both"):
         target[RIGHT] = target_all[RIGHT]
     hand_target = None if args.no_hand else pose.get("dex1_left_q")
-    hand_now = s.measured_hand()
+    sample, problem = s.hand_feedback.read()
+    hand_now = sample.q if sample else None
 
     dist = np.abs(target - start)
     duration = max(float(dist.max()) / args.speed, 0.5)
@@ -67,6 +68,10 @@ def main():
     print(f"Dex1-1 left: now {hand_now}, target {hand_target}")
     if args.dry_run:
         return
+    if hand_target is not None and hand_now is None:
+        sys.exit(f"Cannot start hand motion: {problem}. Use --no-hand for arms only.")
+    if hand_target is not None and not np.isfinite(hand_target):
+        sys.exit("Non-finite hand target")
 
     period = 1.0 / args.hz
     last = {"q": start, "h": hand_now}
@@ -74,12 +79,17 @@ def main():
     def send(q, h):
         last["q"], last["h"] = q, h
         s.update(q, h)
+        if hand_target is not None and s.hand_blocked:
+            sys.exit("Hand feedback lost; aborting pose and ramping down.")
 
     try:
-        s.engage()
+        if not s.engage():
+            sys.exit("No arm state at engage")
+        if hand_target is not None and s.hand_stream != sample.stream:
+            sys.exit("Hand feedback changed before engage")
         # ramp up holding the current pose: no motion while the weight rises
         while s.mode != "engaged":
-            send(start, hand_now)
+            send(start, hand_now if hand_target is not None else None)
             time.sleep(period)
         print("engaged; moving")
         t0 = time.monotonic()

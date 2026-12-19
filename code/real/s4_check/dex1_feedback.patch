@@ -1,0 +1,76 @@
+--- a/main.cpp
++++ b/main.cpp
+@@ -3,4 +3,6 @@
+ #include <cstdlib>
+ #include <chrono>
++#include <cmath>
++#include <cstdint>
+ #include <algorithm>
+ #include <unitree/idl/go2/MotorCmds_.hpp>
+@@ -50,4 +52,10 @@
+ }
+
++// Never use the previous exchange's decode flag on a short read.
++static bool validReply(const MotorData& reply, int id) {
++    return reply.correct && reply.motor_id == id && std::isfinite(reply.q) &&
++           std::isfinite(reply.dq) && std::isfinite(reply.tau);
++}
++
+ // Motor control unit, handles dds command subscription, state publishing, and serial communication
+ class MotorUnit {
+@@ -96,5 +104,5 @@
+             } else {
+                 const auto now_ = std::chrono::steady_clock::now();
+-                if (!q_lim_ready_) { q_lim_ = state_.q / gear_ratio_; q_lim_t_ = now_; q_lim_ready_ = true; }
++                if (!q_lim_ready_) { q_lim_ = last_q_; q_lim_t_ = now_; q_lim_ready_ = true; }
+                 float dt_ = std::chrono::duration<float>(now_ - q_lim_t_).count();
+                 q_lim_t_ = now_;
+@@ -108,18 +116,26 @@
+         }
+
+-        const bool ok = serial_->sendRecv(&cmd_, &state_);
+-        if (!ok && (++fail_count_ % 500) == 1)
+-            spdlog::warn("[id {}] sendRecv failed (count {}), last q {:.4f}", id_, fail_count_, state_.q / gear_ratio_);
+-        if (ok) state_ok_ = true;
+-        if (ok && state_.merror != last_merror_) {
++        state_.correct = false;
++        if (!serial_->sendRecv(&cmd_, &state_) || !validReply(state_, id_)) {
++            if ((++fail_count_ % 500) == 1)
++                spdlog::warn("[id {}] invalid or missing reply (count {})", id_, fail_count_);
++            // No retries or synthetic samples. Wait for the next scheduled exchange.
++            return;
++        }
++        state_ok_ = true;
++        last_q_ = state_.q / gear_ratio_;
++        if (++sample_ == 0) ++sample_;  // Zero identifies an unpatched publisher.
++        if (state_.merror != last_merror_) {
+             spdlog::warn("[id {}] MError 0x{:x} -> 0x{:x}, q {:.4f}, temp {}, cmd q {:.4f} kp {:.3f} timeout {}", id_, last_merror_, state_.merror, state_.q / gear_ratio_, state_.temp, cmd_.q / gear_ratio_, cmd_.kp, cmd_.timeout);
+             last_merror_ = state_.merror;
+         }
+         if (pub_->trylock()) {
+-            pub_->msg_.states()[0].q() = state_.q / gear_ratio_;
++            pub_->msg_.states()[0].q() = last_q_;
+             pub_->msg_.states()[0].dq() = state_.dq / gear_ratio_;
+             pub_->msg_.states()[0].tau_est() = state_.tau * gear_ratio_;
+             pub_->msg_.states()[0].temperature() = static_cast<uint8_t>(std::clamp(state_.temp, 0, 255));
+             pub_->msg_.states()[0].reserve()[0] = static_cast<uint32_t>(state_.merror);
++            pub_->msg_.states()[0].lost() = fail_count_;
++            pub_->msg_.states()[0].reserve()[1] = sample_;
+             pub_->unlockAndPublish();
+         }
+@@ -133,5 +149,7 @@
+     MotorData state_;
+     int last_merror_ = 0;
+-    unsigned long fail_count_ = 0;
++    uint32_t sample_ = 0;
++    uint32_t fail_count_ = 0;
++    float last_q_ = 0.0f;
+     // LIMIT: rate limit of the commanded q [output rad/s]. Default 2.0 (one full-stroke round trip >= ~5 s). Raise it only at build time:
+     // G1TC_DEX1_MAX_DQ=5.5 bash build.sh  (see README.md). Client speed tiers above this value are clamped to it.
+@@ -243,5 +261,5 @@
+                 data.motorType = cmd.motorType;
+                 usleep(200);
+-                if (serial->sendRecv(&cmd, &data)) {
++                if (serial->sendRecv(&cmd, &data) && validReply(data, id)) {
+                     motors_[(int)slot] = { serial, port, nullptr, id };
+                     break;
