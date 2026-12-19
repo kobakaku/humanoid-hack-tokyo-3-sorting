@@ -21,6 +21,7 @@ PAYLOAD_MARGIN = -0.010   # what the hand holds may brush a wall this deep: a ha
 STEP = 0.03               # largest joint change between two samples of a path [rad]
 LINE_STEP = 0.01          # sample spacing of straight tool moves [m]
 MAX_JUMP = 0.35           # largest joint change between two samples of a straight move: more means another IK branch
+SETTLE = 0.6              # wait before reaching down between things [s]
 PRE_BACK = 0.10           # the tool stops this far before the grasp, along the approach [m]
 OVER_RIM = 0.06           # the lowest point of the hand and of what it holds passes this far above rims [m]
 AIM_AZIMUTH = 0.35        # the waist is turned so the target sits this far to the left of the torso's forward [rad]
@@ -342,7 +343,9 @@ class Planner:
         if np.abs(waist - waist_now).max() > 1e-3:
             segs.append(self.turn(self.carry, waist_now, waist, HAND_OPEN, name="turn to basket"))
         q_pre = self.solve(T_pre, waist, self.carry, "pre-grasp")
-        segs.append(self.joints(self.carry, q_pre, waist, hand, name="approach"))
+        approach = self.joints(self.carry, q_pre, waist, hand, name="approach")
+        approach.pause = SETTLE                    # the body sways after the arm swings out: let it settle before going down
+        segs.append(approach)
         down = self.line(q_pre, T_pre, T, waist, hand, name="reach", skip=("basket_floor",))
         segs.append(down)
         q_at = down.q7[-1]

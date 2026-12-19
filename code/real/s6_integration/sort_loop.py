@@ -49,6 +49,8 @@ TURN_ROOM = 0.10          # step back this far from the basket before the feet t
 STANCE_OK = 0.03          # close enough to the wanted place in front of a box [m]
 LOOK_LEANS = (0.0, 0.2, 0.35)   # trunk leans tried to get the box labels into the picture [rad]
 PER_ROW = 3               # boxes in one row on the table
+LOOK_SETTLE = 0.8         # stand still this long before a picture of the basket [s]
+USE_SAM = False           # outlines from SAM3 (set by --sam): bags came out in many small pieces on the real pile
 SAM_TIMEOUT = 5.0         # longest wait for the SAM3 server on Thor [s]
 MARKER_SIZE = 0.075       # side of the printed ArUco markers on the boxes (DICT_4X4_50, id = box number) [m]
 CARAMEL_GAP = (0.012, 0.055)   # a caramel box holds the fingers this far apart (22 mm thick, 45 mm wide), with slack [m]
@@ -182,6 +184,8 @@ class Sorter:
         if self.scene.basket is not None:                           # it may have moved in the base frame: the feet stepped
             self.basket_yaw = float(np.clip(np.arctan2(*self.scene.basket.center[::-1]), -WAIST_COVERS, WAIST_COVERS))
         self.face(self.basket_yaw, go, name="turn to basket")
+        if go:
+            self.robot.hold(LOOK_SETTLE, self.q7, self.waist, self.hand)   # a picture taken while the body still sways is off
         frame = self.robot.frame()
         self._stance(frame)
         basket = geometry.find_basket(frame, previous=self.scene.basket)
@@ -190,7 +194,7 @@ class Sorter:
         self.scene.basket = basket
         hints = []
         if locate:      # outlines from SAM3 on Thor first (fast, exact), else boxes from the VLM (slower), else shape alone
-            hints = sam.locate(roi=sam.roi_of(frame, basket), timeout=SAM_TIMEOUT)
+            hints = sam.locate(roi=sam.roi_of(frame, basket), timeout=SAM_TIMEOUT) if USE_SAM else []
             if not hints:
                 locate_items = getattr(vlm, "locate_items", None)
                 hints = locate_items(self._only_basket(frame, basket)) if locate_items else []
@@ -740,6 +744,7 @@ def main():
     ap.add_argument("--basket-yaw", type=float, default=0.0, help="waist yaw that faces the basket, deg")
     ap.add_argument("--box-yaws", default="-30,-60,-90", help="waist yaws from which the boxes are looked at, deg")
     ap.add_argument("--record", default=None, help="keep every grasp as an episode under this folder (for training a policy)")
+    ap.add_argument("--sam", action="store_true", help="outline the items with the SAM3 server on Thor")
     ap.add_argument("--no-walk", action="store_true", help="never move the feet (only what the waist and arm reach)")
     ap.add_argument("--minutes", type=float, default=5.0, help="without --orders: follow the display for this long")
     ap.add_argument("--display-yaw", type=float, default=0.0, help="waist yaw that faces the display, deg")
@@ -765,6 +770,8 @@ def main():
     go = a.go or bool(a.replay)
     if a.no_walk:
         robot.can_walk = False
+    global USE_SAM
+    USE_SAM = a.sam
     if a.record:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "s3b_grasp_vla"))
         import robot_io

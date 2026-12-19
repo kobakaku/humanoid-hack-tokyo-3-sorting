@@ -42,6 +42,7 @@ class Stopped(Exception):
 class Robot:
     arm = None              # kinematics.Arm, set by the subclass
     can_walk = False        # True if walk() moves the feet
+    arm_speed = ARM_SPEED   # average arm joint speed used by follow() [rad/s]
 
     def follow(self, segments, log=print):
         """Play the segments. Raises Stopped if the robot does not follow or the plan does not start where the robot is."""
@@ -55,7 +56,7 @@ class Robot:
             pts = np.concatenate([seg.q7, seg.waist], 1)
             if len(pts) > 1:
                 d = np.abs(np.diff(pts, axis=0))
-                t = np.maximum.reduce([d[:, :7].max(1) / ARM_SPEED, d[:, 7] / YAW_SPEED, d[:, 8] / PITCH_SPEED])
+                t = np.maximum.reduce([d[:, :7].max(1) / self.arm_speed, d[:, 7] / YAW_SPEED, d[:, 8] / PITCH_SPEED])
                 cum = np.concatenate([[0.0], np.cumsum(t)])
                 n = max(2, int(np.ceil(cum[-1] * 1.5 / dt)))            # 1.5: room for the slow start and end
                 s = np.linspace(0.0, 1.0, n)
@@ -87,6 +88,7 @@ class Robot:
 
 
 class RealG1(Robot):
+    arm_speed = 0.35        # slower than in simulation: a fast arm swing makes the balance control sway the body
     def __init__(self, arm, iface="enP2p1s0", camera_host="192.168.123.164"):
         here = Path(__file__).resolve()
         sys.path.insert(0, str(here.parents[1] / "s0b_teleop" / "web_teleop"))
