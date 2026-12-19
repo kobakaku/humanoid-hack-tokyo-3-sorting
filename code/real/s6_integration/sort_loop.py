@@ -187,7 +187,18 @@ class Sorter:
         if go:
             self.robot.hold(LOOK_SETTLE, self.q7, self.waist, self.hand)   # a picture taken while the body still sways is off
         frame = self.robot.frame()
-        self._stance(frame)
+        for _ in range(3):          # the body may still sway: wait and look again before giving up
+            try:
+                self._stance(frame)
+                break
+            except motion.Rejected as e:
+                self.log(f"  {e}: waiting")
+                if not go:
+                    raise
+                self.robot.hold(1.0, self.q7, self.waist, self.hand)
+                frame = self.robot.frame()
+        else:
+            self._stance(frame)
         basket = geometry.find_basket(frame, previous=self.scene.basket)
         if basket is None:
             raise motion.Rejected("the basket is not in view")
@@ -795,7 +806,7 @@ def main():
             print(f"{done} of {len(orders)} orders done" + ("" if go else " (plan only: nothing was sent)"))
         else:
             print(f"{sorter.run_display(go, 60 * a.minutes, np.radians(a.display_yaw))} orders done")
-    except Stopped as e:
+    except (Stopped, motion.Rejected) as e:
         print(f"stopped: {e}")
         wait_for_person(a)
     except KeyboardInterrupt:
