@@ -33,7 +33,8 @@ HAND_OPEN, HAND_CLOSED = 1.0, 0.0
 VIA = ([0.2, 1.2, 0.0, 1.4, 0.0, 0.0, 0.0], [0.2, 1.2, 0.0, -0.9, 0.0, 0.0, 0.0], [0.2, 0.25, 0.0, -0.9, 0.0, 0.0, 0.0],
        [-1.35, 0.57, -0.55, 1.0, 0.57, 0.19, -1.51])
 # Carry posture: the tool in the torso frame (waist at 0), high enough to pass over the box flaps.
-CARRY_TCP = np.array([0.29, 0.21, 0.42])
+CARRY_TCP = np.array([0.30, 0.21, 0.30])          # empty hand over the basket: low, so the body sways less
+CARRY_HIGH_TCP = np.array([0.29, 0.21, 0.42])     # with an item: high enough to pass over the box flaps
 CARRY_APPROACH = np.array([0.8, 0.0, -0.6])
 
 # (link, point in the link frame, radius)
@@ -177,7 +178,8 @@ class Planner:
         self.body_world = [c for c in world if c.name in ("trunk", "legs")]
         self.scene_world = [c for c in world if c.name not in ("trunk", "legs")]
         self.q = np.asarray(q29, float).copy()
-        self.carry = self._carry_pose()
+        self.carry = self._carry_pose(CARRY_TCP)
+        self.carry_high = self._carry_pose(CARRY_HIGH_TCP)
 
     def _full(self, q7, waist):
         q = self.q.copy()
@@ -185,13 +187,13 @@ class Planner:
         q[12], q[14] = waist[0], waist[1]
         return q
 
-    def _carry_pose(self):
+    def _carry_pose(self, tcp):
         """Arm angles of the carry posture (the same in the torso frame for every waist angle)."""
         q = self.q.copy()
         q[12:15] = 0.0
         seed = np.array([-1.35, 0.57, -0.55, 1.0, 0.57, 0.19, -1.51])
         q[LEFT_ARM] = seed
-        q7, ok, err = self.arm.ik(tool_pose(CARRY_TCP, CARRY_APPROACH), q, free_roll=True, rest=seed)
+        q7, ok, err = self.arm.ik(tool_pose(tcp, CARRY_APPROACH), q, free_roll=True, rest=seed)
         if not ok:
             raise Rejected(f"carry posture not reachable (error {err})")
         return q7
@@ -359,7 +361,7 @@ class Planner:
             T_up[2, 3] = z
             try:
                 up = self.line(q_at, T, T_up, waist, HAND_CLOSED, name="lift")   # the item is not counted until it is clear of the pile
-                back = self.joints(up.q7[-1], self.carry, waist, HAND_CLOSED, payload, name="to carry (loaded)")
+                back = self.joints(up.q7[-1], self.carry_high, waist, HAND_CLOSED, payload, name="to carry (loaded)")
                 return segs + [up, back], waist
             except Rejected as e:
                 last = e
@@ -384,7 +386,7 @@ class Planner:
         length = payload[0] if payload else 0.05
         waist = np.array([self.aim(box.center), lean])
         upright = np.array([waist[0], 0.0])               # turn upright: leaning, what hangs from the hand would sweep the near boxes
-        segs = [self.turn(self.carry, waist_now, upright, HAND_CLOSED, payload, name="turn to box")]
+        segs = [self.turn(self.carry_high, waist_now, upright, HAND_CLOSED, payload, name="turn to box")]
         if payload:   # a bag is wider than the box and folds as it goes in: over the box it counts as no wider than the opening
             payload = (payload[0], min(payload[1], max(0.02, min(box.size) / 2 - 0.035)))
         heading = waist[0] + AIM_AZIMUTH
@@ -407,8 +409,8 @@ class Planner:
                     T_low[2, 3] = max(box.rim_z + drop + min(reach, 0.10), box.rim_z + 0.02)
                     free = closing is None
                     try:
-                        q_over = self.solve(T_over, waist, self.carry, "over the box", free_roll=free)
-                        move = self.together(self.carry, upright, q_over, waist, HAND_CLOSED, payload, name="over the box")
+                        q_over = self.solve(T_over, waist, self.carry_high, "over the box", free_roll=free)
+                        move = self.together(self.carry_high, upright, q_over, waist, HAND_CLOSED, payload, name="over the box")
                         low = self.line(q_over, T_over, T_low, waist, HAND_CLOSED, payload, name="lower", free_roll=free)
                         found = (q_over, move, low)
                         break

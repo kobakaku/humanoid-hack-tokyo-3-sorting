@@ -28,8 +28,12 @@ PITCH_SPEED = 0.15          # waist pitch [rad/s]
 ARM_LAG = 0.35              # stop if an arm joint is this far from its command [rad]
 WAIST_LAG = 0.20            # ... or a waist joint [rad]
 LAG_TIME = 0.4              # for this long [s]
+HAND_OPEN_RAD = 5.4          # Dex1-1 target for letting go: fully open [rad]
+HAND_OPEN_KP = 12.0          # stronger than the 5.0 used while holding: the fingers must come off a gripped item
+HAND_SQUEEZE = 0.6           # once the fingers stop on an item, the target stays this far inside it [rad]
 HAND_RAD = 5.0              # Dex1-1 angle sent for "open" [rad]; 0 is closed
 HAND_GAP_PER_RAD = 0.090 / 5.4   # pad distance per radian of the Dex1-1 [m/rad]
+OPENED_GAP = 0.060           # after letting go the pads must be at least this far apart [m]
 RELEASE_WAIT = 1.5          # hold still this long after opening the hand to let go [s]
 WALK_SPEED = 0.12           # walking speed used for repositioning [m/s]
 TURN_SPEED = 0.30           # turning on the spot [rad/s]
@@ -86,6 +90,10 @@ class Robot:
             for _ in range(int(pause * RATE)):
                 self.command(cur7, curw, seg.hand)
                 self.tick(dt)
+            if seg.hand >= 0.99 and seg.name == "release":
+                gap = self.hand_gap()
+                if gap is not None and gap < OPENED_GAP:          # the hand did not open: do not carry the item off
+                    raise Stopped(f"the hand did not open (pads {gap * 1000:.0f} mm apart)")
 
     def hold(self, seconds, q7, waist, hand):
         for _ in range(int(seconds * RATE)):
@@ -110,6 +118,7 @@ class RealG1(Robot):
         self._right = self.q()[RIGHT_ARM].copy()      # the right arm is held where it is
         self._hand = None
         self._loco = None
+        self._stall = None                            # (hand angle, since when) while closing
         self._iface = iface
         self._lock = threading.Lock()                 # one message at a time
         self._last, self._sent = None, 0.0            # the arm targets sent last, and when
@@ -202,7 +211,27 @@ class RealG1(Robot):
         self.hold(WALK_SETTLE, q7, waist, hand)
 
     def command(self, q7, waist, hand):
-        self._hand = float(hand) * HAND_RAD
+        """hand: 1 open (5.4 rad, with a stronger gain), 0 close. When the fingers stop on an item, the target is moved to
+        just inside where they stopped, so the hand does not keep squeezing with its full error and can open again."""
+        c = self.sender.hand_msg.cmds[0]
+        if hand >= 0.99:
+            self._hand, c.kp, self._stall = HAND_OPEN_RAD, HAND_OPEN_KP, None
+        elif hand <= 0.01:
+            c.kp = 5.0
+            now = self.sender.measured_hand()
+            if now is not None:
+                prev, since = self._stall or (now, time.monotonic())
+                if abs(now - prev) > 0.02:
+                    prev, since = now, time.monotonic()
+                self._stall = (prev, since)
+                if now > 0.3 and time.monotonic() - since > 0.3:       # stopped on something
+                    self._hand = max(0.0, now - HAND_SQUEEZE)
+                elif self._hand is None or self._hand > now:
+                    self._hand = 0.0
+            else:
+                self._hand = 0.0
+        else:
+            self._hand, c.kp, self._stall = float(hand) * HAND_RAD, 5.0, None
         self.sender.waist_hold[0], self.sender.waist_hold[2] = float(waist[0]), float(waist[1])
         self._send(np.concatenate([q7, self._right]))
 

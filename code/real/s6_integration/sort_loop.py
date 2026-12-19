@@ -49,6 +49,7 @@ TURN_ROOM = 0.10          # step back this far from the basket before the feet t
 STANCE_OK = 0.03          # close enough to the wanted place in front of a box [m]
 LOOK_LEANS = (0.0, 0.2, 0.35)   # trunk leans tried to get the box labels into the picture [rad]
 PER_ROW = 3               # boxes in one row on the table
+MAX_OPENING = 0.55        # a basket opening longer than this is a wrong measurement [m]
 LOOK_SETTLE = 0.8         # stand still this long before a picture of the basket [s]
 USE_SAM = False           # outlines from SAM3 (set by --sam): bags came out in many small pieces on the real pile
 SAM_TIMEOUT = 5.0         # longest wait for the SAM3 server on Thor [s]
@@ -200,8 +201,19 @@ class Sorter:
         else:
             self._stance(frame)
         basket = geometry.find_basket(frame, previous=self.scene.basket)
+        for _ in range(2):          # a person beside the basket can make it look wider: look again
+            if basket is None or max(basket.size) <= MAX_OPENING:
+                break
+            self.log(f"  the basket looks {max(basket.size):.2f} m long: looking again")
+            if not go:
+                break
+            self.robot.hold(1.0, self.q7, self.waist, self.hand)
+            frame = self.robot.frame()
+            basket = geometry.find_basket(frame, previous=self.scene.basket)
         if basket is None:
             raise motion.Rejected("the basket is not in view")
+        if max(basket.size) > MAX_OPENING:
+            raise motion.Rejected(f"the basket looks {max(basket.size):.2f} m long: something beside it is taken for part of it")
         self.scene.basket = basket
         hints = []
         if locate:      # outlines from SAM3 on Thor first (fast, exact), else boxes from the VLM (slower), else shape alone
@@ -342,14 +354,16 @@ class Sorter:
         """Take something of another kind off the pile and let it go over another part of the basket. False if that is not possible."""
         basket = self.scene.basket
         wanted = [i.center[:2] for i in items if i.kind == kind]
-        grasps = [g for g in grasping.find_grasps(frame, basket, [i for i in items], None) if g.item.kind not in (None, kind) and g.style != "squeeze"]
+        grasps = [g for g in grasping.find_grasps(frame, basket, [i for i in items], None) if g.item.kind not in (None, kind)]
         # what lies next to a wanted item first, then the best grip
         near = lambda g: min((np.linalg.norm(g.item.center[:2] - w) for w in wanted), default=1.0)
         grasps.sort(key=lambda g: (round(max(near(g), 0.10), 2), -g.score))
         plan, g = None, None
-        for other in ("can", "caramel", "bag"):
-            if plan is None:
-                plan, g, _ = self._plan_first([q for q in grasps if q.item.kind == other][:12], other)
+        # a bag lying flat over the pile can only be squeezed from above: that comes last, when nothing else can be taken
+        for squeeze in (False, True):
+            for other in ("can", "caramel", "bag"):
+                if plan is None:
+                    plan, g, _ = self._plan_first([q for q in grasps if q.item.kind == other and (q.style == "squeeze") == squeeze][:12], other)
         if plan is None:
             self.log("  nothing else can be moved aside")
             return False

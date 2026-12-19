@@ -18,6 +18,7 @@ __pycache__/
 !/code/sim/products.py
 !/code/sim/reach.py
 !/code/sim/g1.py
+!/code/sim/sim_io.py
 !/code/sim/benchmark.py
 !/code/sim/dream_sim.py
 !/code/sim/test_benchmark.py

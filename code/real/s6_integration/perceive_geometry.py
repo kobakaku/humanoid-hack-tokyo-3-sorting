@@ -40,6 +40,8 @@ BASKET_LONG = (0.15, 0.75)       # long side of what the items come in: a small 
 BASKET_SHORT = (0.10, 0.55)      # short side [m]
 WALL_UPRIGHT = 0.30              # a surface whose normal has less than this along z is a standing wall
 WALL_MIN_PX = 80                 # a wall is seen on at least this many pixels
+RIM_COLOUR = 12                  # points this close to the rim's colour (Lab a, b) belong to the container
+FLAP_AREA = 0.01                 # this much cardboard seen from above around an opening is a flap [m2]
 CARTON_PX = 35000                # a carton with open flaps shows at least this much cardboard [pixels]
 WALL_MEET = 0.04                 # two walls whose ends are this close meet in a corner [m]
 RIM_WIDTH = (0.005, 0.035)       # the rim lip is between these widths; the opening is smaller by it on each side [m]
@@ -437,29 +439,52 @@ def _opening_from_walls(frame, floor):
     return u * (a0 + a1) / 2 + v * (b0 + b1) / 2, float(yaw), np.sort(size)[::-1], float(top), float(clear)
 
 
-def _opening_from_outline(P):
+def _opening_from_outline(P, colour):
     """The opening of a basket from its outline seen from above: the largest thing of basket size, the rectangle
-    around its upper part, less the rim lip. Returns (centre, yaw, [long, short], rim_z) or None."""
+    around its upper part, less the rim lip. `colour` is the Lab colour of each point. What stands against the
+    basket at rim height (a chair back, a person, an arm) joins its outline seen from above, so only the upper
+    part that has the colour of the rim counts. Returns (centre, yaw, [long, short], rim_z) or None."""
     group, area = _blobs(P[:, :2])
     best = None
     for k in np.argsort(area[1:])[::-1] + 1:
         if area[k] < 0.5 * BASKET_LONG[0] * BASKET_SHORT[0]:
             break
-        pts = P[group == k]
-        _, _, size = _rect(pts[:, :2])
+        _, _, size = _rect(P[group == k, :2])
         if BASKET_LONG[0] < size[0] < BASKET_LONG[1] and BASKET_SHORT[0] < size[1] < BASKET_SHORT[1]:
-            best = pts
+            best = group == k
             break
     if best is None:
         return None
-    # the rim is the highest part of the outer ring
+    best, colour = P[best], colour[best]
     center, yaw, size = _rect(best[:, :2])
-    lx, ly = _local(best[:, :2], center, yaw)
-    ring = np.minimum(size[0] / 2 - np.abs(lx), size[1] / 2 - np.abs(ly)) < 0.03
-    rim_z = float(np.percentile(best[ring, 2], 90))
-    # the walls lean out towards the top, so the outline of the upper part is the outline of the rim
-    center, yaw, size = _rect(best[best[:, 2] > rim_z - 0.06, :2])
-    return center, yaw, size - 2 * _lip_width(best, center, yaw, size), rim_z
+    for _ in range(2):
+        # the rim is the highest part of the outer ring, and the colour most of that ring has
+        lx, ly = _local(best[:, :2], center, yaw)
+        ring = np.minimum(size[0] / 2 - np.abs(lx), size[1] / 2 - np.abs(ly)) < 0.03
+        rim_z = float(np.percentile(best[ring, 2], 90))
+        ring &= np.abs(best[:, 2] - rim_z) < 0.04
+        if ring.sum() < 200:
+            return None
+        off = colour - np.median(colour[ring], 0)
+        same = (np.hypot(off[:, 1], off[:, 2]) < RIM_COLOUR) & (np.abs(off[:, 0]) < 5 * RIM_COLOUR)
+        # the walls lean out towards the top, so the outline of the upper part is the outline of the rim
+        upper = best[(best[:, 2] > rim_z - 0.06) & same]
+        if len(upper) < 200:
+            return None
+        group, area = _blobs(upper[:, :2])
+        center, yaw, size = _rect(upper[group == 1 + int(np.argmax(area[1:])), :2])
+    return center, yaw, size - 2 * _lip_width(best[same], center, yaw, size), rim_z
+
+
+def _has_flaps(frame, center, yaw, size, rim_z):
+    """True when cardboard lies spread out around an opening: 6 to 12 cm outside its sides, about rim height."""
+    P = _point_image(frame)
+    card = np.isfinite(P[..., 0]) & _cardboard(frame.rgb)
+    p = P[card]
+    lx, ly = _local(p[:, :2], center, yaw)
+    out = np.maximum(np.abs(lx) - size[0] / 2, np.abs(ly) - size[1] / 2)
+    m = (out > 0.06) & (out < 0.12) & (p[:, 2] > rim_z - 0.08) & (p[:, 2] < rim_z + 0.15)
+    return bool(m.any()) and len(np.unique(np.floor(p[m, :2] / RES).astype(int), axis=0)) * RES * RES > FLAP_AREA
 
 
 def _rim_share(points, center, yaw, inner, rim_z):
@@ -478,31 +503,39 @@ def _rim_share(points, center, yaw, inner, rim_z):
 
 def find_basket(frame, previous=None, floor=None):
     """What the items come in, in front of the robot: a shopping basket or an open carton. None if there is none.
-    A carton is found from the inside faces of its walls, so flaps around the opening do not count; a basket,
-    whose lattice walls give no clean faces, from its outline seen from above. A basket that stands tilted gets
+    A carton with its flaps spread out is found from the inside faces of its walls, so the flaps do not count;
+    anything else (a basket, a carton without flaps) from its outline seen from above. A basket that stands tilted gets
     the height of its higher side. `previous` is the result of an earlier look: its depth is kept while the pile
-    hides the bottom. With standing flaps the result carries `clear_z`, the height to stay above when crossing
-    the sides; without them `clear_z` equals `rim_z`."""
+    hides the bottom. The result also carries `clear_z` (the top of standing flaps: the height to stay
+    above when crossing the sides; else `rim_z`) and `fit` (how it was found)."""
     floor = floor or find_floor(frame)
     frame = white_balance(frame, floor)
-    P, _ = frame.points()
+    P, vu = frame.points()
     h = floor.height(P)
-    P = P[(h > BASKET_HEIGHT[0]) & (h < BASKET_HEIGHT[1]) & (P[:, 0] > BASKET_AHEAD[0]) & (P[:, 0] < BASKET_AHEAD[1])
-          & (np.abs(P[:, 1]) < BASKET_SIDE)]
+    gate = ((h > BASKET_HEIGHT[0]) & (h < BASKET_HEIGHT[1]) & (P[:, 0] > BASKET_AHEAD[0]) & (P[:, 0] < BASKET_AHEAD[1])
+            & (np.abs(P[:, 1]) < BASKET_SIDE))
+    P, vu = P[gate], vu[gate]
     if len(P) < 500:
         return None
+    colour = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2LAB)[vu[:, 0], vu[:, 1]].astype(np.float32)
     found = _opening_from_walls(frame, floor)
+    if found is not None and not _has_flaps(frame, *found[:4]):
+        found = None        # no flaps spread out around it: the outline is not spoilt and measures the rim itself.
+        #                     (The leaning lattice walls of a basket give planes on some frames and not on others,
+        #                     and a few centimetres inside the rim: one method must answer for one container.)
+    fit = "walls"
     if found is None:
-        # an arm held over the basket joins its outline: look again without what is higher, and keep the outline
-        # that has a rim at one height on most of its border
+        # the outline of the largest thing of basket size. An arm held over it joins its outline: look again
+        # without what is higher, and keep the outline with something at rim height on most of its border
+        fit = "outline"
         best = 0.5
         h = floor.height(P)
         for ceiling in (BASKET_HEIGHT[1], 1.1, 1.0, 0.95, 0.9, 0.85):
-            low = P[h < ceiling]
-            outline = _opening_from_outline(low) if len(low) >= 500 else None
+            low = h < ceiling
+            outline = _opening_from_outline(P[low], colour[low]) if low.sum() >= 500 else None
             if outline is None or not (outline[2][1] > BASKET_SHORT[0] and outline[2][0] > BASKET_LONG[0]):
                 continue
-            share = _rim_share(low, *outline)
+            share = _rim_share(P[low], *outline)
             if share > best + 0.05:
                 found, best = outline + (outline[3],), share
         if found is None:
@@ -517,6 +550,7 @@ def find_basket(frame, previous=None, floor=None):
         depth = float(np.clip(rim_z - np.percentile(P[inside, 2], 1), depth, BASKET_DEEPEST))
     basket = Basket(center=center, yaw=yaw, size=inner, rim_z=rim_z, floor_z=rim_z - depth)
     basket.clear_z = clear_z
+    basket.fit = fit                # "walls" or "outline"
     return basket
 
 
