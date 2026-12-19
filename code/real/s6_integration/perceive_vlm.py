@@ -424,7 +424,7 @@ def _overlap(a, b):
     return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)
 
 
-MODEL_SURE = 0.9           # the trained classifier overrules an unsure rule only with this probability
+MODEL_SURE = 0.9           # the trained classifier decides with this probability or more
 PRODUCT_MODEL = os.environ.get("PRODUCT_MODEL", str(Path(__file__).resolve().parents[3] / "records" / "products" / "model.npz"))
 _MODEL = {}
 
@@ -464,21 +464,24 @@ def classify_items(rgb, items, batch=12):
     Colour decides the can and the orange caramel box, and a long yellow patch is a bag; the LLM cannot overrule
     these (it misnames them more often than the rule does). The LLM decides the short yellow patches, where the
     rule is not sure: its answer counts as sure only where it agrees with the rule. When a classifier trained on
-    pictures of the products is there (product_classifier.py), it comes before the LLM: it makes the rule sure where
-    the two agree, and decides where the rule is not sure and it is. With PRODUCT_REFS set, example shots of the
+    head-camera pieces is there (product_classifier.py), it comes before the LLM: where it is sure it decides, where
+    it agrees with the rule the kind is sure, and where the two disagree without it being sure the kind is not. With PRODUCT_REFS set, example shots of the
     products (shoot_products.py label) are shown to the LLM before the pieces.
     """
     limit = _caramel_hue_max(rgb, items)
     out = [_kind_by_look(rgb, it, limit) for it in items]
     model = _product_model()
-    if model is not None:   # trained on pictures of the products: decides where the rule is not sure
+    if model is not None:   # trained on head-camera pieces: on those it is wrong less often than the rule
         for i, (kind, p) in enumerate(model.predict(rgb, items)):
-            if kind is None or out[i][0] is None:
+            rule_kind, rule_score = out[i]
+            if kind is None:
                 continue
-            if kind == out[i][0]:
-                out[i] = (kind, max(out[i][1], 0.9))
-            elif out[i][1] < 0.8 and p >= MODEL_SURE:
-                out[i] = (kind, 0.85)
+            if p >= MODEL_SURE:                      # a sure model decides, also against a sure rule
+                out[i] = (kind, 0.9 if kind == rule_kind else 0.85)
+            elif kind == rule_kind:
+                out[i] = (kind, max(rule_score, 0.8))
+            elif rule_kind is not None:              # they disagree and neither is sure: left to the LLM
+                out[i] = (rule_kind, min(rule_score, 0.5))
     open_ = [i for i, (kind, score) in enumerate(out) if kind is not None and score < 0.8]
     if not vlm_ready():
         return out
