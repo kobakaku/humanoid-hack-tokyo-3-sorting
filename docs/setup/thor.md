@@ -46,6 +46,7 @@ source .venv/bin/activate
 | [3-A](../steps/3a-graspgenx.md), [5. Arm motion](../steps/5-place.md) | [cuRobo](https://github.com/NVlabs/curobo) | `057a96f` |
 | [4. Grasp check, hand](../steps/4-check.md) | [Dex1-1 hand server](#5-dex1-1-hand) | |
 | [0-B. Teleoperation](../steps/0b-teleop.md#running-it-on-thor) | [xr_teleoperate](https://github.com/unitreerobotics/xr_teleoperate) (`.conda-teleop`, Python 3.10) | `7e5026e` |
+| [0-B. Web teleop](../steps/0b-teleop.md#web-teleop-browser-without-pico) | [viser](https://github.com/viser-project/viser), [MuJoCo](https://github.com/google-deepmind/mujoco) (`.conda-teleop`; installing them changed rich 15.0.0 → 14.3.4) | 1.1.1 / 3.17.0 |
 | [3-B. VLA](../steps/3b-vla.md#running-it-on-thor-unitree_il_lerobot-lerobot-041) | [unitree_IL_lerobot](https://github.com/unitreerobotics/unitree_IL_lerobot) (`.conda-lerobot`, Python 3.10, LeRobot 0.4.1) | `41c2805` |
 | [3-B. GR00T N1.6](../steps/3b-vla.md#gr00t-n16-isaac-gr00t-branch-gr00t_1d6) | [Isaac-GR00T](https://github.com/NVIDIA/Isaac-GR00T) (`external/Isaac-GR00T/.venv`, Python 3.12, torch 2.10) | `9b37aa1` |
 | All | [torch / torchvision](https://pytorch.org/) (CUDA 13) | 2.15.0 / 0.29.2 |

@@ -26,3 +26,36 @@ export LD_LIBRARY_PATH=~/humanoid-hack-tokyo-3-sorting/.conda-teleop/lib
 - In the terminal: `r` starts, `s` starts and saves a recording, `q` quits. It reads keys, so run it under `ssh -t` or tmux
 - PC2 must run [teleimager](https://github.com/unitreerobotics/teleimager). PC2 has v2.1.2 ([G1](../setup/g1.md#3-head-camera)). xr_teleoperate reads the 2.0 config keys, so [xr_teleoperate.patch](../../code/real/s0b_teleop/xr_teleoperate.patch) maps them. With it the head image arrived at 30 frames/s (2026-12-19, no headset)
 - Checked without the G1: the arm IK solves (2 ms per solve), and it gets the camera config from a stand-in server that speaks teleimager's protocol
+
+## Web teleop (browser, without PICO)
+
+[s0b_teleop/web_teleop/](../../code/real/s0b_teleop/web_teleop/) shows the G1 model in the browser. Drag a wrist gizmo, or use the wrist roll/pitch/yaw sliders and buttons, to move the arm; the gripper has a slider. The arm is solved with xr_teleoperate's `G1_29_ArmIK`, and every joint is limited to 1 rad/s.
+
+![web teleop page](../images/web_teleop/page.png)
+
+```bash
+cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/lib
+.conda-teleop/bin/python code/real/s0b_teleop/web_teleop/web_teleop.py --port 8090 --send --iface enP2p1s0 --hand-side left
+```
+
+- Open `http://<Thor IP>:8090` (8080 is used by the head camera's [view_server.py](../../code/real/view_server.py)). Without `--send` it runs on the model only
+- Nothing is sent before **Engage**. Engage starts from the measured arm and ramps the `rt/arm_sdk` weight 0→1 over 2 s; **Release**, closing the browser or Ctrl-C ramps it 1→0 over 2 s
+- Leave the right-arm gizmo alone (it holds where it was at Engage). Do not run it together with xr_teleoperate, hand.py or goto_pose.py below
+- `--record` adds a recording button (xr_teleoperate's `EpisodeWriter` format; the image is rendered from the model)
+
+## Saving a pose and going back to it
+
+[s0b_teleop/poses/](../../code/real/s0b_teleop/poses/): `save_pose.py <name>` saves the current joints (`rt/lowstate`) and the left Dex1-1 to `saved/<name>.json` (read only). `goto_pose.py <name>` moves the arm to that pose and holds it.
+
+```bash
+cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/lib
+.conda-teleop/bin/python code/real/s0b_teleop/poses/save_pose.py above_basket          # save
+.conda-teleop/bin/python code/real/s0b_teleop/poses/goto_pose.py init --arms both --dry-run   # show the move only
+.conda-teleop/bin/python code/real/s0b_teleop/poses/goto_pose.py init --arms both --speed 0.3  # move
+```
+
+- While the weight ramps up over 2 s the arm holds where it is. Then the joints move in a straight line (default 0.5 rad/s; the joint with the farthest to go sets the time) and the pose is held. Enter or Ctrl-C ramps the weight back to 0 over 2 s
+- `--arms left|right|both` (default left). The other arm and the waist hold where they were at the start. `--no-hand` leaves the gripper alone
+- `saved/init.json` is the initial pose: the left arm raised forward (`left_raised_1713`) with the right arm from `right_moved_1723`
+- In Regular mode (mode_machine 5) the arm stayed where it was after the weight went back to 0
+- Checked on the real G1 (2026-12-19): web teleop moves the left and the right arm. `goto_pose.py` reached all 14 joints within 0.02 rad of the saved values
