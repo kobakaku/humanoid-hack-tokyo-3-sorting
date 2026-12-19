@@ -38,6 +38,8 @@ BOX_DIST = 0.46           # ... and a box centre this far [m]
 NEAR_ENOUGH = 0.04        # no walking for less than this [m]
 WAIST_COVERS = 1.3        # the feet turn only for what is further to the side than this [rad]
 STEP_MAX, TURN_MAX = 0.40, 1.6   # longest single walk [m] and turn [rad]
+PER_ROW = 3               # boxes in one row on the table
+CARAMEL_GAP = (0.012, 0.055)   # a caramel box holds the fingers this far apart (22 mm thick, 45 mm wide), with slack [m]
 START_POSE = np.array([-1.35, 0.57, -0.55, 1.0, 0.57, 0.19, -1.51])   # arm forward and up (the replay starts here)
 
 
@@ -144,6 +146,9 @@ class Sorter:
                 elif old.number is None and number is not None:
                     self.scene.boxes[self.scene.boxes.index(old)] = box
             self.log(f"  yaw {np.degrees(yaw):.0f} deg: boxes {[b.number for b in boxes]}")
+        filled = geometry.number_in_row(self.scene.boxes)    # boxes whose label was hidden take their number from the row
+        if filled:
+            self.log(f"  {filled} box numbers taken from the order of the row")
         self._replan()
         for b in self.scene.boxes:
             self.log(f"box {b.number}: centre {b.center.round(3)}, {np.hypot(*b.center):.2f} m from the waist, top {b.rim_z + PELVIS_Z:.2f} m above the floor")
@@ -159,7 +164,8 @@ class Sorter:
         if basket is None:
             raise motion.Rejected("the basket is not in view")
         self.scene.basket = basket
-        hints = vlm.locate_items(frame.rgb) if locate else []        # boxes around each product from the VLM, when one is set up
+        locate_items = getattr(vlm, "locate_items", None)        # boxes around each product from the VLM, when one is set up
+        hints = locate_items(frame.rgb) if locate and locate_items else []
         items = geometry.find_items(frame, basket, hints=hints or None)
         for it, (kind, score) in zip(items, vlm.classify_items(frame.rgb, items)):
             if kind is not None:
@@ -180,6 +186,10 @@ class Sorter:
             basket = self.scene.basket
             grasps = grasping.find_grasps(frame, basket, items, kind)
             grasps.sort(key=lambda g: g.item is None or g.item.score < SURE)   # items whose kind is doubtful come last
+            if kind == "caramel" and not any(g.item is not None and g.item.score >= SURE for g in grasps):
+                # no sure caramel in view: among those read as caramel, the shortest and highest is the best guess
+                size = lambda it: float(np.ptp(it.points[:, :2], axis=0).max())
+                grasps.sort(key=lambda g: (size(g.item) if g.item is not None else 9.0, -(g.item.top_z if g.item is not None else 0.0)))
             payload = grasping.PAYLOAD[kind]
             top = max(basket.clear_z or basket.rim_z, max((i.top_z for i in items), default=basket.rim_z))
             plan, why = None, "no place to grip"
@@ -201,6 +211,12 @@ class Sorter:
                 self._check_hand()
             self._play(plan[k:], go)
             if not go or self._holding(frame, tip):
+                gap = self.robot.hand_gap() if go else None
+                if kind == "caramel" and gap is not None and not CARAMEL_GAP[0] <= gap <= CARAMEL_GAP[1]:
+                    # a bag fragment was read as a caramel box: put it back and look again
+                    self.log(f"  the fingers are {gap * 1000:.0f} mm apart: not a caramel box. Putting it back")
+                    self._play([motion.Segment("open", self.q7[None], self.waist[None], motion.HAND_OPEN, pause=0.6)], go)
+                    continue
                 return payload
             self.log("  nothing in the hand: opening and trying again")
             self._play([motion.Segment("open", self.q7[None], self.waist[None], motion.HAND_OPEN, pause=0.4)], go)
@@ -266,7 +282,14 @@ class Sorter:
         """Turn to the box and measure it again from there, so the place is planned on what is seen now."""
         box = next((b for b in self.scene.boxes if b.number == number), None)
         if box is None:
-            raise motion.Rejected(f"box {number} has not been seen")
+            # not seen yet: work out from the row where it should stand, and look there
+            box = geometry.expect_box(self.scene.boxes, number, per_row=PER_ROW)
+            if box is None:
+                raise motion.Rejected(f"box {number} has not been seen and cannot be placed from the boxes that were")
+            box.number = number
+            self.scene.boxes.append(box)
+            self._replan()
+            self.log(f"  box {number} not seen yet: expected at {np.round(box.center, 3)} from the order of the row")
         aim = np.array([self.planner.aim(box.center), 0.0])
         if np.abs(aim - self.waist).max() > 1e-3:
             self._play([self.planner.turn(self.q7, self.waist, aim, motion.HAND_CLOSED, payload, name="turn to box")], go)
