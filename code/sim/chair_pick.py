@@ -5,6 +5,7 @@ from pathlib import Path
 
 import mujoco as mj
 import numpy as np
+from chair import LABELS, destination
 from chair_reach import CLEARANCE, TOLERANCE, Reach, build, replay
 from g1 import ROOT
 from pick_policy import Rejected, select
@@ -15,13 +16,32 @@ from scipy.spatial.transform import Rotation
 HOME = np.array([-2.07, 0.27, -0.4, 1.2, 0.4, 1.42, -0.8])
 VIA = np.array([-0.378, 0.778, -0.534, 1.248, -0.063, 1.491, -0.438])
 PICK_SEED = np.array([-0.8, 0.42, -0.7, 0.74, 0.52, 0.62, -1.12])
-BOX_YAWS = (0, 0, -35, -20, -20, -35)
+# One deterministic program per payload, ordered by physical slot, not paper ID.
+# Each row is (yaw degrees, tilt degrees, TCP offset left and toward G1 in mm).
+# Cans hang farther below the pinch and need room to tip without clipping the rim.
+RELEASE = {
+    "caramel": [
+        (0, 20, 0, -30),
+        (-10, 20, 0, -30),
+        (-35, 20, 0, 30),
+        (-20, 50, -15, 50),
+        (-30, 50, 15, 50),
+        (-45, 60, 15, 60),
+    ],
+    "can": [
+        (0, 10, 0, 0),
+        (-10, 10, 0, 0),
+        (-35, 10, 10, 30),
+        (-20, 50, -15, 50),
+        (-45, 45, 12, 55),
+        (-45, 45, 22, 65),
+    ],
+}
 OPEN, CLOSED = 0.0245, -0.0102
 
 
-def practice_scene():
+def stage_cartons(m):
     """Stage exposed cartons for a repeatable handoff test, retaining 20 free products."""
-    m = build(centered=True)
     key = m.key("inspect")
     groups = {
         kind: [i for i in range(m.nbody) if m.body(i).name.startswith(kind + "_")]
@@ -52,9 +72,12 @@ def practice_scene():
             (0, 0, 90),
         )
 
+
+def practice_scene(mixed=False, seed=4):
+    m = build(centered=True, seed=seed)
+    if not mixed:
+        stage_cartons(m)
     # These contact assumptions are local to the loaded trial, not hardware values.
-    m.opt.cone = mj.mjtCone.mjCONE_ELLIPTIC
-    m.opt.impratio = 30
     for i in range(m.ngeom):
         if m.geom(i).name.startswith("bin_"):
             # The thin cardboard floor must arrest the drop before the underlying case.
@@ -67,7 +90,7 @@ def practice_scene():
         m.geom_condim[i] = 4
         m.geom_friction[i] = [1.1, 0.005, 0.0001]
     d = mj.MjData(m)
-    mj.mj_resetDataKeyframe(m, d, key.id)
+    mj.mj_resetDataKeyframe(m, d, m.key("inspect").id)
     mj.mj_forward(m, d)
     if any(c.dist < -1e-6 for c in d.contact):
         raise Rejected("Initial scene overlap")
@@ -128,26 +151,53 @@ class Transfer(Reach):
         return q
 
     def pickup_path(self, choice):
+        if choice.kind == "caramel":
+            return self.approach(choice.center, -choice.up, choice.jaws)
+        # Rotate about the measured lid normal, then tip the palm around the
+        # closing axis. The can is circular so the pinch azimuth is free.
+        for tilt in (10, 20, 25):
+            for rise in (0.0, 0.011):
+                for azimuth in (-75, -90, -60, -130):
+                    jaw = Rotation.from_rotvec(choice.up * np.deg2rad(azimuth)).apply(
+                        choice.jaws
+                    )
+                    axis = Rotation.from_rotvec(jaw * np.deg2rad(tilt)).apply(
+                        -choice.up
+                    )
+                    try:
+                        poses = self.approach(
+                            choice.center + rise * choice.up, axis, jaw
+                        )
+                    except Rejected:
+                        continue
+                    pick, lift, _, above = poses
+                    if self.edge(above, lift) and self.edge(lift, pick):
+                        return poses
+        raise Rejected("No clear can approach")
+
+    def approach(self, center, axis, jaws):
         seed = np.r_[self.start[0], PICK_SEED]
         poses = []
         for height in (0, 0.08, 0.18, 0.24):
-            target = choice.center + [0, 0, height]
-            seed = self.ik(seed, target, np.array([0.0, 0.0, -1.0]), choice.jaws)
+            target = center + [0, 0, height]
+            seed = self.ik(seed, target, axis, jaws)
             poses.append(seed)
         return poses
 
-    def placement(self, box):
+    def placement(self, box, kind):
         # This part is independent of the image, pickup pixel and VLM answer.
-        turned = np.r_[np.deg2rad(BOX_YAWS[box - 1]), HOME]
-        target = self.targets[box].copy()
-        target[2] += 0.01
-        if box <= 3:
-            target[:2] = self.m.geom(f"bin_{box - 1}_floor").pos[:2]
-            target[1] += -0.03 if box < 3 else 0.03
+        yaw, tilt_deg, dx, dy = RELEASE[kind][box - 1]
+        turned = np.r_[np.deg2rad(yaw), HOME]
+        target = self.m.geom(f"bin_{box - 1}_floor").pos.copy()
+        target[:2] += np.array([dx, dy]) / 1000
+        # Clear the front divider with the tilted can on the far-center route.
+        target[2] = self.targets[box][2] + 0.01
+        if kind == "can" and box == 5:
+            target[2] += 0.035
         direction = target - self.pelvis
         direction[2] = 0
         direction /= np.linalg.norm(direction)
-        tilt = np.deg2rad(20 if box <= 3 else 50)
+        tilt = np.deg2rad(tilt_deg)
         axis = direction * np.sin(tilt) - [0, 0, np.cos(tilt)]
         return turned, self.ik(turned, target, axis), target
 
@@ -231,10 +281,10 @@ class Trial:
                 self.labels.append(phase)
         mj.mj_forward(m, d)
 
-    def verify_close(self):
+    def verify_close(self, choice):
         if self.obj is None or self.stable < 0.1:
             raise Rejected("No stable two-finger grasp")
-        if not self.m.body(self.obj).name.startswith("caramel_"):
+        if not self.m.body(self.obj).name.startswith(choice.kind + "_"):
             raise Rejected("Unexpected product")
         self.reference = self.relative()
         self.holding = True
@@ -259,7 +309,12 @@ class Trial:
 
     def extent(self):
         rotation = self.d.xmat[self.obj].reshape(3, 3)
-        return abs(rotation) @ self.m.geom_size[self.m.body(self.obj).geomadr[0]]
+        geom = self.m.body(self.obj).geomadr[0]
+        size = self.m.geom_size[geom]
+        if self.m.geom_type[geom] == mj.mjtGeom.mjGEOM_CYLINDER:
+            axis = abs(rotation[:, 2])
+            return axis * size[1] + np.sqrt(np.maximum(0, 1 - axis**2)) * size[0]
+        return abs(rotation) @ size
 
     def inside_opening(self, box):
         floor = self.m.geom(f"bin_{box - 1}_floor")
@@ -309,31 +364,33 @@ class Trial:
         pick, lift, high, above = p.pickup_path(choice)
         via = np.r_[p.start[0], VIA]
         home = np.r_[p.start[0], HOME]
-        self.move("Face chair / select carton", p.start, OPEN, 0.3)
+        self.move(f"Face chair / select {choice.kind}", p.start, OPEN, 0.3)
         self.move("Approach", via, OPEN, 1.55)
         self.move("Approach", above, OPEN, 1.7)
         self.move("Lower", lift, OPEN, 1.0)
         self.move("Align", pick, OPEN, 0.8)
         self.move("Align", pick, OPEN, 0.3)
-        self.move("Close", pick, CLOSED, 0.5, True)
-        self.move("Verify two-pad contact", pick, CLOSED, 0.3, True)
-        self.verify_close()
-        self.move("Test lift", lift, CLOSED, 0.85, True)
+        closed = 0.015 if choice.kind == "can" else CLOSED
+        self.move("Close", pick, closed, 0.5, True)
+        self.move("Verify two-pad contact", pick, closed, 0.3, True)
+        self.verify_close(choice)
+        self.move("Test lift", lift, closed, 0.85, True)
         self.verify_lift()
-        self.move("Grasp verified / clear basket", high, CLOSED, 0.8, True)
-        self.move("Return to home", home, CLOSED, 1.8, True)
-        self.move("Home", home, CLOSED, 0.3, True)
+        self.move("Grasp verified / clear basket", high, closed, 0.8, True)
+        self.move("Return to home", home, closed, 1.8, True)
+        self.move("Home", home, closed, 0.3, True)
         self.verify_pose(home)
-        turned, end, target = p.placement(box)
-        self.move("Turn to boxes", turned, CLOSED, 2.2, True)
-        self.move("Settle yaw", turned, CLOSED, 0.3, True)
+        turned, end, target = p.placement(box, choice.kind)
+        self.move("Turn to boxes", turned, closed, 2.2, True)
+        self.move("Settle yaw", turned, closed, 0.3, True)
         self.verify_pose(turned)
-        self.move("Move over box", end, CLOSED, 1.6, True)
-        self.move("Stop and check clearance", end, CLOSED, 0.4, True)
+        self.move("Move over box", end, closed, 1.6, True)
+        self.move("Stop and check clearance", end, closed, 0.4, True)
         self.release_ready(box, target)
         self.holding = False
         self.move("Release", end, OPEN, 0.4, True)
-        self.move("Settle", end, OPEN, 1.4)
+        # Cylinders can rock well after the first floor impact.
+        self.move("Settle", end, OPEN, 4.4 if choice.kind == "can" else 1.4)
         self.verify_result(box)
         self.labels[-1] = "Placement verified"
 
@@ -341,42 +398,71 @@ class Trial:
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     dest = ap.add_mutually_exclusive_group()
-    dest.add_argument("--box", type=int, choices=range(1, 7), default=5)
+    dest.add_argument(
+        "--box",
+        type=int,
+        choices=sorted(n for n in LABELS if n),
+        default=5,
+        help="Confirmed paper number (default: 5)",
+    )
+    dest.add_argument(
+        "--slot",
+        type=int,
+        choices=range(1, 7),
+        help="Physical slot, near row first, left to right",
+    )
     dest.add_argument("--suite", action="store_true")
     ap.add_argument("--view", action="store_true")
     ap.add_argument(
+        "--staged",
+        dest="mixed",
+        action="store_false",
+        help="Run the staged carton regression instead of the mixed chair pile",
+    )
+    ap.add_argument("--seed", type=int, default=4, help="Mixed pile seed")
+    ap.add_argument(
         "--vlm",
         type=Path,
-        help="Local MLX vision model directory. Omit to replay the recorded decision.",
+        help="Local MLX model. Otherwise use RGB-D ranking for mixed piles or a recorded staged choice.",
     )
     args = ap.parse_args()
-    m = practice_scene()
+    m = practice_scene(args.mixed, args.seed)
     planner = Transfer(m)
     folder = ROOT / "results/chair-pick"
-    policy = "Local VLM" if args.vlm else "Recorded VLM choice"
+    if args.mixed:
+        folder /= f"mixed-{args.seed}"
+    policy = (
+        "Local VLM"
+        if args.vlm
+        else ("RGB-D geometry" if args.mixed else "Recorded VLM choice")
+    )
     try:
-        name, choice = select(m, planner.d, folder, args.vlm)
+        name, choice = select(m, planner.d, folder, args.vlm, mixed=args.mixed)
     except Rejected as exc:
         raise SystemExit(f"Stopped before pickup: {exc}") from exc
-    print(f"{policy}: {name} at {choice.pixel} | {folder / 'choices.png'}", flush=True)
+    print(
+        f"{policy}: {name} {choice.kind} at {choice.pixel} | {folder / 'choices.png'}",
+        flush=True,
+    )
     histories, labels = {}, {}
-    boxes = range(1, 7) if args.suite else [args.box]
-    for box in boxes:
+    slots = range(1, 7) if args.suite else [args.slot or LABELS.index(args.box) + 1]
+    for slot in slots:
         trial = Trial(planner)
         try:
-            trial.run(box, choice)
+            trial.run(slot, choice)
         except Rejected as exc:
-            print(f"Box {box}: STOP: {exc}", flush=True)
+            phase = trial.labels[-1] if trial.labels else "plan pickup"
+            print(f"{destination(slot)}: STOP ({phase}): {exc}", flush=True)
             continue
         print(
-            f"Box {box}: placed | drift {trial.drift * 1000:.2f} mm | {trial.d.time - 5:.2f} s",
+            f"{destination(slot)}: placed | drift {trial.drift * 1000:.2f} mm | {trial.d.time - 5:.2f} s",
             flush=True,
         )
-        histories[box], labels[box] = trial.frames, trial.labels
-    print(f"Verified placements: {len(histories)}/{len(boxes)}", flush=True)
+        histories[slot], labels[slot] = trial.frames, trial.labels
+    print(f"Verified placements: {len(histories)}/{len(slots)}", flush=True)
     if args.view and histories:
         replay(m, histories, labels, policy)
-    if len(histories) != len(boxes):
+    if len(histories) != len(slots):
         raise SystemExit(1)
 
 

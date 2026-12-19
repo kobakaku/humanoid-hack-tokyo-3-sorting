@@ -18,7 +18,10 @@
     "back_top": 80,
     "pitch_deg": 9,
     "basket_yaw_deg": 72,
-    "box_centers": [[77.5, 14], [51.5, 14], [25.5, 14], [77.5, 40], [51.5, 40], [25.5, 40]]
+    "box_width_depth_body": [16.6, 24.6, 16.2],
+    "estimated_flap": 8.3,
+    "box_centers": [[63.5, 17.5], [45.5, 17.5], [27.5, 17.5], [63.5, 43], [45.5, 43], [27.5, 43]],
+    "box_labels": [null, 3, 1, null, 4, 5]
   },
   "chair_centered": {"pelvis_xyz": [0, 53, 80], "seat_left_forward": [46, -6]},
   "robot_to_table_distance": null,

@@ -1,7 +1,7 @@
-"""Pick one exposed carton from a simulated head RGB-D image. No scene body IDs."""
+"""Pick exposed products from a simulated head RGB-D image. No scene body IDs."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import mujoco as mj
@@ -19,6 +19,8 @@ class Candidate:
     pixel: tuple[int, int]
     center: np.ndarray
     jaws: np.ndarray
+    kind: str = "caramel"
+    up: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0, 1.0]))
 
 
 def observe(m, d):
@@ -70,6 +72,44 @@ def candidates(xyz, basket_xy, half_size, rim):
     return sorted(result, key=lambda c: c.pixel[0])
 
 
+def can_candidates(image, xyz, basket_xy, half_size, rim):
+    """Fit the simulated red lid in 3D; reject partial discs and steep approaches."""
+    red, green, blue = np.asarray(image, dtype=float).transpose(2, 0, 1)
+    mask = (red > 120) & (red > 2 * green) & (red > 2 * blue)
+    mask &= (np.abs(xyz[..., :2] - basket_xy) < half_size - 0.004).all(axis=2)
+    mask &= (xyz[..., 2] > rim - 0.09) & (xyz[..., 2] < rim + 0.12)
+    ids, _ = label(mask)
+    result = []
+    for i, area in enumerate(find_objects(ids), 1):
+        rows, cols = np.where(ids[area] == i)
+        if rows.size < 400:
+            continue
+        cloud = xyz[area][rows, cols]
+        values, axes = np.linalg.eigh(np.cov(cloud.T))
+        up = axes[:, 0]
+        if up[2] < 0:
+            up = -up
+        if up[2] < np.cos(np.deg2rad(25)) or values[0] > 0.001**2:
+            continue
+        origin = cloud.mean(axis=0)
+        plane = np.einsum("ij,jk->ik", cloud - origin, axes[:, 1:])
+        if not np.allclose(np.ptp(plane, axis=0), [0.069, 0.069], atol=0.004):
+            continue
+        midpoint = (plane.min(axis=0) + plane.max(axis=0)) / 2
+        if (
+            np.linalg.norm(midpoint) > 0.002
+            or np.max(np.linalg.norm(plane - midpoint, axis=1)) > 0.037
+        ):
+            continue
+        lid = origin + axes[:, 1:] @ midpoint
+        jaw = np.array([1.0, 0.0, 0.0]) - up[0] * up
+        pixel = (round(cols.mean()) + area[1].start, round(rows.mean()) + area[0].start)
+        result.append(
+            Candidate(pixel, lid - 0.033 * up, jaw / np.linalg.norm(jaw), "can", up)
+        )
+    return result
+
+
 def annotate(image, options):
     marked = image.copy()
     draw = ImageDraw.Draw(marked)
@@ -93,7 +133,7 @@ def mlx_choice(model_path, image_path, names):
 
     model, processor = load(str(model_path.resolve()))
     prompt = (
-        "Which label marks the small carton farthest from the large brown box? Output only "
+        "Which label marks the accessible product farthest from the large brown box? Output only "
         + " or ".join(names)
         + "."
     )
@@ -111,19 +151,25 @@ def mlx_choice(model_path, image_path, names):
     ).text.strip()
 
 
-def select(m, d, output: Path, model_path=None):
+def select(m, d, output: Path, model_path=None, *, mixed=False):
     image, xyz = observe(m, d)
     floor = m.geom("basket_floor")
     wall = m.geom("basket_side1")
-    found = candidates(xyz, floor.pos[:2], floor.size[:2], wall.pos[2] + wall.size[2])
+    region = floor.pos[:2], floor.size[:2], wall.pos[2] + wall.size[2]
+    found = candidates(xyz, *region)
+    if mixed:
+        found.extend(can_candidates(image, xyz, *region))
+        found.sort(key=lambda c: -c.center[2])
     options = {chr(65 + i): c for i, c in enumerate(found)}
     output.mkdir(parents=True, exist_ok=True)
     path = output / "choices.png"
     annotate(image, options).save(path)
     if not options:
-        raise Rejected("No exposed carton supported by the pickup policy")
+        raise Rejected("No supported exposed product")
     if model_path is not None:
         name = mlx_choice(model_path, path, options)
+    elif mixed:
+        name = next(iter(options))
     else:
         # Replay a prior image-only answer only on the corresponding camera fixture.
         if len(found) != 2 or not np.allclose(

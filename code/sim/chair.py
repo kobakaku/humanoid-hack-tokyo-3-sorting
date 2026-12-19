@@ -1,16 +1,107 @@
 """Photo-based L1 practice scene. Dimensions are estimates in centimetres."""
 
+import json
 import xml.etree.ElementTree as ET
 from itertools import pairwise
+from pathlib import Path
 
 import mujoco as mj
 import numpy as np
 from g1 import add_robot, vec
 from products import visual
 
+# Slots are one-based, left to right, near row first. A blank face is not a known ID.
+LABELS = json.loads(
+    (Path(__file__).parent / "config/layout-estimate.json").read_text()
+)["chair_layout"]["box_labels"]
+if len(LABELS) != 6 or any(
+    n not in range(1, 7) or LABELS.count(n) != 1 for n in LABELS if n is not None
+):
+    raise ValueError("Expected six slots with unique known labels in 1–6 or null")
+
 
 def cm(values):
     return vec(np.asarray(values) / 100)
+
+
+def destination(slot):
+    return f"Slot {slot} (box {LABELS[slot - 1] or '?'})"
+
+
+def number_panel(world, slot, x, y, z, depth):
+    """Paper digits face outward on opposite sides of the two rows."""
+    number = LABELS[slot - 1]
+    if number is None:
+        return
+    sign = 1 if slot <= 3 else -1
+    y += sign * depth / 2
+    visual(
+        world,
+        name=f"number_{number}_paper",
+        type="box",
+        pos=cm((x, y + sign * 0.02, z)),
+        size=cm((5.5, 0.015, 5)),
+        rgba="1 1 1 1",
+    )
+    # Seven strokes, numbered clockwise from the top, with the middle stroke last.
+    strokes = [(0, 3), (2, 1.5), (2, -1.5), (0, -3), (-2, -1.5), (-2, 1.5), (0, 0)]
+    for i in ("12", "01346", "01236", "1256", "02356", "023456")[number - 1]:
+        dx, dz = strokes[int(i)]
+        visual(
+            world,
+            type="box",
+            pos=cm((x - sign * dx, y + sign * 0.05, z + dz)),
+            size=cm((0.52, 0.01, 2) if dx else (2.5, 0.01, 0.52)),
+            rgba=".025 .025 .025 1",
+        )
+
+
+def mixed_pile(rng):
+    """Drop poses in cm above the basket floor, not measured product poses.
+
+    Split the initial layers into a can-heavy end and a bag-heavy end. Loose
+    items tipped onto their neighbours settle under gravity, not pose locks.
+    """
+
+    def pose(x, y, z, roll=0, pitch=0, yaw=0):
+        return (x, y, z), (roll, pitch, yaw)
+
+    x, y = rng.uniform(-9.3, -7.5), rng.uniform(-5.6, -4.6)
+    cartons = [
+        pose(x, y, 1.15, yaw=90),
+        pose(1, -16.5, 13.3, yaw=rng.uniform(-9, 9)),
+        pose(10, -16.5, 14.8, 90, 0, 90),
+        pose(-9, 9, 1.2, yaw=rng.uniform(30, 100)),
+        pose(5, 6, 1.2, yaw=rng.uniform(-25, 25)),
+        pose(6, 16, 3, 90, 0, rng.uniform(-30, 30)),
+    ]
+    cans = [
+        pose(x, y, 8.15),
+        pose(x + rng.uniform(-1.6, 1.6), y, 21, 0, rng.uniform(-7, 7)),
+        pose(-9, -16.5, 6),
+        pose(1, -16.5, 6),
+        pose(10, -16.5, 6),
+        pose(5, -5.3, 8, 0, rng.uniform(65, 85)),
+    ]
+    bags = [
+        pose(1, -14.4, 32, rng.uniform(-12, 12), 0, rng.uniform(-9, 9)),
+        pose(
+            3, -12, 44, rng.uniform(-15, 15), rng.uniform(-20, 20), rng.uniform(-20, 20)
+        ),
+    ]
+    for level in range(3):
+        for sign in (-1, 1):
+            bags.append(
+                pose(
+                    sign * 7.6,
+                    11.8,
+                    12 + level * 12,
+                    sign * rng.uniform(27, 37),
+                    0,
+                    90 + rng.uniform(-5, 5),
+                )
+            )
+    return {"caramel": iter(cartons), "can": iter(cans), "chips": iter(bags)}
 
 
 def furniture(world, layout, basket_size):
