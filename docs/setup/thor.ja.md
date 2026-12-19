@@ -38,6 +38,7 @@ source .venv/bin/activate
 | 使う段 | ライブラリ | 版 |
 |---|---|---|
 | G1 とのやりとり | [unitree_sdk2_python](https://github.com/unitreerobotics/unitree_sdk2_python)（CycloneDDS 0.10.2） | |
+| 頭のカメラ（[code/real/camera.py](../../code/real/camera.py)、PC2 の teleimager から） | [pyzmq](https://github.com/zeromq/pyzmq)・[zstandard](https://github.com/indygreg/python-zstandard) | 27.3.0 / 0.26.0 |
 | [1. 番号の読み取り](../steps/1-read-number.ja.md) | [easyocr](https://github.com/JaidedAI/EasyOCR) | 1.7.2 |
 | [2-A. 商品の検出](../steps/2a-find-items.ja.md) | [sam3](https://github.com/facebookresearch/sam3)（重みは入っている） | `e5c4f02` |
 | [2-B. 箱の検出](../steps/2b-find-boxes.ja.md) | [pupil-apriltags](https://github.com/pupil-labs/apriltags) | 1.0.4 |
@@ -46,6 +47,7 @@ source .venv/bin/activate
 | [4. 把持の確認・ハンド](../steps/4-check.ja.md) | [Dex1-1 のハンドのサーバー](#5-dex1-1-のハンド) | |
 | [0-B. テレオペ](../steps/0b-teleop.ja.md#thor-で動かす) | [xr_teleoperate](https://github.com/unitreerobotics/xr_teleoperate)（`.conda-teleop`、Python 3.10） | `7e5026e` |
 | [3-B. VLA](../steps/3b-vla.ja.md#thor-で動かすunitree_il_lerobotlerobot-041) | [unitree_IL_lerobot](https://github.com/unitreerobotics/unitree_IL_lerobot)（`.conda-lerobot`、Python 3.10、LeRobot 0.4.1） | `41c2805` |
+| [3-B. GR00T N1.6](../steps/3b-vla.ja.md#gr00t-n16isaac-gr00t-の-gr00t_1d6) | [Isaac-GR00T](https://github.com/NVIDIA/Isaac-GR00T)（`external/Isaac-GR00T/.venv`、Python 3.12、torch 2.10） | `9b37aa1` |
 | 全部 | [torch / torchvision](https://pytorch.org/)（CUDA 13） | 2.15.0 / 0.29.2 |
 
 - 機械：Jetson Thor（JetPack 7.1、Ubuntu 24.04、CUDA 13.0、メモリ 122 GB）
@@ -84,16 +86,4 @@ source .venv/bin/activate
 
 ## 5. Dex1-1 のハンド
 
-運営の Discord の連絡（2026-12-18）と、運営の資料「[HHT3 G1 開発コンテキスト（AI に読ませる用）](https://docs.google.com/document/d/1liNWs8Q6Jk8cvhKHODGzz10FvF4nlrQGvmGjsKPWj8U/edit)」によると：
-
-- 借りる Dex1-1 は 2 台ともモーター ID が 7。Unitree 公式のサーバー（[dex1_1_service](https://github.com/unitreerobotics/dex1_1_service)）は ID 0 と 1 しか探さないので、そのままでは動かない（Motors not found）
-- ハンドの貸出元が公開している、ID を広く探すように直したサーバーを使う：[g1-teleop-console の dex1_server](https://github.com/team-WAZA/g1-teleop-console/tree/main/scripts/teleop/dex1_server)。Thor ではビルド済み（`external/dex1/dex1_port_mapped/bin/dex1_1_gripper_server`）
-- G1 1 台にハンドは片手だけ
-- 左右は ID ではなく USB のポートで決まる。右が先：`DEX1_PORTS=<右>,<左>`。ハンドのない側は `-`。ないポートを書くと、サーバーは止まる
-- ポートは `ls /dev/ttyUSB* /dev/ttyCH343USB* /dev/ttyACM*` で確かめる
-- 動かす前に `DEX1_DETECT_ONLY=1` を付けて起動し、見つかった ID・ポート・左右を確かめる（この起動ではハンドは動かない）
-- ゼロ点合わせ（`--calibration`）はしない。角度がおかしいときはスタッフに声をかける
-
-```bash
-DEX1_PORTS=/dev/ttyUSB0,- DEX1_DETECT_ONLY=1 external/dex1/dex1_port_mapped/bin/dex1_1_gripper_server -n enP2p1s0
-```
+ハンドのサーバーは Thor ではなく PC2 で動かす（[G1 の 4.](g1.ja.md#4-dex1-1-のハンド)）。Thor の `external/dex1/` には Thor 用のビルドと、Thor のカーネル用の ch343 ドライバーがあるが、使わない。

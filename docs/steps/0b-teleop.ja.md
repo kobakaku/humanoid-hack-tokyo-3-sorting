@@ -24,5 +24,5 @@ export LD_LIBRARY_PATH=~/humanoid-hack-tokyo-3-sorting/.conda-teleop/lib
 - `--motion` は `rt/arm_sdk` を使う（Regular のまま）。xr_teleoperate の README では Regular は R1+X で、R2+A の Running mode には対応しない
 - PICO のブラウザで `https://<Thor の IP>:8012/?ws=wss://<Thor の IP>:8012` を開く（[xr_teleoperate の README](https://github.com/unitreerobotics/xr_teleoperate)）。`pass-through` なら PICO は Thor にだけつながればよい
 - 端末で `r` で動かし始め、`s` で記録の開始と保存、`q` で終わる。キーを読むので `ssh -t` か tmux の中で動かす
-- PC2 で [teleimager](https://github.com/unitreerobotics/teleimager) v2.0.8 が動いている必要がある。入っているかは当日まで分からない
+- PC2 で [teleimager](https://github.com/unitreerobotics/teleimager) が動いている必要がある。PC2 には v2.1.2 を入れた（[G1](../setup/g1.ja.md#3-頭のカメラ)）。xr_teleoperate は 2.0 の設定のキーを読むので、[xr_teleoperate.patch](../../code/real/s0b_teleop/xr_teleoperate.patch) で読み替えている。この形で頭の画像が 1 秒に 30 枚届いた（2026-12-19、ヘッドセットなし）
 - G1 なしで確かめた：腕の IK が解ける（1 回 2 ms）。teleimager と同じ形で画像を送る偽のサーバーに対して、カメラの設定を受け取るところまで進む
