@@ -46,6 +46,8 @@ STEP_MAX, TURN_MAX = 0.40, 1.6   # longest single walk [m] and turn [rad]
 TABLE_LIP = 0.11          # the table sticks out this far in front of the near row of boxes, if it cannot be measured [m]
 TOES = 0.145              # the feet reach this far ahead of the pelvis [m]
 FOOT_GAP = 0.03           # free space between the toes and the table [m]
+WALK_ERROR = 0.15         # an open-loop walk may end this share of its length off: kept free in front of the toes as well
+LIP_MIN = 0.035           # the table reaches at least this far in front of the boxes: seen from close, its front is partly below the picture [m]
 LAST_STEP = 0.10          # the last walk to the table is at most this long: an open-loop walk ends off by a part of its length [m]
 TURN_ROOM = 0.10          # step back this far from the basket before the feet turn on the spot: the chair is close to the legs [m]
 STANCE_OK = 0.03          # close enough to the wanted place in front of a box [m]
@@ -382,6 +384,24 @@ class Sorter:
         self.let_go(go)
         return False, "nothing in the hand"
 
+    def _release(self, segs, go):
+        """Play a place; after the raise, if the camera still sees something in the open hand, work the fingers to shake it off."""
+        k = next((i for i, s in enumerate(segs) if s.name == "raise"), len(segs) - 1) + 1
+        self._play(segs[:k], go)
+        if go and segs[k - 1].name == "raise":
+            seen = self._seen_in_hand()
+            for _ in range(2):
+                if seen is None or not seen.holding:
+                    break
+                self.log("  something still hangs on the open hand: working the fingers")
+                up = segs[k - 1]                                    # the raise, checked against the scene: down the same way
+                self._play([motion.Segment("lower", up.q7[::-1], up.waist[::-1], motion.HAND_OPEN, pause=0.3),
+                            motion.Segment("half", segs[k - 2].q7[-1][None], self.waist[None], 0.5, pause=0.4),
+                            motion.Segment("release", segs[k - 2].q7[-1][None], self.waist[None], motion.HAND_OPEN, pause=0.6),
+                            motion.Segment("raise", up.q7, up.waist, motion.HAND_OPEN)], go)
+                seen = self._seen_in_hand()
+        self._play(segs[k:], go)
+
     def _seen_in_hand(self):
         """perceive_held.look on a new frame, with the kind read again; None if it cannot tell."""
         try:
@@ -408,7 +428,7 @@ class Sorter:
             over = Box(number=None, center=np.asarray(p, float), yaw=basket.yaw, size=np.array([0.16, 0.16]), rim_z=basket.clear_z or basket.rim_z, floor_z=basket.floor_z)
             try:
                 segs, _ = self.planner.place(over, self.waist, payload)
-                self._play(segs, go)
+                self._release(segs, go)
                 return
             except motion.Rejected:
                 continue
@@ -670,10 +690,13 @@ class Sorter:
             self.face(0.0, go, motion.HAND_CLOSED, payload)          # trunk straight on the feet, then step back and turn the feet
             step = (-TURN_ROOM if not self.trip else 0.0, 0.0, float(np.clip(az, -TURN_MAX, TURN_MAX)))
         else:
-            lip = TABLE_LIP if self.lip is None else self.lip
+            lip = TABLE_LIP if self.lip is None else max(self.lip, LIP_MIN)
             edge = min(b.center @ deep - b.size[1] / 2 for b in self.scene.boxes) - lip
-            dist = max(BOX_DIST, box.center @ deep - (edge - TOES - FOOT_GAP))
-            to = box.center - deep * dist
+            to = None
+            for _ in range(3):                                       # the room left for the walk's own error depends on its length
+                n = 0.0 if to is None else float(np.linalg.norm(to))
+                dist = max(BOX_DIST, box.center @ deep - (edge - TOES - FOOT_GAP - WALK_ERROR * min(n, LAST_STEP)))
+                to = box.center - deep * dist
             if np.linalg.norm(to) < STANCE_OK:
                 return False
             n = np.linalg.norm(to)
@@ -721,7 +744,7 @@ class Sorter:
                 if gap is not None and gap < EMPTY_GAP / 2:
                     raise motion.Rejected("the item was lost on the way")
             self.log(f"place in box {number} at {box.center.round(3)}")
-            self._play(segs, go)
+            self._release(segs, go)
         except motion.Rejected:
             self._leave_table(go, payload)                           # still holding it: back to the basket with it
             raise
