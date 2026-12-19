@@ -6,6 +6,8 @@ A robot is anything with
   tick(dt)                          -> let dt pass (real: sleep; simulation: step)
   frame()                           -> scene_types.Frame from the head camera
   hand_gap()                        -> measured distance between the finger pads [m], or None if unknown
+  walk(dx, dy, dyaw, q7, waist, hand) -> step the feet: move by (dx, dy) in the base frame, then turn by dyaw, holding the
+                                       arm and waist at the given targets (only if can_walk)
 Robot.follow(segments) plays a plan from motion.py through those calls, with speed limits and a tracking check.
 RealG1 is the G1 over rt/arm_sdk (Unitree's balance control stays on; only the arms and the waist are commanded).
 """
@@ -27,6 +29,9 @@ WAIST_LAG = 0.20            # ... or a waist joint [rad]
 LAG_TIME = 0.4              # for this long [s]
 HAND_RAD = 5.0              # Dex1-1 angle sent for "open" [rad]; 0 is closed
 HAND_GAP_PER_RAD = 0.090 / 5.4   # pad distance per radian of the Dex1-1 [m/rad]
+WALK_SPEED = 0.12           # walking speed used for repositioning [m/s]
+TURN_SPEED = 0.30           # turning on the spot [rad/s]
+WALK_SETTLE = 1.2           # wait after a walk before measuring again [s]
 
 
 class Stopped(Exception):
@@ -35,6 +40,7 @@ class Stopped(Exception):
 
 class Robot:
     arm = None              # kinematics.Arm, set by the subclass
+    can_walk = False        # True if walk() moves the feet
 
     def follow(self, segments, log=print):
         """Play the segments. Raises Stopped if the robot does not follow or the plan does not start where the robot is."""
@@ -94,6 +100,7 @@ class RealG1(Robot):
         self.camera = Camera(camera_host)
         self._right = self.q()[RIGHT_ARM].copy()      # the right arm is held where it is
         self._hand = None
+        self._loco = None
 
     def q(self):
         return self.sender.measured_q(range(29))
@@ -120,6 +127,37 @@ class RealG1(Robot):
         while self.sender.busy():
             self.sender.update(q[15:29], self._hand)
             time.sleep(1.0 / RATE)
+
+    can_walk = True
+
+    def walk(self, dx, dy, dyaw, q7, waist, hand):
+        """Walk by (dx, dy) in the base frame, then turn by dyaw, with Unitree's own gait (LocoClient velocity commands).
+
+        The distance is only as good as the gait follows the commanded speed: measure the scene again afterwards.
+        """
+        if self._loco is None:
+            from unitree_sdk2py.g1.loco.g1_loco_client import LocoClient
+            self._loco = LocoClient()
+            self._loco.SetTimeout(5.0)
+            self._loco.Init()
+        dist = float(np.hypot(dx, dy))
+        phases = []
+        if dist > 1e-3:
+            phases.append((dx / dist * WALK_SPEED, dy / dist * WALK_SPEED, 0.0, dist / WALK_SPEED))
+        if abs(dyaw) > 1e-3:
+            phases.append((0.0, 0.0, float(np.sign(dyaw)) * TURN_SPEED, abs(dyaw) / TURN_SPEED))
+        dt = 1.0 / RATE
+        try:
+            for vx, vy, w, seconds in phases:
+                for k in range(int(np.ceil(seconds * RATE))):
+                    if k % int(0.3 * RATE) == 0:                     # each velocity command lasts 0.6 s: renew it before it runs out
+                        self._loco.SetVelocity(vx, vy, w, 0.6)
+                    self.command(q7, waist, hand)
+                    time.sleep(dt)
+                self._loco.StopMove()
+        finally:
+            self._loco.StopMove()
+        self.hold(WALK_SETTLE, q7, waist, hand)
 
     def command(self, q7, waist, hand):
         self._hand = float(hand) * HAND_RAD

@@ -15,6 +15,7 @@ is not set, late or wrong. The display has no fallback: without the LLM `read_or
 import base64
 import json
 import os
+import re
 import sys
 import unicodedata
 import urllib.request
@@ -28,7 +29,7 @@ BASE_URL = os.environ.get("VLM_BASE_URL", "").rstrip("/")
 MODEL = os.environ.get("VLM_MODEL", "")
 TIMEOUT_S = float(os.environ.get("VLM_TIMEOUT", "6"))
 NUMBERS = (1, 2, 3, 4, 5, 6)
-BOX_GRID = 1000.0          # Qwen3-VL gives box corners on a 0..1000 grid; set to 0 for a model that answers in pixels
+BOX_GRID = 1000.0          # Qwen3-VL gives box corners on a 0..1000 grid over the picture
 
 # Names the display may use for each product (Japanese and English), for the prompt and for matching the answer.
 PRODUCT_NAMES = {
@@ -58,12 +59,12 @@ def _jpeg_url(rgb, long_side=768):
     return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
 
 
-def ask(images, prompt, max_tokens=200):
-    """Send pictures and a question; return the JSON object in the answer, or None on any failure."""
+def ask_text(images, prompt, max_tokens=200):
+    """Send pictures and a question; return the answer's text, or None on any failure."""
     if not vlm_ready():
         return None
     content = [{"type": "image_url", "image_url": {"url": _jpeg_url(im)}} for im in images]
-    content.append({"type": "text", "text": prompt + "\nAnswer with one JSON object and nothing else."})
+    content.append({"type": "text", "text": prompt})
     body = {"model": MODEL, "temperature": 0, "max_tokens": max_tokens,
             "messages": [{"role": "user", "content": content}]}
     req = urllib.request.Request(BASE_URL + "/chat/completions", json.dumps(body).encode(),
@@ -71,10 +72,20 @@ def ask(images, prompt, max_tokens=200):
                                   "Authorization": "Bearer " + os.environ.get("VLM_API_KEY", "none")})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
-            text = json.load(r)["choices"][0]["message"]["content"] or ""
-        return json.loads(text[text.index("{"):text.rindex("}") + 1])
-    except Exception as e:  # late, unreachable or not JSON: the caller falls back
+            return json.load(r)["choices"][0]["message"]["content"] or ""
+    except Exception as e:  # late or unreachable: the caller falls back
         print(f"perceive_vlm: no answer ({type(e).__name__}: {e})", file=sys.stderr)
+        return None
+
+
+def ask(images, prompt, max_tokens=200):
+    """Send pictures and a question; return the JSON object in the answer, or None on any failure."""
+    text = ask_text(images, prompt + "\nAnswer with one JSON object and nothing else.", max_tokens)
+    try:
+        return json.loads(text[text.index("{"):text.rindex("}") + 1])
+    except (TypeError, ValueError) as e:
+        if text is not None:
+            print(f"perceive_vlm: answer is not JSON ({e})", file=sys.stderr)
         return None
 
 
@@ -315,35 +326,44 @@ def _kind_by_look(rgb, item):
     return "bag", 0.6 if length > 0.13 else 0.4
 
 
-def locate_items(rgb, max_items=24):
-    """[(kind, (u0, v0, u1, v1))] for each product the model sees in the picture, boxes in pixels of `rgb`;
+_BOX = re.compile(r'\[\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*"([a-z]+)"')
+
+
+def locate_items(rgb, max_items=14):
+    """[(kind, (u0, v0, u1, v1))] for the products the model sees in the picture, boxes in pixels of `rgb`;
     [] without the LLM. The boxes are rough: they say which patches of the picture belong to one product,
-    not where its edges are."""
+    not where its edges are, and the kind is a first reading (classify_items reads it again on the patch)."""
     h, w = rgb.shape[:2]
-    a = ask([rgb], "The picture is from a robot's head camera looking down into a shopping basket. "
-                   f"Find every product you can see in the basket, also the partly covered ones. Products: {PRODUCT_LOOKS}. "
-                   'Give {"items": [{"bbox_2d": [x1, y1, x2, y2], "label": "can" | "bag" | "caramel"}, ...]} '
-                   "with one entry per product.", max_tokens=1500)
-    found = a.get("items") if a else None
-    if not isinstance(found, list):
-        return []
+    text = ask_text([rgb], "The picture is from a robot's head camera looking down into a shopping basket. "
+                           f"Find the products you can see in the basket, the ones on top first, at most {max_items}. "
+                           f"Products: {PRODUCT_LOOKS}. "
+                           'Answer with one line of JSON and nothing else: {"items": [[x1, y1, x2, y2, "bag"], ...]}, '
+                           'one entry per product, the last element "can", "bag" or "caramel".', max_tokens=40 + 22 * max_items)
     out = []
-    for it in found[:max_items]:
-        kind, box = _kind(it.get("label")) if isinstance(it, dict) else None, it.get("bbox_2d") if isinstance(it, dict) else None
-        if kind is None or not isinstance(box, list) or len(box) != 4:
-            continue
-        try:
-            x0, y0, x1, y1 = (float(v) for v in box)
-        except (TypeError, ValueError):
-            continue
+    # read entry by entry, so that an answer cut off at the token limit still gives its complete entries
+    for x0, y0, x1, y1, label in _BOX.findall(text or ""):
+        kind = _kind(label)
         # the model answers on a 0..1000 grid over the picture, whatever its size
-        u0, u1 = sorted((x0 * w / BOX_GRID, x1 * w / BOX_GRID))
-        v0, v1 = sorted((y0 * h / BOX_GRID, y1 * h / BOX_GRID))
-        u0, v0, u1, v1 = max(0.0, u0), max(0.0, v0), min(w - 1.0, u1), min(h - 1.0, v1)
-        if u1 - u0 < 8 or v1 - v0 < 8 or (u1 - u0) * (v1 - v0) > 0.5 * w * h:
+        u0, u1 = sorted((float(x0) * w / BOX_GRID, float(x1) * w / BOX_GRID))
+        v0, v1 = sorted((float(y0) * h / BOX_GRID, float(y1) * h / BOX_GRID))
+        box = (round(max(0.0, u0)), round(max(0.0, v0)), round(min(w - 1.0, u1)), round(min(h - 1.0, v1)))
+        if kind is None or box[2] - box[0] < 8 or box[3] - box[1] < 8 or (box[2] - box[0]) * (box[3] - box[1]) > 0.5 * w * h:
             continue
-        out.append((kind, (round(u0), round(v0), round(u1), round(v1))))
+        if any(_overlap(box, b) > 0.8 for _, b in out):          # the same product listed again
+            continue
+        out.append((kind, box))
+        if len(out) >= max_items:
+            break
     return out
+
+
+def _overlap(a, b):
+    """Intersection over union of two boxes (u0, v0, u1, v1)."""
+    iw, ih = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    if iw <= 0 or ih <= 0:
+        return 0.0
+    inter = iw * ih
+    return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)
 
 
 def classify_items(rgb, items, batch=12):

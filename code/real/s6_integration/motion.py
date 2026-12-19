@@ -22,7 +22,7 @@ MAX_JUMP = 0.35           # largest joint change between two samples of a straig
 PRE_BACK = 0.10           # the tool stops this far before the grasp, along the approach [m]
 OVER_RIM = 0.06           # the lowest point of the hand and of what it holds passes this far above rims [m]
 AIM_AZIMUTH = 0.35        # the waist is turned so the target sits this far to the left of the torso's forward [rad]
-YAW_RANGE = (-1.9, 1.9)   # waist yaw used [rad]
+YAW_RANGE = (-2.4, 2.4)   # waist yaw used [rad] (the joint allows 2.618)
 LEANS = (0.0, 0.15, 0.3, 0.4)   # forward leans (waist pitch) tried in this order [rad]
 HAND_OPEN, HAND_CLOSED = 1.0, 0.0
 # Postures the arm can pass through when the straight way is blocked (zero is upper arm down, forearm forward):
@@ -335,6 +335,8 @@ class Planner:
         length = payload[0] if payload else 0.05
         waist = np.array([self.aim(box.center), lean])
         segs = [self.turn(self.carry, waist_now, waist, HAND_CLOSED, payload, name="turn to box")]
+        if payload:   # a bag is wider than the box and folds as it goes in: over the box it counts as no wider than the opening
+            payload = (payload[0], min(payload[1], max(0.02, min(box.size) / 2 - 0.035)))
         heading = waist[0] + AIM_AZIMUTH
         towards = -np.asarray(box.center, float) / max(np.linalg.norm(box.center), 1e-6)   # from the box to the robot
         room = max(0.0, min(box.size) / 2 - 0.04)       # the release point may sit this far off the middle of the opening

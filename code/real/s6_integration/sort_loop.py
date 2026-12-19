@@ -34,6 +34,11 @@ SURE = 0.8                # an item's kind is trusted from this score on
 MAX_TILT = 2.5            # the floor may look this tilted before the camera pose is distrusted [deg]
 HAND_BODY = 0.035         # half thickness of the gripper body: the camera sees its top surface [m]
 HAND_MISMATCH = 0.04      # the hand may be seen this far from where the joint angles put it [m]
+BASKET_DIST = 0.42        # the robot stands with the basket centre this far ahead of the waist [m] (the chair under it must stay clear of the legs)
+BOX_DIST = 0.46           # ... and a box centre this far [m]
+NEAR_ENOUGH = 0.04        # no walking for less than this [m]
+WAIST_COVERS = 1.3        # the feet turn only for what is further to the side than this [rad]
+STEP_MAX, TURN_MAX = 0.40, 1.6   # longest single walk [m] and turn [rad]
 START_POSE = np.array([-1.35, 0.57, -0.55, 1.0, 0.57, 0.19, -1.51])   # arm forward and up (the replay starts here)
 
 
@@ -69,6 +74,44 @@ class Sorter:
         touching = self._touching()
         segs = P.route(self.q7, P.carry, self.waist, motion.HAND_OPEN, skip_first=tuple(touching), name="to carry")
         self._play(segs, go)
+
+    def walk(self, dx, dy, dyaw, go, payload=None):
+        """Step the feet by (dx, dy) and turn by dyaw, arm in the carry posture, trunk upright. What is known of the scene
+        moves the other way in the base frame; it is measured again before anything is planned on it."""
+        if not self.robot.can_walk:
+            raise motion.Rejected("out of reach, and this robot does not walk")
+        n = np.hypot(dx, dy)
+        if n > STEP_MAX:
+            dx, dy = dx * STEP_MAX / n, dy * STEP_MAX / n
+        dyaw = float(np.clip(dyaw, -TURN_MAX, TURN_MAX))
+        hand = motion.HAND_CLOSED if payload else motion.HAND_OPEN
+        if abs(self.waist[1]) > 1e-3:                               # stand upright before stepping
+            self._play([self.planner.turn(self.q7, self.waist, np.array([self.waist[0], 0.0]), hand, payload, name="upright")], go)
+        self.log(f"walk: {dx:+.2f} m ahead, {dy:+.2f} m left, turn {np.degrees(dyaw):+.0f} deg")
+        if go:
+            self.robot.walk(dx, dy, dyaw, self.q7, self.waist, hand)
+        c, s = np.cos(-dyaw), np.sin(-dyaw)
+        def moved(p):
+            v = np.asarray(p, float) - [dx, dy]
+            return np.array([c * v[0] - s * v[1], s * v[0] + c * v[1]])
+        if self.scene.basket is not None:
+            self.scene.basket.center, self.scene.basket.yaw = moved(self.scene.basket.center), self.scene.basket.yaw - dyaw
+        for b in self.scene.boxes:
+            b.center, b.yaw = moved(b.center), b.yaw - dyaw
+        self._replan()
+
+    def stand_for(self, xy, want, go, payload=None):
+        """Walk so that the point xy (base frame) is `want` metres from the waist and within what the waist can turn to.
+        Returns True if the feet moved."""
+        d, az = float(np.hypot(*xy)), float(np.arctan2(xy[1], xy[0]))
+        turn = az - float(np.clip(az, -WAIST_COVERS, WAIST_COVERS))
+        ahead = d - want
+        if abs(ahead) < NEAR_ENOUGH:
+            ahead = 0.0
+        if ahead == 0.0 and abs(turn) < 0.05:
+            return False
+        self.walk(ahead * np.cos(az), ahead * np.sin(az), turn, go, payload)
+        return True
 
     def _touching(self):
         """Names of the scene cuboids the arm is next to right now."""
@@ -108,6 +151,8 @@ class Sorter:
 
     def look(self, go):
         """Face the basket and measure it and the pile. Returns (frame, items)."""
+        if self.scene.basket is not None:                           # it may have moved in the base frame: the feet stepped
+            self.basket_yaw = float(np.clip(np.arctan2(*self.scene.basket.center[::-1]), -WAIST_COVERS, WAIST_COVERS))
         self.face(self.basket_yaw, go, name="turn to basket")
         frame = self.robot.frame()
         self._stance(frame)
@@ -129,6 +174,9 @@ class Sorter:
         """Take one item of this kind. Returns its payload size, or None if nothing of the kind could be taken."""
         for attempt in range(TRIES):
             frame, items = self.look(go)
+            if self.robot.can_walk and np.abs(self.q7 - self.planner.carry).max() < 1e-3 and \
+                    self.stand_for(self.scene.basket.center, BASKET_DIST, go):
+                frame, items = self.look(go)                        # measured again from the new place
             basket = self.scene.basket
             grasps = grasping.find_grasps(frame, basket, items, kind)
             grasps.sort(key=lambda g: g.item is None or g.item.score < SURE)   # items whose kind is doubtful come last
@@ -239,7 +287,16 @@ class Sorter:
 
     def place(self, number, payload, go):
         box = self._measure_box(number, payload, go)
-        segs, _ = self.planner.place(box, self.waist, payload)
+        try:
+            segs, _ = self.planner.place(box, self.waist, payload)
+        except motion.Rejected as e:
+            if not self.robot.can_walk:
+                raise
+            self.log(f"  box {number} is out of reach from here ({str(e).split(' | ')[0]}): stepping closer")
+            self.face(float(np.clip(self.waist[0], -WAIST_COVERS, WAIST_COVERS)), go, motion.HAND_CLOSED, payload)
+            self.stand_for(box.center, BOX_DIST, go, payload)
+            box = self._measure_box(number, payload, go)
+            segs, _ = self.planner.place(box, self.waist, payload)
         if go:
             gap = self.robot.hand_gap()
             if gap is not None and gap < EMPTY_GAP / 2:
