@@ -33,7 +33,8 @@ class _Latest(threading.Thread):
         self.sock = ctx.socket(zmq.SUB)
         self.sock.setsockopt(zmq.CONFLATE, 1)
         self.sock.setsockopt(zmq.LINGER, 0)
-        self.sock.connect(f"tcp://{host}:{port}")
+        self.endpoint = f"tcp://{host}:{port}"
+        self.sock.connect(self.endpoint)
         self.sock.setsockopt_string(zmq.SUBSCRIBE, "")
         self.msg, self.t, self.n = None, 0.0, 0
         self.cond = threading.Condition()
@@ -49,7 +50,7 @@ class _Latest(threading.Thread):
     def wait_newer(self, n, timeout):
         with self.cond:
             if not self.cond.wait_for(lambda: self.n > n, timeout):
-                raise TimeoutError("no frame from teleimager. Is teleimager-server running on PC2?")
+                raise TimeoutError(f"no new frame from {self.endpoint}. Is teleimager-server running on PC2?")
             return self.msg, self.t, self.n
 
 
@@ -61,21 +62,29 @@ def _decode_depth(packet):
 
 
 class Camera:
-    """teleimager on PC2: color and depth come on separate streams; read() pairs the newest of each."""
+    """Wait for both teleimager streams to advance. Arrival times are not hardware timestamps."""
 
     def __init__(self, host="192.168.123.164", color_port=55555, depth_port=56001, K=K_640x480, timeout=5.0):
         import zmq
         ctx = zmq.Context.instance()
         self.color, self.depth = _Latest(ctx, host, color_port), _Latest(ctx, host, depth_port)
-        self.K, self.timeout, self._n = np.asarray(K, float), timeout, 0
+        self.K, self.timeout = np.asarray(K, float), timeout
+        self._color_n = self._depth_n = 0
         self.skew = 0.0   # Thor arrival time of color minus depth for the last read [s]
 
     def read(self):
-        jpg, t, self._n = self.color.wait_newer(self._n, self.timeout)
-        dpk, td, _ = self.depth.wait_newer(0, self.timeout)
+        deadline = time.monotonic() + self.timeout
+        self.color.wait_newer(self._color_n, self.timeout)
+        dpk, td, depth_n = self.depth.wait_newer(self._depth_n, max(0, deadline - time.monotonic()))
+        # Color may have advanced again while we were waiting for depth.
+        jpg, t, color_n = self.color.wait_newer(self._color_n, 0)
         rgb = cv2.cvtColor(cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+        depth = _decode_depth(dpk)
+        if depth.shape != rgb.shape[:2]:
+            raise ValueError(f"depth {depth.shape} does not match RGB {rgb.shape[:2]}")
+        self._color_n, self._depth_n = color_n, depth_n
         self.skew = t - td
-        return rgb, _decode_depth(dpk), self.K, t
+        return rgb, depth, self.K, t
 
 
 class ServerCamera:
@@ -113,13 +122,17 @@ def main():
     ap.add_argument("--n", type=int, default=30)
     ap.add_argument("--save", help="save the last frame as npz (rgb, depth, K)")
     a = ap.parse_args()
+    if a.n < 1:
+        ap.error("--n must be positive")
     cam = ServerCamera(a.host) if a.server else Camera(a.host)
     cam.read()
-    t0 = time.time()
+    t0 = time.monotonic()
     for _ in range(a.n):
-        rgb, depth, K, t = cam.read()
-    dt = (time.time() - t0) / a.n
-    v = depth[depth > 0]
+        rgb, depth, K, _ = cam.read()
+    dt = (time.monotonic() - t0) / a.n
+    v = depth[np.isfinite(depth) & (depth > 0)]
+    if not v.size:
+        raise SystemExit("no valid depth in the last frame; capture not saved")
     print(f"{rgb.shape[1]}x{rgb.shape[0]}, {1 / dt:.1f} frames/s, depth valid {v.size / depth.size:.0%}, "
           f"{v.min():.2f}-{v.max():.2f} m, median {np.median(v):.3f} m"
           + ("" if a.server else f", color-depth arrival skew {cam.skew * 1000:+.0f} ms"))
