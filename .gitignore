@@ -12,6 +12,8 @@ __pycache__/
 !/code/sim/venue.py
 !/code/sim/chair.py
 !/code/sim/chair_reach.py
+!/code/sim/chair_pick.py
+!/code/sim/pick_policy.py
 !/code/sim/products.py
 !/code/sim/reach.py
 !/code/sim/g1.py

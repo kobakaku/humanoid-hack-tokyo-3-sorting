@@ -16,10 +16,13 @@ config = json.loads((root / "code/sim/config/layout-estimate.json").read_text())
 parser = argparse.ArgumentParser()
 flaps = parser.add_mutually_exclusive_group()
 flaps.add_argument(
-    "--upright", action="store_true", help="25 cm rim, matching the basket (default)"
+    "--upright", action="store_true", help="Include upright flaps (default)"
 )
 flaps.add_argument(
-    "--folded", dest="upright", action="store_false", help="Alternative 17 cm rim"
+    "--folded",
+    dest="upright",
+    action="store_false",
+    help="Use the box body height without flaps",
 )
 parser.set_defaults(upright=True)
 parser.add_argument("--view", action="store_true")
@@ -52,7 +55,9 @@ if args.centered and not on_chair:
 output = args.output
 output.mkdir(parents=True, exist_ok=True)
 scene = ET.Element("mujoco", model="Pickers tabletop")
-ET.SubElement(scene, "option", timestep="0.002", integrator="implicitfast")
+option = ET.SubElement(scene, "option", timestep="0.002", integrator="implicitfast")
+if on_chair:
+    option.attrib.update(cone="elliptic", impratio="30")
 visual = ET.SubElement(scene, "visual")
 ET.SubElement(visual, "global", offwidth="1200", offheight="800")
 world = ET.SubElement(scene, "worldbody")
@@ -117,6 +122,8 @@ if on_chair:
         layout.update(config["chair_centered"])
     w, d, h = layout["case_width_depth_height"]
     centers = layout["box_centers"] if args.layout == "chair-boxes" else []
+    bw, bd, body_height = layout["box_width_depth_body"]
+    bh = body_height + (layout["estimated_flap"] if args.upright else 0)
     footprints = []
     x, y, support = chair.furniture(world, layout, (ow, od))
     ow, od = od, ow
@@ -193,7 +200,12 @@ for k, (cx, cy) in enumerate(centers):
     container(
         f"bin_{k}", cx - w / 2, d / 2 - cy, h, bw, bd, bh, 0.35, 0.4, ".65 .41 .21"
     )
-    tag_panel(k + 1, cx - w / 2, d / 2 - cy + bd / 2, h + bh - 6)
+    if on_chair:
+        chair.number_panel(
+            world, k + 1, cx - w / 2, d / 2 - cy, h + body_height / 2, bd
+        )
+    else:
+        tag_panel(k + 1, cx - w / 2, d / 2 - cy + bd / 2, h + bh - 6)
 
 if centers:
     ET.SubElement(
@@ -278,23 +290,27 @@ levels = (
     + [26.5]
     + [29.8, 34, 34, 38.2, 41.5, 46.5, 46.5]
 )
+if on_chair:
+    pile = chair.mixed_pile(rng)
 for k, (kind, dx, dy, shape, size, mass, color) in enumerate(items):
-    roll = -90 if kind == "can" and k >= 18 else 0
-    if roll:
-        dx, dy = (k - 18.5) * 19, 0
-    dx, dy = np.array([dx, dy]) + rng.uniform(-0.55, 0.55, 2)
-    yaw = rng.uniform(-8, 8) if kind == "chips" else rng.uniform(-45, 45)
-    orientation = {"euler": f"{roll} 0 {yaw}"}
     if on_chair:
-        # Rotate the entire pack, including the two horizontal cans, with the basket.
-        dx, dy = -dy, dx
-        rot = Rotation.from_euler("ZXZ", [90, roll, yaw], degrees=True)
+        (dx, dy, dz), angles = next(pile[kind])
+        rot = Rotation.from_euler("xyz", angles, degrees=True)
         orientation = {"quat": " ".join(map(str, rot.as_quat(scalar_first=True)))}
+        z = support + basket["assumed_floor"] + dz
+    else:
+        roll = -90 if kind == "can" and k >= 18 else 0
+        if roll:
+            dx, dy = (k - 18.5) * 19, 0
+        dx, dy = np.array([dx, dy]) + rng.uniform(-0.55, 0.55, 2)
+        yaw = rng.uniform(-8, 8) if kind == "chips" else rng.uniform(-45, 45)
+        orientation = {"euler": f"{roll} 0 {yaw}"}
+        z = support + oh - ih + levels[k]
     body = ET.SubElement(
         world,
         "body",
         name=f"{kind}_{k}",
-        pos=cm((x + dx, y + dy, support + oh - ih + levels[k])),
+        pos=cm((x + dx, y + dy, z)),
         **orientation,
     )
     ET.SubElement(body, "freejoint")
@@ -317,6 +333,8 @@ if on_chair:
     metadata.update(
         layout,
         box_centers=centers,
+        box_labels=chair.LABELS if centers else [],
+        seed=args.seed,
         basket_center_xy_cm=[x, y],
         basket_rim_cm=support + oh,
     )

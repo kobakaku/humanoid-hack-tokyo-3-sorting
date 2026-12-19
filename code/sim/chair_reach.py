@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 
 import mujoco as mj
 import numpy as np
+from chair import destination
 from g1 import ARM
 from scipy.optimize import least_squares
 from scipy.sparse import csr_matrix
@@ -21,13 +22,15 @@ CLEARANCE = 0.005
 TOLERANCE = 0.01
 
 
-def build(centered):
+def build(centered, seed=4):
     with TemporaryDirectory() as tmp:
         cmd = [
             sys.executable,
             str(Path(__file__).with_name("venue.py")),
             "--layout",
             "chair-boxes",
+            "--seed",
+            str(seed),
             "--export-only",
             "--output",
             tmp,
@@ -76,9 +79,9 @@ class Reach:
             p = m.geom(f"bin_{i}_floor").pos.copy()
             wall = m.geom(f"bin_{i}_side1")
             p[2] = wall.pos[2] + wall.size[2] + 0.07
-            # Stay inside the opening, 5 cm nearer and up to 4 cm toward the G1 midline.
-            p[1] += 0.05
-            p[0] += np.clip(self.pelvis[0] - p[0], -0.04, 0.04)
+            # Bias toward the robot while retaining lateral clearance in the narrow opening.
+            p[1] += 0.06 if i == 5 else 0.05
+            p[0] += np.clip(self.pelvis[0] - p[0], -0.015, 0.015)
             self.targets[i + 1] = p
 
     def reset(self):
@@ -210,7 +213,7 @@ class Reach:
                 for box, target in self.targets.items():
                     if box in paths:
                         continue
-                    for tilt in (0, 30, 50):
+                    for tilt in (0, 30, 50, 60):
                         goal = self.solve(home, target, tilt)
                         if goal is not None:
                             goals[box] = goal
@@ -252,7 +255,7 @@ class Reach:
         ), f"yaw {np.degrees(path[0, 0]):.0f} deg, error {err * 1000:.2f} mm"
 
 
-def replay(m, frames):
+def replay(m, frames, phases=None, policy="Empty hand"):
     from mujoco import viewer
 
     keys = SimpleQueue()
@@ -284,8 +287,10 @@ def replay(m, frames):
                     t, paused = len(frames[box]) / 50, True
             if t > len(frames[box]) / 50 + 3:
                 box, t = boxes[(boxes.index(box) + 1) % len(boxes)], 0
+            index = min(len(frames[box]) - 1, round(t * 50))
+            phase = f"\n{phases[box][index]}" if phases else ""
             with window.lock():
-                d.qpos[:] = frames[box][min(len(frames[box]) - 1, round(t * 50))]
+                d.qpos[:] = frames[box][index]
                 mj.mj_forward(m, d)
                 m.geom_rgba[:] = colors
                 for tail in ("floor", "side1", "side-1", "end1", "end-1"):
@@ -296,7 +301,7 @@ def replay(m, frames):
                 (
                     int(mj.mjtFont.mjFONT_SHADOW),
                     None,
-                    f"Empty hand | Box {box} | 2x replay\n1-6 box   E endpoint   R restart   Space pause",
+                    f"{policy} | {destination(box)} | 2x replay{phase}\n1-6 slot   E endpoint   R restart   Space pause",
                     None,
                 )
             )
@@ -316,12 +321,12 @@ def main():
     frames = {}
     for box in reach.targets:
         if box not in paths:
-            print(f"Box {box}: no path found")
+            print(f"{destination(box)}: no path found")
             continue
         history, status = reach.simulate(box, paths[box])
         if history is not None:
             frames[box] = history
-        print(f"Box {box}: {status}", flush=True)
+        print(f"{destination(box)}: {status}", flush=True)
     print(f"Empty-hand reaches: {len(frames)}/6", flush=True)
     if args.view and frames:
         replay(reach.m, frames)

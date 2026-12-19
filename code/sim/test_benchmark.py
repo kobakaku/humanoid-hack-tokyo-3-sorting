@@ -6,13 +6,15 @@ import tempfile
 import unittest
 from argparse import Namespace
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import mujoco as mj
 import numpy as np
 from benchmark import Episode, make_scene, orientation
-from chair import yaw_preview
+from chair import LABELS, yaw_preview
+from chair_pick import HOME, OPEN, Transfer, Trial, practice_scene
 from dream_sim import decode, feed
+from pick_policy import Candidate, Rejected, can_candidates
 
 
 class ChairLayout(unittest.TestCase):
@@ -49,11 +51,27 @@ class ChairLayout(unittest.TestCase):
                     <= table.size[:2]
                 ).all()
             )
-            self.assertEqual(m.geom(f"tag_{i + 1}_paper").contype[0], 0)
+            np.testing.assert_allclose(floor.size[:2] * 2, [0.166, 0.246])
+            self.assertAlmostEqual(m.geom(f"bin_{i}_end1").size[2] * 2, 0.245)
+            if LABELS[i] is not None:
+                paper = m.geom(f"number_{LABELS[i]}_paper")
+                self.assertEqual(paper.contype[0], 0)
+                self.assertAlmostEqual(paper.pos[0], floor.pos[0])
+                self.assertGreater(
+                    (paper.pos[1] - floor.pos[1]) * (1 if i < 3 else -1), floor.size[1]
+                )
+        self.assertEqual(LABELS, [None, 3, 1, None, 4, 5])
+        self.assertFalse(any(m.geom(i).name.startswith("tag_") for i in range(m.ngeom)))
         for row in (floors[:3], floors[3:]):
             self.assertGreater(row[0].pos[0], row[1].pos[0])
             self.assertGreater(row[1].pos[0], row[2].pos[0])
         self.assertGreater(floors[0].pos[1], floors[3].pos[1])
+
+    def test_folded_boxes(self):
+        m = self.scene(
+            "chair-boxes", "chair-boxes-centered-standard", "--centered", "--folded"
+        )
+        self.assertAlmostEqual(m.geom("bin_0_side1").size[2] * 2, 0.162)
 
     def test_left_basket_and_empty_turn(self):
         m = self.scene("chair", "chair")
@@ -87,6 +105,85 @@ class ChairLayout(unittest.TestCase):
             )
             self.assertTrue((d.xpos[products, 2] > basket.pos[2]).all())
             self.assertFalse(d.warning.number.any())
+
+
+class CanSelection(unittest.TestCase):
+    def test_tilted_lid_and_occlusion(self):
+        y, x = (np.indices((101, 101)) - 50) * 0.001
+        angle = np.deg2rad(15)
+        normal = np.array([np.sin(angle), 0.0, np.cos(angle)])
+        xyz = np.stack((x * np.cos(angle), y, 0.71 - x * np.sin(angle)), axis=-1)
+        rgb = np.zeros_like(xyz, dtype=np.uint8)
+        rgb[x * x + y * y < 0.0345**2] = [220, 20, 20]
+        region = (np.zeros(2), np.array([0.16, 0.235]), 0.70)
+        (choice,) = can_candidates(rgb, xyz, *region)
+        self.assertEqual(choice.kind, "can")
+        np.testing.assert_allclose(
+            choice.center, [0, 0, 0.71] - 0.033 * normal, atol=0.001
+        )
+        np.testing.assert_allclose(choice.up, normal, atol=1e-6)
+        self.assertAlmostEqual(choice.jaws @ normal, 0.0)
+        rgb[:50] = 0
+        self.assertFalse(can_candidates(rgb, xyz, *region))
+
+
+class LoadedTransfer(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.planner = Transfer(practice_scene())
+        # Substitute a camera estimate to keep these physics checks independent of OpenGL and MLX.
+        cls.choice = Candidate(
+            (147, 364), np.array([0.36916, 0.58992, 0.73554]), np.array([1.0, 0.0, 0.0])
+        )
+
+    def test_mixed_can_to_number_one(self):
+        planner = Transfer(practice_scene(mixed=True, seed=4))
+        # Use the observed lid surface as an RGB-D surrogate, not the free body's pose.
+        choice = Candidate(
+            (201, 338),
+            np.array([0.39330066, 0.54081149, 0.67773301]),
+            np.array([0.99967709, 0.00020872, 0.0254100]),
+            "can",
+            np.array([-0.02541096, 0.00820706, 0.9996434]),
+        )
+        trial = Trial(planner)
+        trial.run(LABELS.index(1) + 1, choice)
+        self.assertEqual(trial.labels[-1], "Placement verified")
+        self.assertTrue(planner.m.body(trial.obj).name.startswith("can_"))
+        self.assertLess(trial.drift, 0.01)
+
+    def test_no_contact_blocks_home_and_turn(self):
+        trial = Trial(self.planner)
+        with (
+            patch("chair_pick.CLOSED", OPEN),
+            self.assertRaisesRegex(Rejected, "two-finger"),
+        ):
+            trial.run(5, self.choice)
+        self.assertNotIn("Return to home", trial.labels)
+        self.assertNotIn("Turn to boxes", trial.labels)
+        self.assertNotIn("Release", trial.labels)
+
+    def test_hold_home_turn_release(self):
+        trial = Trial(self.planner)
+        trial.run(5, self.choice)
+        self.assertEqual(trial.labels[-1], "Placement verified")
+        self.assertLess(trial.drift, 0.01)
+        phases = [
+            "Test lift",
+            "Home",
+            "Turn to boxes",
+            "Settle yaw",
+            "Move over box",
+            "Release",
+        ]
+        indices = [trial.labels.index(name) for name in phases]
+        self.assertEqual(indices, sorted(indices))
+        joints = np.asarray(trial.frames)[:, self.planner.q]
+        np.testing.assert_allclose(joints[indices[2], 1:], HOME, atol=0.01)
+        self.assertLess(np.max(abs(joints[indices[2] : indices[3], 1:] - HOME)), 0.01)
+        self.assertLess(np.ptp(joints[indices[4] :, 0]), 0.01)
+        with self.assertRaises(Rejected):
+            trial.verify_result(6)
 
 
 class Sorting(unittest.TestCase):
