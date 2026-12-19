@@ -53,14 +53,25 @@ class Sorter:
         self.q7, self.waist = segments[-1].q7[-1].copy(), segments[-1].waist[-1].copy()
 
     def to_carry(self, go):
-        """From wherever the arm is to the carry posture, by way of START_POSE if the direct way is blocked."""
+        """From wherever the arm is to the carry posture, by way of START_POSE if the direct way is blocked.
+
+        The arm may start touching the model of the robot's own legs (it hangs beside the thigh when Unitree holds it):
+        whatever it touches at the start is left out of the check for the first move only.
+        """
         P = self.planner
         if np.abs(self.q7 - P.carry).max() < 1e-3:
             return
+        touching = []
+        pts, radii = motion.spheres(self.arm, P._full(self.q7, self.waist), motion.HAND_OPEN)
+        for c in P.world:
+            if motion.clearance(pts, radii, [c], self.arm.fk(P._full(self.q7, self.waist), "torso_link"))[0] < P.margin:
+                touching.append(c.name)
+        if touching:
+            self.log(f"  the arm starts next to: {', '.join(touching)}")
         try:
-            segs = [P.joints(self.q7, P.carry, self.waist, motion.HAND_OPEN, name="to carry")]
+            segs = [P.joints(self.q7, P.carry, self.waist, motion.HAND_OPEN, skip=tuple(touching), name="to carry")]
         except motion.Rejected:
-            segs = [P.joints(self.q7, START_POSE, self.waist, motion.HAND_OPEN, name="arm forward"),
+            segs = [P.joints(self.q7, START_POSE, self.waist, motion.HAND_OPEN, skip=tuple(touching), name="arm forward"),
                     P.joints(START_POSE, P.carry, self.waist, motion.HAND_OPEN, name="to carry")]
         self._play(segs, go)
 

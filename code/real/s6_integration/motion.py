@@ -90,7 +90,7 @@ def world_of(scene, body=True):
         out.append(Cuboid(f"{label}_table", np.array([*box.center, box.floor_z - 0.2]), np.array([box.size[0] / 2 + 0.05, box.size[1] / 2 + 0.05, 0.2]), box.yaw))
     if body:   # trunk and head (turn with the waist), pelvis and legs (fixed)
         out.append(Cuboid("trunk", np.array([0.0, 0.0, 0.20]), np.array([0.10, 0.12, 0.28]), 0.0, "torso"))   # in torso_link
-        out.append(Cuboid("legs", np.array([0.0, 0.0, -0.45]), np.array([0.13, 0.17, 0.42]), 0.0))
+        out.append(Cuboid("legs", np.array([0.0, 0.0, -0.45]), np.array([0.11, 0.15, 0.42]), 0.0))
     return out
 
 
