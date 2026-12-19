@@ -86,16 +86,4 @@ source .venv/bin/activate
 
 ## 5. Dex1-1 hand
 
-According to the organizers' Discord message (2026-12-18) and their document "[HHT3 G1 development context (for AI)](https://docs.google.com/document/d/1liNWs8Q6Jk8cvhKHODGzz10FvF4nlrQGvmGjsKPWj8U/edit)" (Japanese):
-
-- Both lent Dex1-1 hands have motor ID 7. Unitree's official server ([dex1_1_service](https://github.com/unitreerobotics/dex1_1_service)) searches only IDs 0 and 1, so it does not work as is (Motors not found)
-- Use the server published by the lender of the hands, which searches more IDs: [dex1_server in g1-teleop-console](https://github.com/team-WAZA/g1-teleop-console/tree/main/scripts/teleop/dex1_server). It is built on Thor (`external/dex1/dex1_port_mapped/bin/dex1_1_gripper_server`)
-- Each G1 has only one hand
-- Side is set by USB port, not ID. Right first: `DEX1_PORTS=<right>,<left>`; `-` for the side without a hand. A port that does not exist makes the server stop
-- Find ports with `ls /dev/ttyUSB* /dev/ttyCH343USB* /dev/ttyACM*`
-- Before moving anything, start with `DEX1_DETECT_ONLY=1` and read the ID, port and side it finds (the hand does not move in this mode)
-- Do not run the zero calibration (`--calibration`). If an angle looks wrong, ask the staff
-
-```bash
-DEX1_PORTS=/dev/ttyUSB0,- DEX1_DETECT_ONLY=1 external/dex1/dex1_port_mapped/bin/dex1_1_gripper_server -n enP2p1s0
-```
+The hand server runs on PC2, not on Thor ([G1, section 4](g1.md#4-dex1-1-hand)). Thor's `external/dex1/` keeps a Thor build and the ch343 driver built for Thor's kernel; they are not used.

@@ -86,16 +86,4 @@ source .venv/bin/activate
 
 ## 5. Dex1-1 のハンド
 
-運営の Discord の連絡（2026-12-18）と、運営の資料「[HHT3 G1 開発コンテキスト（AI に読ませる用）](https://docs.google.com/document/d/1liNWs8Q6Jk8cvhKHODGzz10FvF4nlrQGvmGjsKPWj8U/edit)」によると：
-
-- 借りる Dex1-1 は 2 台ともモーター ID が 7。Unitree 公式のサーバー（[dex1_1_service](https://github.com/unitreerobotics/dex1_1_service)）は ID 0 と 1 しか探さないので、そのままでは動かない（Motors not found）
-- ハンドの貸出元が公開している、ID を広く探すように直したサーバーを使う：[g1-teleop-console の dex1_server](https://github.com/team-WAZA/g1-teleop-console/tree/main/scripts/teleop/dex1_server)。Thor ではビルド済み（`external/dex1/dex1_port_mapped/bin/dex1_1_gripper_server`）
-- G1 1 台にハンドは片手だけ
-- 左右は ID ではなく USB のポートで決まる。右が先：`DEX1_PORTS=<右>,<左>`。ハンドのない側は `-`。ないポートを書くと、サーバーは止まる
-- ポートは `ls /dev/ttyUSB* /dev/ttyCH343USB* /dev/ttyACM*` で確かめる
-- 動かす前に `DEX1_DETECT_ONLY=1` を付けて起動し、見つかった ID・ポート・左右を確かめる（この起動ではハンドは動かない）
-- ゼロ点合わせ（`--calibration`）はしない。角度がおかしいときはスタッフに声をかける
-
-```bash
-DEX1_PORTS=/dev/ttyUSB0,- DEX1_DETECT_ONLY=1 external/dex1/dex1_port_mapped/bin/dex1_1_gripper_server -n enP2p1s0
-```
+ハンドのサーバーは Thor ではなく PC2 で動かす（[G1 の 4.](g1.ja.md#4-dex1-1-のハンド)）。Thor の `external/dex1/` には Thor 用のビルドと、Thor のカーネル用の ch343 ドライバーがあるが、使わない。
