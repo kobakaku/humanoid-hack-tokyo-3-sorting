@@ -50,12 +50,29 @@ cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/
 ```bash
 cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/lib
 .conda-teleop/bin/python code/real/s0b_teleop/poses/save_pose.py above_basket          # save
-.conda-teleop/bin/python code/real/s0b_teleop/poses/goto_pose.py init --arms both --dry-run   # show the move only
-.conda-teleop/bin/python code/real/s0b_teleop/poses/goto_pose.py init --arms both --speed 0.3  # move
+# Offline only, with a saved start and a precomputed path (no SDK, no DDS):
+python code/real/s0b_teleop/poses/goto_pose.py path_init --from-pose above_basket --dry-run
 ```
 
-- While the weight ramps up over 2 s the arm holds where it is. Then the joints move in a straight line (default 0.5 rad/s; the joint with the farthest to go sets the time) and the pose is held. Enter or Ctrl-C ramps the weight back to 0 over 2 s
+- While the weight ramps up over 2 s the arm holds where it is. Then the joints move in a straight line (default 0.5 rad/s; the joint with the farthest to go sets the time) and the pose is held
+- Enter retraces the **arm** waypoints to the start, then ramps the weight to 0 over 2 s. The hand keeps its final target; it does not undo a grasp. `--no-return`, Ctrl-C or closed input ramps down without a reverse traversal. This is not an emergency stop.
+- A path with a hand target needs [verified PC2 feedback](../setup/g1.md) before engaging and throughout the forward, hold and reverse phases. A fault aborts playback, suppresses hand commands and ramps down the arms. `--no-hand` sends no hand commands at any phase. Never use the empty-hand return as a validated loaded path.
 - `--arms left|right|both` (default left). The other arm and the waist hold where they were at the start. `--no-hand` leaves the gripper alone
 - `saved/init.json` is the initial pose: the left arm raised forward (`left_raised_1713`) with the right arm from `right_moved_1723`
-- In Regular mode (mode_machine 5) the arm stayed where it was after the weight went back to 0
-- Checked on the real G1 (2026-12-19): web teleop moves the left and the right arm. `goto_pose.py` reached all 14 joints within 0.02 rad of the saved values
+- A previous Regular-mode trial held the arm after ramp-down. `mode_machine` alone does not confirm the operating mode.
+
+### To the initial pose (around the box in front, from the side)
+
+`make_path.py init` makes a path from the current arm to the initial pose and writes `saved/path_init.json` (read only, sends nothing). The left hand rises and goes out to the robot's side, then swings 90 degrees around the shoulder into the initial pose. The right arm moves to the initial pose's right arm in a straight joint line over the same time. `goto_pose.py path_init` runs the path (both arms, as the path says, unless `--arms` is given). Enter goes back the same way before releasing.
+
+```bash
+cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/lib
+.conda-teleop/bin/python code/real/s0b_teleop/poses/make_path.py init                          # make the path (again after the arm moved)
+.conda-teleop/bin/python code/real/s0b_teleop/poses/render_path.py path_init --out /tmp/path_init.mp4  # watch it in MuJoCo
+.conda-teleop/bin/python code/real/s0b_teleop/poses/goto_pose.py path_init                      # move (about 10 s)
+```
+
+- `--side 90` (default) is the swing angle and `--top 0.20` (default) the first rise height (m above the pelvis; from 0.25 up the path does not reach the initial pose). `--side 0`: straight up, then a straight line forward. `--right hold`: leave the right arm. `--speed` (default 0.47 rad/s) is written into the path; `goto_pose.py` uses it when `--speed` is not given
+- For the left-only sorting setup generate the path with `--right hold`. New paths save `start_q` so the preview and largest joint step include the initial leg. Older previews may omit it. Regenerate after any posture change. Playback still starts from the measured arms; `--from-pose` on the player is only legal with `--dry-run`.
+- The IK matches the wrist, so the elbow can differ from the saved joints. Neither IK error nor a rendered path establishes clearance. Check the actual start, arms, gripper and workspace in both directions before a supervised trial. A direct `init` move bypasses the side approach.
+- In a previous G1 pose test both arms reached the saved values within 0.02 rad across all 14 joints. That test predates the feedback integration.

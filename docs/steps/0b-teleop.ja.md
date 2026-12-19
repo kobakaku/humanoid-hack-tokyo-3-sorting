@@ -50,12 +50,29 @@ cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/
 ```bash
 cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/lib
 .conda-teleop/bin/python code/real/s0b_teleop/poses/save_pose.py above_basket          # 保存
-.conda-teleop/bin/python code/real/s0b_teleop/poses/goto_pose.py init --arms both --dry-run   # 動く量を見るだけ
-.conda-teleop/bin/python code/real/s0b_teleop/poses/goto_pose.py init --arms both --speed 0.3  # 動かす
+# 保存済みの開始姿勢と生成済みの経路を使うオフライン確認（SDK・DDS 不要）
+python code/real/s0b_teleop/poses/goto_pose.py path_init --from-pose above_basket --dry-run
 ```
 
-- 重みを 2 秒で上げる間は今の姿勢のまま。そのあと関節を直線で補間して動かし（既定 0.5 rad/s、一番遠い関節で時間が決まる）、着いたら保つ。Enter か Ctrl-C で重みを 2 秒で 0 に戻す
+- 重みを 2 秒で上げる間は今の姿勢のまま。そのあと関節を直線で補間して動かし（既定 0.5 rad/s、一番遠い関節で時間が決まる）、着いたら保つ
+- Enter で**腕の経由点のみ**逆にたどって開始姿勢に戻り、そこで重みを 2 秒で 0 に戻す。ハンドは最後の目標値を保ち、把持操作は逆再生しない。`--no-return`、Ctrl-C、標準入力の切断時には逆走せずその場で重みを下げる。非常停止ではない。
+- ハンド目標値がある経路では、制御開始前および往路・保持・復路を通じて [PC2 の検証済みフィードバック](../setup/g1.ja.md) が必要。異常時は再生を中断し、ハンドの送信を止め、腕の制御の重みを徐々に下げる。`--no-hand` では全区間でハンドに指令を送らない。空のハンドでの復路を把持状態で検証済みの経路として使わない。
 - `--arms left|right|both`（既定 left）。選ばない腕と腰は始めの位置のまま。`--no-hand` でグリッパーを動かさない
 - `saved/init.json` が初期姿勢：左腕を前に上げた姿勢（`left_raised_1713`）と右腕（`right_moved_1723`）を組み合わせたもの
-- Regular（mode_machine 5）では、重みを 0 に戻しても腕はその場に残った
-- 実機の G1 で確かめた（2026-12-19）：web テレオペで左腕と右腕が動く。`goto_pose.py` で 14 関節とも保存した値から 0.02 rad 以内に着く
+- 過去の Regular でのテストでは重みを 0 に戻しても腕はその場に残った。`mode_machine` だけでは動作モードを確定できない。
+
+### 初期姿勢へ（前の箱をよけて横から回り込む）
+
+`make_path.py init` が、今の腕から初期姿勢までの道を作って `saved/path_init.json` に書く（読むだけ、何も送らない）。左手は上げながら体の真横へ出て、肩のまわりを 90 度回り込んで初期姿勢に入る。右腕は同じ時間で初期姿勢の右腕へ関節を直線で動かす。`goto_pose.py path_init` がその道を動かす（`--arms` を付けなければ道に書いた両腕）。Enter で同じ道を逆に戻ってから離す。
+
+```bash
+cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/lib
+.conda-teleop/bin/python code/real/s0b_teleop/poses/make_path.py init                          # 道を作る（腕を動かしたら作り直す）
+.conda-teleop/bin/python code/real/s0b_teleop/poses/render_path.py path_init --out /tmp/path_init.mp4  # MuJoCo で動画にして見る
+.conda-teleop/bin/python code/real/s0b_teleop/poses/goto_pose.py path_init                      # 動かす（約 10 秒）
+```
+
+- `--side 90`（既定）が回り込む角度、`--top 0.20`（既定）が最初に上げる高さ（骨盤から m。0.25 より上では初期姿勢に着かない）。`--side 0` で「まっすぐ上げてから前へ直線」、`--right hold` で右腕を動かさない。`--speed`（既定 0.47 rad/s）は道に書き、`goto_pose.py` が `--speed` なしのときに使う
+- 左腕のみで仕分ける場合は `--right hold` で経路を生成する。新しい経路は `start_q` を保存し、プレビューと最大関節変化量に最初の区間も含める。古い経路ではこの区間が表示されない場合がある。姿勢が変わったら再生成する。実機再生は実測姿勢から始まり、再生側の `--from-pose` は `--dry-run` との併用時に限る。
+- IK は手首を合わせるため、肘の角度が保存値と異なることがある。IK 誤差や描画だけでは衝突しないことを保証できない。監督下で実機を試す前に、実際の開始姿勢、両腕、ハンド、周囲との隙間を往復とも確認する。`init` への直接移動は横からの経路を通らない。
+- 過去の G1 姿勢テストでは左右 14 関節とも保存値から 0.02 rad 以内に到達した。これはフィードバック統合前の結果。
