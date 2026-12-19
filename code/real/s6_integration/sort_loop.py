@@ -76,7 +76,7 @@ class Sorter:
         self.spent = {}             # seconds spent per kind of work
         self.basket_yaw, self.box_yaws = basket_yaw, box_yaws
         self.scene = Scene()
-        self.guessed = set()             # box numbers that stand in the map only because of the order of the row
+        self.guessed = set()             # box numbers not read yet: their box in the map is only a place to go and look
         self.rest = None            # arm and waist where the program found them
         self.recorder = None        # record_episodes.Recorder: each grasp is kept as a demonstration
         self.walked = False         # the feet moved since the boxes were last measured
@@ -561,18 +561,46 @@ class Sorter:
         return floor
 
     def _known_box(self, number):
-        """The box with this number from the map, or where the order of the row says it should stand (then only a guess)."""
+        """The box with this number from the map. If its number has not been read yet: a place to go and look for it
+        (then only a guess, and nothing is let go over it)."""
         box = next((b for b in self.scene.boxes if b.number == number), None)
         if box is None:
-            box = geometry.expect_box(self.scene.boxes, number, per_row=PER_ROW)
-            if box is None:
-                raise motion.Rejected(f"box {number} has not been seen and cannot be placed from the boxes that were")
-            box.number = number
+            self.scene.boxes = [b for b in self.scene.boxes if b.number not in self.guessed]    # guesses of earlier orders
+            self.guessed.clear()
+            box = self._guess_box(number)
             self.scene.boxes.append(box)
             self.guessed.add(number)
             self._replan()
-            self.log(f"  box {number} not seen yet: expected at {np.round(box.center, 3)} from the order of the row")
+            self.log(f"  the number of box {number} has not been read yet: going to look for it near {np.round(box.center, 3)}")
         return box
+
+    def _guess_box(self, number):
+        """Where to look for a box whose number has not been read. The boxes stand in no known order, so this says only
+        where an unread box is, not which one: a box that was seen without its number, else the free place next to the
+        read boxes that is nearest to their middle, the row behind them first."""
+        read = [b for b in self.scene.boxes if b.number is not None and b.number not in self.guessed]
+        if not read:
+            raise motion.Rejected(f"box {number} cannot be looked for: no box number has been read")
+        free = lambda p: all(np.linalg.norm(p - r.center) > 0.7 * min(r.size) for r in read)
+        like = lambda b, p: Box(number=number, center=np.array(p, float), yaw=b.yaw, size=b.size.copy(), rim_z=b.rim_z, floor_z=b.floor_z)
+        blank = [b for b in self.scene.boxes if b.number is None and free(b.center)]
+        if blank:
+            b = min(blank, key=lambda b: np.hypot(*b.center))
+            return like(b, b.center)
+        middle = np.mean([r.center for r in read], axis=0)
+        spots = []
+        for r in read:
+            deep = np.array([-np.sin(r.yaw), np.cos(r.yaw)])
+            deep = deep if r.center @ deep > 0 else -deep           # away from the robot
+            along = np.array([deep[1], -deep[0]])
+            wide, long = r.size + 2 * geometry.BOX_WALL
+            for side, step in enumerate((deep * long, along * wide, -along * wide)):
+                if free(r.center + step):
+                    spots.append((round(float(np.linalg.norm(r.center + step - middle)), 2), side > 0, len(spots), r, step))
+        if not spots:
+            raise motion.Rejected(f"box {number} cannot be looked for: there is no free place next to the boxes that were read")
+        _, _, _, r, step = min(spots, key=lambda t: t[:3])
+        return like(r, r.center + step)
 
     def _check_spacing(self, number):
         """Refuse a map in which the wanted box stands closer to another box than boxes can stand: a label was read
@@ -580,7 +608,7 @@ class Sorter:
         box = next(b for b in self.scene.boxes if b.number == number)
         for other in self.scene.boxes:                              # a box seen without a number may be this very box
             gap = np.linalg.norm(other.center - box.center)
-            if other is not box and other.number is not None and gap < 0.7 * min(min(box.size), min(other.size)):
+            if other is not box and other.number is not None and other.number not in self.guessed and gap < 0.7 * min(min(box.size), min(other.size)):
                 raise motion.Rejected(f"box {number} and box {other.number} are measured {gap * 100:.0f} cm apart: closer than two boxes can stand")
         return box
 
@@ -612,7 +640,6 @@ class Sorter:
             seen = geometry.find_boxes(frame, marker_size=MARKER_SIZE)
             for b, n in zip(seen, vlm.read_box_numbers(frame, seen)):
                 b.number = b.number if b.number is not None else n
-            seen = [b for b in seen if b.number is not None]
             if self._fit_map(seen, number):
                 self.walked = False
                 self._table_lip(frame)
@@ -624,24 +651,40 @@ class Sorter:
         return self._check_spacing(number)
 
     def _only_one_left(self, number):
-        """True if the guessed box can be no other: the numbers of all other boxes have been read, and it stands in the
-        middle between two of them. Its place is then taken from those two."""
+        """True if the box whose number was not read can be no other: the numbers of all other boxes have been read,
+        and there is one place left for it: a single box seen without a number next to them, or a single gap of one box
+        between two of them in a row. Its place is then taken from there."""
         read = [b for b in self.scene.boxes if b.number is not None and b.number not in self.guessed]
         if number not in self.guessed or {b.number for b in read} != set(range(1, BOXES + 1)) - {number}:
             return False
         box = next(b for b in self.scene.boxes if b.number == number)
+        gap = lambda p: min(np.linalg.norm(p - r.center) for r in read)
+        blank = [b for b in self.scene.boxes if b.number is None and 0.7 * min(b.size) < gap(b.center) < 1.3 * max(b.size)]
+        if len(blank) == 1:
+            b = blank[0]
+            box.center, box.yaw, box.size, box.rim_z, box.floor_z = b.center, b.yaw, b.size, b.rim_z, b.floor_z
+            self.scene.boxes = [o for o in self.scene.boxes if o is not b]
+            self.log(f"  box {number}: every other number is read and one box without a number stands next to them")
+            return True
+        middles = []
         for i, a in enumerate(read):
             for b in read[i + 1:]:
-                middle, apart = (a.center + b.center) / 2, np.linalg.norm(a.center - b.center)
-                if 1.6 * box.size[0] < apart < 2.6 * box.size[0] and np.linalg.norm(middle - box.center) < 0.04:
-                    box.center = middle
-                    self.log(f"  box {number}: every other number is read and it stands between {a.number} and {b.number}")
-                    return True
+                middle, apart = (a.center + b.center) / 2, a.center - b.center
+                in_row = abs(apart @ np.array([-np.sin(a.yaw), np.cos(a.yaw)])) < 0.05
+                if in_row and 1.6 * box.size[0] < np.linalg.norm(apart) < 2.6 * box.size[0] and gap(middle) > 0.7 * min(box.size):
+                    middles.append((middle, a, b))
+        if len(middles) == 1:
+            box.center, a, b = middles[0]
+            box.yaw, box.rim_z, box.floor_z = a.yaw, a.rim_z, a.floor_z
+            self.log(f"  box {number}: every other number is read and the only gap is between {a.number} and {b.number}")
+            return True
         return False
 
     def _fit_map(self, seen, number):
-        """Move the map of boxes so that it fits the boxes seen now (all with numbers), and take over the seen ones.
-        False if none of them is in the map or they do not fit it."""
+        """Move the map of boxes so that it fits the boxes seen now with a number, and take over the seen ones. Boxes
+        seen without a number are kept as places where an unread box stands.
+        False if none of the numbers is in the map or they do not fit it."""
+        blank = [b for b in seen if b.number is None]
         seen = [b for b in seen if b.number is not None]
         for i, a in enumerate(seen):
             for b in seen[i + 1:]:
@@ -651,9 +694,7 @@ class Sorter:
                     return False
         known = {b.number: b for b in self.scene.boxes if b.number is not None}
         pairs = [(known[b.number], b) for b in seen if b.number in known and b.number not in self.guessed]
-        if not pairs:
-            pairs = [(known[b.number], b) for b in seen if b.number == number]
-        if not pairs:
+        if not pairs:                           # a guess is no measurement: nothing to fit the map to
             return False
         dyaw = float(np.mean([(b.yaw - o.yaw + np.pi) % (2 * np.pi) - np.pi for o, b in pairs]))
         c, s = np.cos(dyaw), np.sin(dyaw)
@@ -674,11 +715,23 @@ class Sorter:
         read = {b.number: b for b in seen}
         self.scene.boxes = [read.pop(b.number) if b.number in read else b for b in self.scene.boxes] + list(read.values())
         self.guessed -= {b.number for b in seen}
+        apart = lambda p, others: all(np.linalg.norm(p - o.center) > 0.7 * min(o.size) for o in others)
+        sure = [b for b in self.scene.boxes if b.number is not None and b.number not in self.guessed]
+        self.scene.boxes = [b for b in self.scene.boxes if b.number is not None or apart(b.center, sure)]    # its number is read now
+        for b in blank:
+            if apart(b.center, [o for o in self.scene.boxes if o.number not in self.guessed]):
+                self.scene.boxes.append(b)
         if self._only_one_left(number):
             self.guessed.discard(number)
+        elif number in self.guessed:            # still not read: look where an unread box can be, as seen from here
+            try:
+                again = self._guess_box(number)
+                self.scene.boxes = [b for b in self.scene.boxes if b.number != number] + [again]
+            except motion.Rejected:
+                pass
         now = next(b for b in self.scene.boxes if b.number == number)
         self.log(f"  boxes measured again from {', '.join(str(b.number) for b in seen)}: box {number} at {now.center.round(3)}"
-                 + (f", {np.linalg.norm(now.center - before) * 1000:.0f} mm from where the others put it" if number not in self.guessed else ", from the order of the row"))
+                 + (f", {np.linalg.norm(now.center - before) * 1000:.0f} mm from where the others put it" if number not in self.guessed else ", its own number still not read"))
         return True
 
     def _table_lip(self, frame):
