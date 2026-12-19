@@ -1,8 +1,9 @@
-"""What the head camera sees: one frame from code/real/camera_server.py, with the AprilTags (box numbers) and the displayed number.
+"""What the head camera sees: one frame from teleimager on PC2 (or camera_server.py with --server), with the AprilTags (box numbers) and the displayed number.
 
-Saves the picture with boxes drawn on it, and prints each tag's distance. Read-only: sends nothing to the robot.
+Saves the picture with boxes drawn on it, and prints each tag's distance from its pose and from depth at its centre
+(the two agree when depth is aligned to color). Read-only: sends nothing to the robot.
 
-  python code/real/s0a_connect/check_view.py [--host 192.168.123.164] [--out view.png]
+  python code/real/s0a_connect/check_view.py [--host 192.168.123.164] [--server] [--out view.png]
 """
 import argparse
 import sys
@@ -12,7 +13,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from real.camera import Camera  # noqa: E402
+from real.camera import Camera, ServerCamera  # noqa: E402
 
 TAG_SIZE = 0.08   # black square of the printed tags [m] (docs/print/README.md)
 
@@ -20,11 +21,11 @@ TAG_SIZE = 0.08   # black square of the printed tags [m] (docs/print/README.md)
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="192.168.123.164")
-    ap.add_argument("--port", type=int, default=5555)
+    ap.add_argument("--server", action="store_true", help="read camera_server.py (TCP 5555) instead of teleimager")
     ap.add_argument("--out", default="view.png")
     ap.add_argument("--no-ocr", action="store_true")
     a = ap.parse_args()
-    rgb, depth, K, _ = Camera(a.host, a.port).read()
+    rgb, depth, K, _ = (ServerCamera(a.host) if a.server else Camera(a.host)).read()
     img = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
 
     import pupil_apriltags as ap_
@@ -35,7 +36,10 @@ def main():
         cv2.polylines(img, [t.corners.astype(np.int32)], True, (0, 220, 0), 2)
         x, y, z = t.pose_t.ravel()
         cv2.putText(img, f"{t.tag_id}", tuple(t.center.astype(int)), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
-        print(f"tag {t.tag_id}: {z:.3f} m ahead, {x:+.3f} m right, {y:+.3f} m down (camera frame)")
+        cx, cy = t.center.astype(int)
+        patch = depth[max(cy - 3, 0):cy + 4, max(cx - 3, 0):cx + 4]
+        dz = float(np.median(patch[patch > 0])) if (patch > 0).any() else 0.0
+        print(f"tag {t.tag_id}: {z:.3f} m ahead, {x:+.3f} m right, {y:+.3f} m down (camera frame); depth at centre {dz:.3f} m")
     print(f"{len(tags)} tags")
 
     if not a.no_ocr:

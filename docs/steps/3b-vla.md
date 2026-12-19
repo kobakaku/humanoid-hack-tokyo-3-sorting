@@ -18,7 +18,7 @@ It is in Thor's `.conda-lerobot` (Python 3.10, torch 2.14.1 CUDA 13, Pinocchio 3
 |---|---|
 | robot_type `Unitree_G1_Dex1_Mono` (one head camera, `cam_high`) | The original `Unitree_G1_Dex1` cuts the head image in half as a stereo pair; the D435i is one camera |
 | At inference, a non-stereo head image goes straight to `cam_high` | Same |
-| Read teleimager 2.x's `{"camera": ...}` config | Otherwise `head_camera` is not found |
+| Read teleimager 2.x's `{"camera": ...}` config. Map the 2.1 keys (`enable_color_zmq`, `color_zmq_port`) to the 2.0 names and mark absent wrist cameras off | Otherwise `head_camera` is not found. With teleimager 2.1.2 on PC2 it stopped at `KeyError: 'enable_zmq'` |
 | With one hand, use the state of the side that publishes | The original updates only when both arrive (stays 0 with one hand) |
 | `G1_IFACE` picks the DDS port; add `--image_host` | The original picks a port automatically; `--image_host` was read but not defined |
 

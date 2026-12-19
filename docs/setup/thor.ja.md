@@ -38,6 +38,7 @@ source .venv/bin/activate
 | 使う段 | ライブラリ | 版 |
 |---|---|---|
 | G1 とのやりとり | [unitree_sdk2_python](https://github.com/unitreerobotics/unitree_sdk2_python)（CycloneDDS 0.10.2） | |
+| 頭のカメラ（[code/real/camera.py](../../code/real/camera.py)、PC2 の teleimager から） | [pyzmq](https://github.com/zeromq/pyzmq)・[zstandard](https://github.com/indygreg/python-zstandard) | 27.3.0 / 0.26.0 |
 | [1. 番号の読み取り](../steps/1-read-number.ja.md) | [easyocr](https://github.com/JaidedAI/EasyOCR) | 1.7.2 |
 | [2-A. 商品の検出](../steps/2a-find-items.ja.md) | [sam3](https://github.com/facebookresearch/sam3)（重みは入っている） | `e5c4f02` |
 | [2-B. 箱の検出](../steps/2b-find-boxes.ja.md) | [pupil-apriltags](https://github.com/pupil-labs/apriltags) | 1.0.4 |

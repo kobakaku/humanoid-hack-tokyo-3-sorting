@@ -16,3 +16,18 @@ index 6ca7009..288654f 100644
                  self.gripper_sub_ready = True
              time.sleep(0.002)
      
+diff --git a/teleop/teleop_hand_and_arm.py b/teleop/teleop_hand_and_arm.py
+index 9496054..64ff9e9 100644
+--- a/teleop/teleop_hand_and_arm.py
++++ b/teleop/teleop_hand_and_arm.py
+@@ -125,6 +125,10 @@ if __name__ == '__main__':
+         camera_config, from_server = TeleImageClient.scan(args.img_server_ip)
+         if not from_server:
+             raise RuntimeError("Image server is unreachable; cached camera configuration is not accepted.")
++        # teleimager 2.1.x server: map enable_color_zmq/color_zmq_port back to the 2.0 names this script reads.
++        for config in camera_config.values():
++            config.setdefault("enable_zmq", config.get("enable_color_zmq", False))
++            config.setdefault("zmq_port", config.get("color_zmq_port"))
+         logger_mp.debug(f"Camera config: {camera_config}")
+         xr_need_local_img = not (args.display_mode == 'pass-through' or camera_config['head_camera']['enable_webrtc'])
+         for topic, config in camera_config.items():

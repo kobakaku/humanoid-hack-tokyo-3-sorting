@@ -18,7 +18,7 @@ Thor の `.conda-lerobot`（Python 3.10、torch 2.14.1 CUDA 13、Pinocchio 3.1�
 |---|---|
 | robot_type `Unitree_G1_Dex1_Mono`（頭のカメラ 1 台、`cam_high`） | 元の `Unitree_G1_Dex1` は頭のカメラを左右 2 つ（ステレオ）として半分に切る。D435i は 1 台 |
 | 推論で、ステレオでない頭の画像をそのまま `cam_high` に入れる | 同上 |
-| teleimager 2.x の `{"camera": ...}` の形の設定を読む | 元のままだと `head_camera` が見つからない |
+| teleimager 2.x の `{"camera": ...}` の形の設定を読む。2.1 のキー（`enable_color_zmq`・`color_zmq_port`）を 2.0 の名前に読み替え、ない手首のカメラは off にする | 元のままだと `head_camera` が見つからない。PC2 の teleimager 2.1.2 では `KeyError: 'enable_zmq'` で止まった |
 | ハンドが片手だけでも、届いた側の状態を使う | 元は両方そろわないと状態を更新しない（片手だと 0 のまま） |
 | `G1_IFACE` で DDS の口を決める、`--image_host` を足す | 元は口を自動で選ぶ。`--image_host` は読むのに定義がなかった |
 

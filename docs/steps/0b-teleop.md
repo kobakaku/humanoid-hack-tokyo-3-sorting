@@ -24,5 +24,5 @@ export LD_LIBRARY_PATH=~/humanoid-hack-tokyo-3-sorting/.conda-teleop/lib
 - `--motion` uses `rt/arm_sdk` (stays in Regular). The xr_teleoperate README gives Regular as R1+X; Running mode (R2+A) is not supported
 - In the PICO browser open `https://<Thor IP>:8012/?ws=wss://<Thor IP>:8012` ([xr_teleoperate README](https://github.com/unitreerobotics/xr_teleoperate)). With `pass-through`, PICO only needs to reach Thor
 - In the terminal: `r` starts, `s` starts and saves a recording, `q` quits. It reads keys, so run it under `ssh -t` or tmux
-- PC2 must run [teleimager](https://github.com/unitreerobotics/teleimager) v2.0.8; whether it is installed is unknown until the day
+- PC2 must run [teleimager](https://github.com/unitreerobotics/teleimager). PC2 has v2.1.2 ([G1](../setup/g1.md#3-head-camera)). xr_teleoperate reads the 2.0 config keys, so [xr_teleoperate.patch](../../code/real/s0b_teleop/xr_teleoperate.patch) maps them. With it the head image arrived at 30 frames/s (2026-12-19, no headset)
 - Checked without the G1: the arm IK solves (2 ms per solve), and it gets the camera config from a stand-in server that speaks teleimager's protocol

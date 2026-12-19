@@ -38,6 +38,7 @@ source .venv/bin/activate
 | Step | Library | Version |
 |---|---|---|
 | Talking to the G1 | [unitree_sdk2_python](https://github.com/unitreerobotics/unitree_sdk2_python) (CycloneDDS 0.10.2) | |
+| Head camera ([code/real/camera.py](../../code/real/camera.py), from teleimager on PC2) | [pyzmq](https://github.com/zeromq/pyzmq), [zstandard](https://github.com/indygreg/python-zstandard) | 27.3.0 / 0.26.0 |
 | [1. Number reading](../steps/1-read-number.md) | [easyocr](https://github.com/JaidedAI/EasyOCR) | 1.7.2 |
 | [2-A. Item detection](../steps/2a-find-items.md) | [sam3](https://github.com/facebookresearch/sam3) (weights included) | `e5c4f02` |
 | [2-B. Box detection](../steps/2b-find-boxes.md) | [pupil-apriltags](https://github.com/pupil-labs/apriltags) | 1.0.4 |
