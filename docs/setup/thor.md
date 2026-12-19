@@ -25,6 +25,7 @@ source .venv/bin/activate
 - Work inside this folder. Code comes from GitHub with `git pull` (Thor cannot push)
 - The port to the G1 is `enP2p1s0`. Pass it where a program asks (`-n`, `--iface`)
 - Product classifier (trained on Thor, kept out of git): for each of `can`, `bag`, `caramel`, put only that product in the basket and run `python code/real/s6_integration/record_products.py <kind>`. Then run `python code/real/s6_integration/product_classifier.py train records/products`. sort_loop's `classify_items` picks up `records/products/model.npz` at its next start
+- Hand shots (PC or phone camera, many angles): run `python code/real/s6_integration/shoot_products.py shoot <kind>`, then `shoot_products.py label` (asks the LLM to find and name the product) and `shoot_products.py sheet` to look the cut-outs over. Train with `product_classifier.py train records/products --hand records/products_hand`. Copy `records/products_hand/refs/` and the model to the same place on Thor: `classify_items` shows the refs to the LLM as examples
 
 ## 3. What is inside
 

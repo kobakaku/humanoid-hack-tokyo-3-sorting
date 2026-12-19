@@ -2,7 +2,12 @@
 
     python product_classifier.py train records/products            # -> records/products/model.npz, with a held-out check
     python product_classifier.py check records/products [model.npz] # accuracy and confusion on all recorded pieces
+    python product_classifier.py train records/products --hand records/products_hand   # also the hand shots
     ... --masks          # learn from the recorded masks instead of the pieces find_items cuts
+
+Hand shots (shoot_products.py) have no depth, so a model that learns from them uses colour and texture only. The PC
+or phone camera sees colours otherwise than the head camera; with head-camera pieces present, train prints how a
+model from the hand shots alone reads them.
 
     model = ProductModel.load("records/products/model.npz")
     kinds = model.predict(frame.rgb, items)       # [(kind or None, probability)] per Item (mask, points)
@@ -79,6 +84,9 @@ def _shape(points, mask):
     return np.r_[s * 10, s[2] / (s[0] + 1e-6), 1.0, np.log1p(mask.sum())][:6]
 
 
+LOOK_COLS = 18 * 4 + 8 + 16 * 8   # colour and texture features; the shape ones follow
+
+
 def features(rgb, mask, points=None):
     square = cut(rgb, mask)
     if square is None:
@@ -138,13 +146,35 @@ def load_pieces(root, cut="items"):
     return np.array(X), np.array(y), np.array(key)
 
 
+HAND_RUN = 20             # shots in a row of a hand shoot that see about the same view: kept together in the check
+
+
+def load_hand(root):
+    """(features, class index, key) of the hand shots under root/<kind>/ (shoot_products.py) that the LLM named as
+    the folder's product."""
+    X, y, key = [], [], []
+    for c, name in enumerate(KINDS):
+        for mf in sorted((Path(root) / name).glob("mask_*.png")):
+            n = mf.stem.split("_")[1]
+            bgr = cv2.imread(str(mf.with_name(f"shot_{n}.png")))
+            if bgr is None:
+                continue
+            x = features(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), cv2.imread(str(mf), cv2.IMREAD_GRAYSCALE) > 127)
+            if x is not None:
+                X.append(x), y.append(c), key.append(f"hand/{name}/{int(n) // HAND_RUN}")
+    return np.array(X), np.array(y), np.array(key)
+
+
 class ProductModel:
-    def __init__(self, mean, std, W, b, classes=CLASSES):
+    def __init__(self, mean, std, W, b, classes=CLASSES, cols=None):
         self.mean, self.std, self.W, self.b, self.classes = mean, std, W, b, tuple(classes)
+        self.cols = len(mean) if cols is None else int(cols)
 
     @staticmethod
-    def fit(X, y, steps=600, lr=0.5):
-        """Multinomial logistic regression by gradient descent on standardised features; classes weighted equally."""
+    def fit(X, y, steps=600, lr=0.5, cols=None):
+        """Multinomial logistic regression by gradient descent on standardised features; classes weighted equally.
+        cols: use only the first cols features (LOOK_COLS: colour and texture, for pieces without 3D points)."""
+        X = X[:, :cols]
         mean, std = X.mean(0), X.std(0) + 1e-6
         Z = (X - mean) / std
         k = len(CLASSES)
@@ -157,10 +187,10 @@ class ProductModel:
             G = (P - Y) * w[:, None]
             W -= lr * (Z.T @ G + L2 * W)
             b -= lr * G.sum(0)
-        return ProductModel(mean, std, W, b)
+        return ProductModel(mean, std, W, b, cols=X.shape[1])
 
     def proba(self, X):
-        return _softmax(((np.atleast_2d(X) - self.mean) / self.std) @ self.W + self.b)
+        return _softmax(((np.atleast_2d(X)[:, :self.cols] - self.mean) / self.std) @ self.W + self.b)
 
     def predict(self, rgb, items):
         """[(kind or None, probability)] for each Item; None when the piece looks like none of the products."""
@@ -176,12 +206,13 @@ class ProductModel:
         return out
 
     def save(self, path):
-        np.savez(path, mean=self.mean, std=self.std, W=self.W, b=self.b, classes=np.array(self.classes))
+        np.savez(path, mean=self.mean, std=self.std, W=self.W, b=self.b, classes=np.array(self.classes), cols=self.cols)
 
     @staticmethod
     def load(path):
         d = np.load(path)
-        return ProductModel(d["mean"], d["std"], d["W"], d["b"], [str(c) for c in d["classes"]])
+        return ProductModel(d["mean"], d["std"], d["W"], d["b"], [str(c) for c in d["classes"]],
+                            int(d["cols"]) if "cols" in d.files else None)
 
 
 def _softmax(a):
@@ -203,24 +234,39 @@ def report(model, X, y, title):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("train", "check"):
-        sys.exit(__doc__)
-    root = Path(sys.argv[2])
-    X, y, key = load_pieces(root, "masks" if "--masks" in sys.argv else "items")
-    if not len(y):
-        sys.exit(f"no pieces under {root}/<{'|'.join(CLASSES)}>/")
-    print("pieces:", {c: int((y == i).sum()) for i, c in enumerate(CLASSES)})
-    if sys.argv[1] == "check":
-        report(ProductModel.load(sys.argv[3] if len(sys.argv) > 3 else root / "model.npz"), X, y, "all pieces")
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("cmd", choices=("train", "check"))
+    ap.add_argument("root", help="head-camera recordings (record_products.py); the model is saved here")
+    ap.add_argument("model", nargs="?", help="check: the model (default <root>/model.npz)")
+    ap.add_argument("--hand", help="hand shots (shoot_products.py): learn from colour and texture only")
+    ap.add_argument("--masks", action="store_true", help="learn from the recorded masks, not the pieces find_items cuts")
+    a = ap.parse_args()
+    root = Path(a.root)
+    X, y, key = load_pieces(root, "masks" if a.masks else "items") if root.exists() else (np.zeros((0, 1)), np.zeros(0, int), np.zeros(0))
+    print("head-camera pieces:", {c: int((y == i).sum()) for i, c in enumerate(CLASSES)})
+    if a.cmd == "check":
+        report(ProductModel.load(a.model or root / "model.npz"), X, y, "all pieces")
         return
+    cols = None
+    if a.hand:
+        Xh, yh, kh = load_hand(a.hand)
+        print("hand shots:", {c: int((yh == i).sum()) for i, c in enumerate(KINDS)})
+        if len(y) and len(yh) and len(np.unique(yh)) > 1:
+            report(ProductModel.fit(Xh, yh, cols=LOOK_COLS), X, y, "hand shots only, read on the head-camera pieces")
+        X, y, key = (np.vstack([X, Xh]) if len(y) else Xh), np.r_[y, yh].astype(int), np.r_[key, kh]
+        cols = LOOK_COLS
+    if not len(y):
+        sys.exit(f"no pieces under {root}/<{'|'.join(CLASSES)}>/" + (f" or {a.hand}/<kind>/" if a.hand else ""))
     frames = np.unique(key)
     held = set(np.random.default_rng(0).choice(frames, max(1, int(len(frames) * HELD_OUT)), replace=False))
     test = np.array([k in held for k in key])
     if test.any() and (~test).any():
-        report(ProductModel.fit(X[~test], y[~test]), X[test], y[test], f"held-out frames ({len(held)} of {len(frames)})")
-    model = ProductModel.fit(X, y)
+        report(ProductModel.fit(X[~test], y[~test], cols=cols), X[test], y[test], f"held-out frames ({len(held)} of {len(frames)})")
+    model = ProductModel.fit(X, y, cols=cols)
+    root.mkdir(parents=True, exist_ok=True)
     model.save(root / "model.npz")
-    print("saved", root / "model.npz")
+    print("saved", root / "model.npz", "(colour and texture only)" if cols else "")
 
 
 if __name__ == "__main__":

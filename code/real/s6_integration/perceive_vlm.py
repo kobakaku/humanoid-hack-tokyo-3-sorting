@@ -440,6 +440,21 @@ def _product_model():
     return _MODEL["m"]
 
 
+PRODUCT_REFS = Path(os.environ.get("PRODUCT_REFS", str(Path(__file__).resolve().parents[3] / "records" / "products_hand" / "refs")))
+
+
+def _refs():
+    """[(kind, picture)] of the example shots (shoot_products.py label), at most two per product; [] if none."""
+    if "refs" not in _MODEL:
+        _MODEL["refs"] = []
+        for kind in KINDS:
+            for f in sorted(PRODUCT_REFS.glob(f"{kind}_*.png"))[:2]:
+                img = cv2.imread(str(f))
+                if img is not None:
+                    _MODEL["refs"].append((kind, cv2.cvtColor(img, cv2.COLOR_BGR2RGB)))
+    return _MODEL["refs"]
+
+
 def classify_items(rgb, items, batch=12):
     """[(kind, score)] for each item, in order. A score of 0.8 or more means the kind can be relied on.
 
@@ -447,7 +462,8 @@ def classify_items(rgb, items, batch=12):
     these (it misnames them more often than the rule does). The LLM decides the short yellow patches, where the
     rule is not sure: its answer counts as sure only where it agrees with the rule. When a classifier trained on
     pictures of the products is there (product_classifier.py), it comes before the LLM: it makes the rule sure where
-    the two agree, and decides where the rule is not sure and it is.
+    the two agree, and decides where the rule is not sure and it is. Example shots of the products
+    (shoot_products.py label, PRODUCT_REFS) are shown to the LLM before the pieces when there are any.
     """
     limit = _caramel_hue_max(rgb, items)
     out = [_kind_by_look(rgb, it, limit) for it in items]
@@ -463,12 +479,19 @@ def classify_items(rgb, items, batch=12):
     open_ = [i for i, (kind, score) in enumerate(out) if kind is not None and score < 0.8]
     if not vlm_ready():
         return out
+    refs = _refs()
+    if refs:   # the examples go first; fewer items per request keep it in time
+        batch = max(1, batch - len(refs))
+        shown = "The first {} pictures are examples of the products, outlined in magenta: {}. Then come ".format(
+            len(refs), ", ".join(f"picture {j + 1} is {kind}" for j, (kind, _) in enumerate(refs)))
     for k in range(0, len(open_), batch):
         part = open_[k:k + batch]
-        a = ask([_crop(rgb, items[i].mask) for i in part],
-                f"Each of the {len(part)} pictures shows part of a shopping basket; one product, or a visible part of it, "
+        lead = shown + f"{len(part)} pictures, each" if refs else f"Each of the {len(part)} pictures"
+        a = ask([im for _, im in refs] + [_crop(rgb, items[i].mask) for i in part],
+                f"{lead} shows part of a shopping basket; one product, or a visible part of it, "
                 f"is outlined in magenta. Name the outlined product. Products: {PRODUCT_LOOKS}. "
-                'Give {"kinds": [...]} with "can", "bag", "caramel" or null per picture, in order.', max_tokens=300)
+                'Give {"kinds": [...]} with "can", "bag", "caramel" or null per basket picture, in order'
+                + (", not for the examples." if refs else "."), max_tokens=300)
         kinds = a.get("kinds") if a else None
         if not isinstance(kinds, list) or len(kinds) != len(part):
             continue
