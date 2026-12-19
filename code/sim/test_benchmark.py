@@ -69,6 +69,28 @@ class ChairLayout(unittest.TestCase):
             self.assertGreater(row[1].pos[0], row[2].pos[0])
         self.assertGreater(floors[0].pos[1], floors[3].pos[1])
 
+    def test_chair_riser(self):
+        m = practice_scene(mixed=True, riser=True)
+        seat, box, basket, wall = (
+            m.geom(name)
+            for name in ("chair_seat", "chair_riser", "basket_floor", "basket_side1")
+        )
+        self.assertNotEqual(box.contype[0], 0)
+        np.testing.assert_allclose(2 * box.size, [0.20, 0.28, 0.15])
+        for lower, upper in ((seat, box), (box, basket)):
+            np.testing.assert_allclose(lower.pos[:2], upper.pos[:2])
+            self.assertAlmostEqual(
+                lower.pos[2] + lower.size[2], upper.pos[2] - upper.size[2]
+            )
+        self.assertAlmostEqual(wall.pos[2] + wall.size[2], 0.85)
+        planner = Transfer(m)
+        self.assertTrue(planner.clear())
+        products = m.jnt_bodyid[m.jnt_type == mj.mjtJoint.mjJNT_FREE]
+        self.assertEqual(len(products), 20)
+        centers = planner.d.xpos[products]
+        self.assertTrue((abs(centers[:, :2] - basket.pos[:2]) < basket.size[:2]).all())
+        self.assertTrue((centers[:, 2] > basket.pos[2]).all())
+
     def test_folded_boxes(self):
         m = self.scene(
             "chair-boxes", "chair-boxes-centered-standard", "--centered", "--folded"

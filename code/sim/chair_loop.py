@@ -16,7 +16,7 @@ from chair_pick import (
 )
 from chair_reach import replay
 from g1 import ROOT
-from pick_policy import Rejected, annotate, detect, mlx_choice
+from pick_policy import Rejected, annotate, center_choice, detect, mlx_choice
 from PIL import Image, ImageDraw, ImageFont
 
 
@@ -114,6 +114,8 @@ class Loop(Trial):
             raise RetryPick("No visible supported product")
         if self.model:
             folder = ROOT / "results/chair-loop"
+            if self.plan.riser:
+                folder /= "riser"
             folder.mkdir(parents=True, exist_ok=True)
             path = folder / f"scan-{self.scans}.png"
             annotate(image, options).save(path)
@@ -121,12 +123,7 @@ class Loop(Trial):
             if name not in options:
                 raise RetryPick(f"Unrecognized VLM response: {name!r}")
         else:
-            name = min(
-                options,
-                key=lambda n: abs(
-                    options[n].center[1] - self.m.geom("basket_floor").pos[1]
-                ),
-            )
+            name = center_choice(self.m, options)
         choice = options[name]
         self.card = preview(image, choice, display, task, attempt)
         print(f"Scan {self.scans}: {name} {choice.kind} at {choice.pixel}", flush=True)
@@ -241,9 +238,13 @@ def main():
         help="Use the mixed pile instead of the two-pick fixture",
     )
     parser.add_argument("--seed", type=int, default=4)
+    parser.add_argument(
+        "--riser", action="store_true", help="Raise the basket on the white support box"
+    )
     parser.add_argument("--view", action="store_true")
     args = parser.parse_args()
-    loop = Loop(Transfer(practice_scene(args.mixed, args.seed)), args.vlm)
+    scene = practice_scene(args.mixed, args.seed, riser=args.riser)
+    loop = Loop(Transfer(scene), args.vlm)
     status = 0
     try:
         for task, number in enumerate(args.tasks, 1):

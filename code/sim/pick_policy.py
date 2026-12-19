@@ -171,7 +171,13 @@ def detect(m, d, mixed):
     return image, found
 
 
-def select(m, d, output: Path, model_path=None, *, mixed=False):
+def center_choice(m, options):
+    """Prefer the product nearest the midpoint of the basket's long axis."""
+    center_y = m.geom("basket_floor").pos[1]
+    return min(options, key=lambda n: abs(options[n].center[1] - center_y))
+
+
+def select(m, d, output: Path, model_path=None, *, mixed=False, riser=False):
     image, found = detect(m, d, mixed)
     options = {chr(65 + i): c for i, c in enumerate(found)}
     output.mkdir(parents=True, exist_ok=True)
@@ -183,6 +189,9 @@ def select(m, d, output: Path, model_path=None, *, mixed=False):
         name = mlx_choice(model_path, path, options)
     elif mixed:
         name = next(iter(options))
+    elif riser:
+        # Raising the basket invalidates the recorded camera view.
+        name = center_choice(m, options)
     else:
         # Replay a prior image-only answer only on the corresponding camera fixture.
         if len(found) != 2 or not np.allclose(

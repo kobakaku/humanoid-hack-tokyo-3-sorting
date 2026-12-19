@@ -24,6 +24,7 @@
     "box_labels": [null, 3, 1, null, 4, 5]
   },
   "chair_centered": {"pelvis_xyz": [0, 53, 80], "seat_left_forward": [46, -6]},
+  "chair_riser": {"riser_width_depth_height": [28, 20, 15]},
   "robot_to_table_distance": null,
   "head_camera_pose": null,
   "sources": ["frames/venue-10s.jpg", "frames/venue-6s.jpg", "docs/event/README.md", "HHT3 organizer item list DOCX"]

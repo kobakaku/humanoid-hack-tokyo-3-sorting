@@ -48,10 +48,15 @@ parser.add_argument(
     action="store_true",
     help="Center the case in front of the G1 and move the chair back 18 cm",
 )
+parser.add_argument(
+    "--riser",
+    action="store_true",
+    help="Put the white support box under the basket on the chair",
+)
 args = parser.parse_args()
 on_chair = args.layout in ("chair", "chair-boxes")
-if args.centered and not on_chair:
-    parser.error("--centered requires --layout chair or chair-boxes")
+if (args.centered or args.riser) and not on_chair:
+    parser.error("--centered and --riser require --layout chair or chair-boxes")
 output = args.output
 output.mkdir(parents=True, exist_ok=True)
 scene = ET.Element("mujoco", model="Pickers tabletop")
@@ -120,6 +125,8 @@ if on_chair:
     layout = config["chair_layout"].copy()
     if args.centered:
         layout.update(config["chair_centered"])
+    if args.riser:
+        layout.update(config["chair_riser"])
     w, d, h = layout["case_width_depth_height"]
     centers = layout["box_centers"] if args.layout == "chair-boxes" else []
     bw, bd, body_height = layout["box_width_depth_body"]
@@ -324,6 +331,8 @@ for k, (kind, dx, dy, shape, size, mass, color) in enumerate(items):
     )
     decorate(body, kind, products)
 mode = args.layout + ("-centered" if args.centered else "")
+if args.riser:
+    mode += "-riser"
 metadata = {}
 if centers:
     mode += "-upright" if args.upright else "-standard"
@@ -336,6 +345,7 @@ if on_chair:
         box_labels=chair.LABELS if centers else [],
         seed=args.seed,
         basket_center_xy_cm=[x, y],
+        basket_base_cm=support,
         basket_rim_cm=support + oh,
     )
 (output / (mode + ".xml")).write_text(ET.tostring(scene, encoding="unicode"))

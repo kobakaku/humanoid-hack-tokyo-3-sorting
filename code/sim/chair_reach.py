@@ -22,7 +22,7 @@ CLEARANCE = 0.005
 TOLERANCE = 0.01
 
 
-def build(centered, seed=4):
+def build(centered, seed=4, *, riser=False):
     with TemporaryDirectory() as tmp:
         cmd = [
             sys.executable,
@@ -37,14 +37,17 @@ def build(centered, seed=4):
         ]
         if centered:
             cmd.append("--centered")
+        if riser:
+            cmd.append("--riser")
         subprocess.run(cmd, check=True)
-        name = "chair-boxes-centered" if centered else "chair-boxes"
-        return mj.MjModel.from_xml_path(str(Path(tmp) / f"{name}-upright.xml"))
+        (scene,) = Path(tmp).glob("chair-boxes*-upright.xml")
+        return mj.MjModel.from_xml_path(str(scene))
 
 
 class Reach:
     def __init__(self, model):
         self.m = m = model
+        self.riser = mj.mj_name2id(m, mj.mjtObj.mjOBJ_GEOM, "chair_riser") >= 0
         self.d = d = mj.MjData(m)
         self.reset()
         names = ["waist_yaw", *("left_" + key for key in ARM)]
@@ -324,8 +327,11 @@ def main():
     parser.add_argument(
         "--offset", action="store_true", help="Use the original off-center case"
     )
+    parser.add_argument(
+        "--riser", action="store_true", help="Raise the basket on the white support box"
+    )
     args = parser.parse_args()
-    reach = Reach(build(not args.offset))
+    reach = Reach(build(not args.offset, riser=args.riser))
     paths = reach.plan()
     frames = {}
     for box in reach.targets:

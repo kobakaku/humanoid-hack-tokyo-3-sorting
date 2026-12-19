@@ -42,7 +42,7 @@ Use `python` instead of `mjpython` on Linux. `--box` means the **printed number*
 
 The default starts facing a seeded 20-product pile. Six cans, six cartons and eight rigid bag proxies settle under gravity. The starting arrangement favors cans at one end, with one can dropped onto another, and overlapping bags at the other. Seeds vary offsets and angles within this pattern, not arbitrary competition piles. The head RGB-D detector fits visible red lid discs and exposed narrow carton tops. Without `--vlm`, the highest candidate pinch is selected geometrically. The can planner tries several jaw angles and pinch depths before moving. No supported product or clear approach means a stop. See `results/chair-pick/mixed-4/choices.png` for seed 4. A rendering backend is required even without the viewer.
 
-`--staged` keeps the carton-on-cans regression. Without `--vlm` it reuses one recorded choice only if both expected image regions match, then computes the motion anew.
+`--staged` keeps the carton-on-cans regression. Without `--vlm` it reuses one recorded choice only if both expected image regions match, then computes the motion anew. `--staged --riser` uses geometry instead of that recording because raising the basket changes the view.
 
 For live selection on Apple Silicon, use a separate simulation environment with the base requirements and the following optional dependencies. Point `MODEL` at a local MLX-format Qwen3.5-0.8B-bf16 model directory. No model weights are included.
 
@@ -73,6 +73,17 @@ test -f "$lib" && ln -s "$lib" "$VIRTUAL_ENV/"
 Wait for planning and physics checks before the window opens. Select a successful physical slot with **1–6**, press **E** for the endpoint, **R** to restart or **Space** to pause. The blue gripper reaches toward the green destination. Playback runs at 2× speed. Each trial starts empty-handed, turns the waist, then moves the left arm with the yaw target held fixed. The right arm stays parked relative to the torso.
 
 Targets are 7 cm above the rim, 5 cm toward the G1 from the box center (6 cm for the far right) and up to 1.5 cm toward its midline. The solver tries vertical, 30°, 50° and 60° approaches. It checks sampled paths with simplified geometry, then runs the MuJoCo actuators and checks contact and final position (1 cm tolerance). A miss means this search did not find a passing path. A hit does **not** establish payload retention, placement, physical clearance or balance. Never send replay data to hardware.
+
+## White support box under the basket
+
+```sh
+mjpython code/sim/venue.py --layout chair-boxes --centered --riser --view
+mjpython code/sim/chair_loop.py --riser --tasks 3 5 --view
+```
+
+`--riser` centers a white box on the 45 cm chair seat. We interpret 28 × 15 cm as the long side and height, with **20 cm depth estimated** from the photo. The [dimensions in cm](../code/sim/config/layout-estimate.json) are ordered width, depth, height. The basket base rises to 60 cm and the rim to 85 cm. Both the box and basket are fixed collision geometry, so this does not test tipping or sliding. All 20 products remain free to move.
+
+The option works with `chair` and `chair-boxes`, `chair_reach.py`, `chair_pick.py` and `chair_loop.py`. The raised scene tries a higher diagonal pinch on cans first. The carry pose, release programs and clearance checks are unchanged. Omit `--riser` to put the basket directly on the seat.
 
 ## Inspect the scene
 

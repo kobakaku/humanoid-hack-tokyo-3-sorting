@@ -1,6 +1,7 @@
 """Offline chair pick, verified lift, fixed home, waist turn and stationary box release."""
 
 import argparse
+from itertools import product
 from pathlib import Path
 
 import mujoco as mj
@@ -73,8 +74,8 @@ def stage_cartons(m):
         )
 
 
-def practice_scene(mixed=False, seed=4):
-    m = build(centered=True, seed=seed)
+def practice_scene(mixed=False, seed=4, *, riser=False):
+    m = build(centered=True, seed=seed, riser=riser)
     if not mixed:
         stage_cartons(m)
     # These contact assumptions are local to the loaded trial, not hardware values.
@@ -155,24 +156,22 @@ class Transfer(Reach):
             return self.approach(choice.center, -choice.up, choice.jaws)
         # Rotate about the measured lid normal, then tip the palm around the
         # closing axis. The can is circular so the pinch azimuth is free.
-        for tilt in (10, 20, 25):
-            for rise in (0.0, 0.011):
-                for azimuth in (-75, -90, -60, -130):
-                    jaw = Rotation.from_rotvec(choice.up * np.deg2rad(azimuth)).apply(
-                        choice.jaws
-                    )
-                    axis = Rotation.from_rotvec(jaw * np.deg2rad(tilt)).apply(
-                        -choice.up
-                    )
-                    try:
-                        poses = self.approach(
-                            choice.center + rise * choice.up, axis, jaw
-                        )
-                    except Rejected:
-                        continue
-                    pick, lift, _, above = poses
-                    if self.edge(above, lift) and self.edge(lift, pick):
-                        return poses
+        grasps = product((10, 20, 25), (0.0, 0.011), (-75, -90, -60, -130))
+        if self.riser:
+            # Prefer a high diagonal pinch to clear the bags around the raised can.
+            grasps = [(25, 0.011, -140), (25, 0.011, -120), *grasps]
+        for tilt, rise, azimuth in grasps:
+            jaw = Rotation.from_rotvec(choice.up * np.deg2rad(azimuth)).apply(
+                choice.jaws
+            )
+            axis = Rotation.from_rotvec(jaw * np.deg2rad(tilt)).apply(-choice.up)
+            try:
+                poses = self.approach(choice.center + rise * choice.up, axis, jaw)
+            except Rejected:
+                continue
+            pick, lift, _, above = poses
+            if self.edge(above, lift) and self.edge(lift, pick):
+                return poses
         raise Rejected("No clear can approach")
 
     def approach(self, center, axis, jaws):
@@ -469,23 +468,30 @@ def main():
     )
     ap.add_argument("--seed", type=int, default=4, help="Mixed pile seed")
     ap.add_argument(
+        "--riser", action="store_true", help="Raise the basket on the white support box"
+    )
+    ap.add_argument(
         "--vlm",
         type=Path,
-        help="Local MLX model. Otherwise use RGB-D ranking for mixed piles or a recorded staged choice.",
+        help="Local MLX model. Otherwise use RGB-D ranking, except for the original staged replay.",
     )
     args = ap.parse_args()
-    m = practice_scene(args.mixed, args.seed)
+    m = practice_scene(args.mixed, args.seed, riser=args.riser)
     planner = Transfer(m)
     folder = ROOT / "results/chair-pick"
+    if args.riser:
+        folder /= "riser"
     if args.mixed:
         folder /= f"mixed-{args.seed}"
     policy = (
         "Local VLM"
         if args.vlm
-        else ("RGB-D geometry" if args.mixed else "Recorded VLM choice")
+        else ("RGB-D geometry" if args.mixed or args.riser else "Recorded VLM choice")
     )
     try:
-        name, choice = select(m, planner.d, folder, args.vlm, mixed=args.mixed)
+        name, choice = select(
+            m, planner.d, folder, args.vlm, mixed=args.mixed, riser=args.riser
+        )
     except Rejected as exc:
         raise SystemExit(f"Stopped before pickup: {exc}") from exc
     print(

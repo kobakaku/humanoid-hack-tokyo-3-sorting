@@ -153,6 +153,19 @@ def furniture(world, layout, basket_size):
 
     blue, frame = ".15 .205 .32 1", ".105 .13 .18 1"
     box((x, y, seat - 1), (sd, sw, 2), blue, "chair_seat")
+    support = seat
+    if "riser_width_depth_height" in layout:
+        width, depth, height = layout["riser_width_depth_height"]
+        if min(width, depth, height) <= 0 or width > sw or depth > sd:
+            raise ValueError("Invalid basket riser dimensions for this seat")
+        # The long side of the white box runs along the basket, parallel to world Y.
+        box(
+            (x, y, seat + height / 2),
+            (depth, width, height),
+            ".95 .92 .86 1",
+            "chair_riser",
+        )
+        support += height
     rear = x + sd / 2
     box(
         (rear, y, (seat + 5 + back) / 2),
@@ -193,7 +206,7 @@ def furniture(world, layout, basket_size):
         specular="0 0 0",
         castshadow="false",
     )
-    return x, y, seat
+    return x, y, support
 
 
 def robot(scene, layout, files):
