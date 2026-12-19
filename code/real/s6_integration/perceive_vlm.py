@@ -19,6 +19,7 @@ import re
 import sys
 import unicodedata
 import urllib.request
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -423,15 +424,42 @@ def _overlap(a, b):
     return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)
 
 
+MODEL_SURE = 0.9           # the trained classifier overrules an unsure rule only with this probability
+PRODUCT_MODEL = os.environ.get("PRODUCT_MODEL", str(Path(__file__).resolve().parents[3] / "records" / "products" / "model.npz"))
+_MODEL = {}
+
+
+def _product_model():
+    """The classifier trained by product_classifier.py, or None when there is none (PRODUCT_MODEL, default
+    records/products/model.npz)."""
+    if "m" not in _MODEL:
+        _MODEL["m"] = None
+        if Path(PRODUCT_MODEL).exists():
+            from product_classifier import ProductModel
+            _MODEL["m"] = ProductModel.load(PRODUCT_MODEL)
+    return _MODEL["m"]
+
+
 def classify_items(rgb, items, batch=12):
     """[(kind, score)] for each item, in order. A score of 0.8 or more means the kind can be relied on.
 
     Colour decides the can and the orange caramel box, and a long yellow patch is a bag; the LLM cannot overrule
     these (it misnames them more often than the rule does). The LLM decides the short yellow patches, where the
-    rule is not sure: its answer counts as sure only where it agrees with the rule.
+    rule is not sure: its answer counts as sure only where it agrees with the rule. When a classifier trained on
+    pictures of the products is there (product_classifier.py), it comes before the LLM: it makes the rule sure where
+    the two agree, and decides where the rule is not sure and it is.
     """
     limit = _caramel_hue_max(rgb, items)
     out = [_kind_by_look(rgb, it, limit) for it in items]
+    model = _product_model()
+    if model is not None:   # trained on pictures of the products: decides where the rule is not sure
+        for i, (kind, p) in enumerate(model.predict(rgb, items)):
+            if kind is None or out[i][0] is None:
+                continue
+            if kind == out[i][0]:
+                out[i] = (kind, max(out[i][1], 0.9))
+            elif out[i][1] < 0.8 and p >= MODEL_SURE:
+                out[i] = (kind, 0.85)
     open_ = [i for i, (kind, score) in enumerate(out) if kind is not None and score < 0.8]
     if not vlm_ready():
         return out
