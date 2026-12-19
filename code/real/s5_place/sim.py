@@ -30,6 +30,7 @@ ANCHOR = "left_wrist_yaw_link"     # the held item moves rigidly with this body
 F_OPEN, F_CLOSED = 0.0245, -0.02   # Dex1-1 finger slide [m] in the URDF
 HAND_MAX = 5.4
 GRIP_SHUT, GRIP_OPEN = 1.0, 2.0    # hand rad: below = closed on the item, above = let go
+GRIP_STOP = {"pringles": 1.6, "caramel": 0.9, "chips": 0.3}   # where the sim fingers stop on each item [rad] (made up, not measured)
 BOX_DIMS = (0.30, 0.25, 0.20)      # target box drawn in the video: opening centre at place_xyz (rim height)
 W, H = 720, 600
 
@@ -96,6 +97,10 @@ class SimSender:
         return self.q[list(ids)].copy()
 
     def measured_hand(self):
+        """The commanded angle, except that the fingers stop on an item they close on (GRIP_STOP) until it is let go or dropped."""
+        it = self.item
+        if it is not None and not it["done"] and it.get("stop") is not None and self.hand < it["stop"]:
+            return it["stop"]
         return self.hand
 
     def engage(self):
@@ -117,20 +122,26 @@ class SimSender:
             self.hand = float(h)
         self._item_step()
         t = time.monotonic() - self.t0
-        self.rows.append(np.concatenate([[t], self.q[15:29], [self.hand], self.q[12:15]]))
+        self.rows.append(np.concatenate([[t], self.q[15:29], [self.measured_hand()], self.q[12:15]]))   # the fingers as drawn
         it = self.item
         self.items.append(np.r_[it["T"][:3, 3], mat_quat(it["T"][:3, :3]), 1.0] if it else np.r_[np.zeros(3), 1, 0, 0, 0, 0.0])
         if time.monotonic() - self._t_write >= 0.05:
             self._write()
 
     # --- the held item
-    def set_item(self, box):
-        """box [6]: centre [3] and size [3] in the pelvis frame (the plan's item_box), axis-aligned; None = no item."""
+    def set_item(self, box, name=None):
+        """box [6]: centre [3] and size [3] in the pelvis frame (the plan's item_box), axis-aligned; None = no item.
+        name: the item key, for where the fingers stop on it (GRIP_STOP)."""
         if box is None or len(box) < 6:
             self.item = None
             return
         T = np.eye(4); T[:3, 3] = box[:3]
-        self.item = {"T": T, "size": np.asarray(box[3:6], float), "held": False, "off": None, "done": False}
+        self.item = {"T": T, "size": np.asarray(box[3:6], float), "held": False, "off": None, "done": False, "stop": GRIP_STOP.get(name)}
+
+    def drop_item(self):
+        """--sim-drop-at: the item falls out of the gripper here (it stays where it is)."""
+        if self.item is not None and self.item["held"]:
+            self.item["held"], self.item["done"] = False, True
 
     def _anchor(self):
         _pose(self.mj, self.m, self.d, self.q, self.hand)
@@ -155,7 +166,7 @@ class SimSender:
         if not self.state_file:
             return
         it = self.item
-        st = {"t": round(time.time(), 3), "q": [round(float(v), 5) for v in self.q], "hand": round(self.hand, 4), "hand_left": round(self.hand, 4),
+        st = {"t": round(time.time(), 3), "q": [round(float(v), 5) for v in self.q], "hand": round(self.measured_hand(), 4), "hand_left": round(self.measured_hand(), 4),
               "item": None if it is None else {"pos": it["T"][:3, 3].round(4).tolist(), "quat": mat_quat(it["T"][:3, :3]).round(5).tolist(),
                                                "size": it["size"].round(4).tolist(), "held": bool(it["held"])}}
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
@@ -166,7 +177,8 @@ class SimSender:
     # --- one task's video
     def save_trace(self, i0, path, stages, plan_npz=None):
         """Trace rows i0.. -> npz for render(). stages: [(t, name)] in the sender's time. -> number of rows"""
-        tr = np.array(self.rows[i0:], float)
+        n = min(len(self.rows), len(self.items))   # a Ctrl-C between the two appends leaves one row without its item
+        tr = np.array(self.rows[i0:n], float)
         if len(tr) < 2:
             return 0
         extra = {}
@@ -175,7 +187,7 @@ class SimSender:
             for k in ("world", "place_xyz", "item_box"):
                 if k in P.files:
                     extra[k] = P[k]
-        np.savez(path, tr=tr, item=np.array(self.items[i0:], float), q29=self.q,
+        np.savez(path, tr=tr, item=np.array(self.items[i0:n], float), q29=self.q,
                  item_size=self.item["size"] if self.item else np.zeros(3),
                  stages=np.array([f"{t}|{n}" for t, n in stages if t >= tr[0, 0] - 1e-6]), **extra)
         return len(tr)

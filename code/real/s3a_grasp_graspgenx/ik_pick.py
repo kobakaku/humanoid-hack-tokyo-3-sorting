@@ -140,6 +140,7 @@ def plan_place(B, q_lift, R_root, p, yaw_r, basket, ups, clear=0.20):
             tried[y] = f"joint jump {jump:.2f}"
             continue
         path = np.concatenate([ikpick._line(q_lift, q_via), ikpick._line(q_via, q_drop)[1:]])
+        i_via = len(ikpick._line(q_lift, q_via)) - 1   # above the point, before going down: exec_pick checks the grasp here
         if basket:
             b = {**basket, "center": (tra.rotation_matrix(-np.radians(y), [0, 0, 1])[:2, :2] @ np.array(basket["center"])).tolist(), "deg": basket["deg"] - y}
             walls, table = PT.basket_world(b)
@@ -149,7 +150,7 @@ def plan_place(B, q_lift, R_root, p, yaw_r, basket, ups, clear=0.20):
         score = jump + 0.3 * abs(np.radians(y - yaw_r))
         tried[y] = round(score, 2)
         if best is None or score < best["score"]:
-            best = {"score": score, "path": path, "yaw_deg": y, "up": float(up), "jump": round(jump, 2),
+            best = {"score": score, "path": path, "i_via": i_via, "yaw_deg": y, "up": float(up), "jump": round(jump, 2),
                     "tcp_xyz": [float(p[0]), float(p[1]), float(p[2] + up)]}
     if best is not None:
         best["tried"] = {str(k): v for k, v in tried.items()}
@@ -230,6 +231,11 @@ def build_parser():
                     "Without it the last successful reach yaw of this process is used (the resident plan server keeps it)")
     ap.add_argument("--plan-budget", type=float, default=45.0, help="stop trying (item, waist yaw) pairs after this many seconds")
     ap.add_argument("--max-targets", type=int, default=3)
+    ap.add_argument("--check-shift-items", default="chips", help="items (comma separated keys) whose lift check pose is moved "
+                    "sideways into the head camera's view when it is out of it; the others are judged by the fingers")
+    ap.add_argument("--check-at-m", type=float, default=0.15, help="the lift height of the grasp check (as exec_pick --check-at-m) [m]")
+    ap.add_argument("--check-above", type=float, default=0.04, help="the grasp check ignores points lower than this above the rim "
+                    "(as exec_pick --check-above) [m]")
     ap.add_argument("--waist-deg", type=float, default=0.0, help="after the lift the waist will turn by this (negative = clockwise seen from above): "
                     "the plan checks the held arm against the basket over that turn and saves the result (turn_ok) for exec_pick")
     ap.add_argument("--avoid", default="", help='"x,y,z;x,y,z": fingertip points (pelvis frame) of grasps that failed just now. Grasps within 3 cm of one '
@@ -367,7 +373,7 @@ def run(a, cache=CACHE):
         pairs = []
         for ti, it in enumerate(targets[:a.max_targets]):
             c = np.median(it["pc"][:, :2], 0)
-            far = float(np.hypot(*c)) > 0.44   # on the real basket (21:26 frame) items 0.49-0.54 m out solved only with the waist near -30
+            far = float(np.hypot(*c)) > 0.44   # on the real basket items 0.49-0.54 m out solved only with the waist near -30
             order = sorted(yaws, key=(lambda y: abs(y + 30.0)) if far else (lambda y: abs(y)))
             first = a.yaw_first if a.yaw_first is not None else YAW_MEM.get("yaw")
             if first is not None and len(order) > 1:   # what worked last time first (each try is an IK batch, 2.4 s on Thor)
@@ -445,7 +451,13 @@ def run(a, cache=CACHE):
                 np.savez(out / f"dump_{key}_{ti}.npz", g=g, gaps=gaps, pc=pc_t, world=json.dumps(world_t), yaw=yaw, q0=q0, joints=json.dumps({k: float(v) for k, v in joints.items()}))
             if len(g):
                 ev("ik", target=ti, grasps=int(len(g)), yaw=yaw)
-                pick = ikpick.pick(Bik, q0, g, pc_t, world_t, planner=planner, log=log, soft=direct, turn_deg=a.waist_deg - yaw, ranked=shape)
+                view = None
+                if basket and key in [x.strip() for x in a.check_shift_items.split(",") if x.strip()]:
+                    # the arm and the head camera both turn with the torso: in this (turned) frame the camera is where it is at the frame's waist
+                    from real.hand_view import view as hand_view
+                    view = lambda q7: hand_view(q7, qw, K, min_z=float(basket["rim"]) + a.check_above, shape=depth.shape)[0]
+                pick = ikpick.pick(Bik, q0, g, pc_t, world_t, planner=planner, log=log, soft=direct, turn_deg=a.waist_deg - yaw, ranked=shape,
+                                   view=view, check_m=a.check_at_m)
             else:
                 log["n_grasps"] = 0
             place = carry = None
@@ -492,6 +504,8 @@ def run(a, cache=CACHE):
                          reach_yaw=np.radians(yaw), pre_turn=json.dumps(pre_turn[yaw]), turn_init=json.dumps(turn_init),
                          carry=carry["path"] if carry else np.zeros((0, 7)),
                          place=place["path"] if place else np.zeros((0, 7)), place_yaw=np.radians(place["yaw_deg"]) if place else 0.0,
+                         place_via=int(place["i_via"]) if place else -1, check_shift=float(pick.get("check_shift_m", 0.0)),
+                         check_i=int(pick.get("check_i", -1)),   # lift index of the grasp check pause (-1: exec_pick --check-at-m decides)
                          place_xyz=np.array([float(v) for v in a.place.split(",")]) if place else np.zeros(0), item=key,
                          rim=float(basket["rim"]) if basket else np.nan,
                          item_box=np.r_[(np.percentile(it["pc"], 95, 0) + np.percentile(it["pc"], 5, 0)) / 2,
@@ -499,6 +513,7 @@ def run(a, cache=CACHE):
                          world=json.dumps(world))   # basket walls and the block under it, waist as at the frame: drawn by sim.py
                 Gt = G[:3, 3] + ikpick.grip.G["tcp_in_base"][0] * G[:3, 2]
                 res["plan"].update(tcp_xyz=Gt.round(3).tolist(), lift_m=log.get("lift_m"), turn=pick.get("turn"), turn_init=turn_init,
+                                   check_view=log.get("check_view"), check_shift_m=pick.get("check_shift_m", 0.0),
                                    place=({k: v for k, v in place.items() if k not in ("path", "tried")} | {"steps": len(place["path"])}) if place else None,
                                    carry=log.get("carry"))
                 g = g_p

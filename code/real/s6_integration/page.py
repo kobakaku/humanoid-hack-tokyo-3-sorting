@@ -64,152 +64,195 @@ def pick_chain():
 
 
 # ---------------------------------------------------------------- page
-PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>G1 pick</title>
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>G1 pick</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#1d1f23;color:#ddd;font:15px -apple-system,Helvetica,sans-serif;height:100vh;display:flex;flex-direction:column}
-.bar{display:flex;align-items:center;gap:8px;padding:7px 10px;background:#2a2d33;flex-wrap:wrap}
-button,select,input{font-size:15px;padding:6px 11px;border-radius:5px;border:1px solid #555;background:#3a3f48;color:#eee}
-button{cursor:pointer}button.go{background:#c55a2a;border-color:#c55a2a;color:#fff;font-weight:600}
-button.plan{background:#2a6fc5;border-color:#2a6fc5;color:#fff;font-weight:600}
-button:disabled{opacity:.4;cursor:default}
-.sep{width:1px;height:28px;background:#555;margin:0 6px}
-.chainrow{display:flex;align-items:flex-start;gap:4px;padding:6px 10px;background:#25282d;flex-wrap:wrap}
-.chainrow .lab{font-size:15px;color:#aaa;width:90px;padding-top:9px}
-.step{display:flex;flex-direction:column;align-items:center;min-width:92px}
-.chip{font-size:21px;padding:6px 12px;border-radius:8px;background:#30333a;color:#777;white-space:nowrap}
-.chip.done{background:#1f4527;color:#9f9}.chip.now{background:#5a4a12;color:#fe6}.chip.fail{background:#5a1f1f;color:#faa;font-weight:600}
-.note{font-size:13px;color:#bbb;margin-top:2px;text-align:center;max-width:230px}
-.reason{font-size:13px;color:#f99;margin-top:2px;max-width:340px;text-align:center}
-.arrow{font-size:22px;color:#666;padding:7px 2px 0}
+body{margin:0;background:#f3f4f6;color:#1f2328;font:15px -apple-system,"Helvetica Neue",Helvetica,sans-serif}
+body.real{box-shadow:inset 0 0 0 5px #e8710a}
+.wrap{display:flex;flex-direction:column;gap:12px;padding:12px 14px;min-height:100vh}
+.card{background:#fff;border:1px solid #e1e4e8;border-radius:12px;padding:12px 16px}
+button,select{font:inherit;padding:7px 14px;border-radius:8px;border:1px solid #d0d7de;background:#fff;color:#1f2328}
+button{cursor:pointer}button:disabled{opacity:.45;cursor:default}
+button.primary{background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600}
+button.halt{background:#dc2626;border-color:#dc2626;color:#fff;font-weight:700;font-size:18px;padding:10px 26px;margin-left:auto}
+button.back{border:1.5px solid #8a919a;color:#57606a;font-weight:600}
+.dim{color:#6e7781}.ok{color:#1a7f37}.fail{color:#c62828}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.seg{display:inline-flex;border:1px solid #d0d7de;border-radius:9px;overflow:hidden}
+.seg button{border:0;border-radius:0;padding:7px 16px;font-weight:600;background:#fff;color:#57606a}
+.seg button.on{background:#2563eb;color:#fff}.seg button.on.realon{background:#e8710a}
+#top .right{margin-left:auto;font-size:13px}
+#title{font-size:28px;font-weight:700;letter-spacing:-.01em}
+.pill{border-radius:999px;padding:4px 12px;font-weight:600;font-size:14px;background:#eef0f2;color:#57606a}
+.pill.running{background:#e0eaff;color:#1d4ed8}.pill.done{background:#e8f6ec;color:#1a7f37}.pill.failed{background:#fdecec;color:#c62828}
+.strip{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin-top:14px;border-radius:12px}
+body.real .strip{background:#fff4e8;padding:8px}
+.tile{position:relative;border-radius:10px;padding:10px 4px 9px;text-align:center;background:#f1f3f5;color:#8a919a;border:1px solid #e5e7eb;user-select:none}
+.tile .ic{font-size:22px;line-height:26px}.tile .lb{font-size:14px;font-weight:600;margin-top:3px}
+.tile .mk{position:absolute;top:4px;right:7px;font-size:13px;font-weight:700}
+.tile.done{background:#e8f6ec;color:#1a7f37;border-color:#b7e1c1}
+.tile.now{background:#2563eb;color:#fff;border-color:#2563eb}
+.tile.fail{background:#fdecec;color:#c62828;border-color:#f3b4b4}
+.tile.plan{cursor:pointer}.tile.plan .lb:after{content:" ▾";font-size:11px;opacity:.7}
 .spin{display:inline-block;animation:sp 1s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
-#now{padding:6px 12px;font-size:17px;background:#2a2d33}
-#main{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:6px;min-height:0}
-#head{width:100%;height:100%;object-fit:contain;background:#000;border-radius:4px}
-#v3{width:100%;height:100%;border:0;border-radius:4px;background:#fff}
-.ok{color:#7e7}.fail{color:#f77}.nowc{color:#fd5}.dim{color:#999}
-#confirm{display:none;background:#5a4a12;padding:6px 10px;border-radius:6px}
-details{padding:4px 10px 8px;background:#2a2d33}summary{cursor:pointer;color:#aaa}
-table{border-collapse:collapse;width:100%}td{padding:2px 6px;border-bottom:1px solid #333;white-space:nowrap}
-#htab tr{cursor:pointer}#htab tr:hover{background:#333}#htab tr.sel{background:#3a4250}a{color:#8cf}
+#detail{margin-top:10px;color:#57606a;font-size:15px;min-height:22px}
+#warn{margin-top:8px;color:#b45309;font-weight:600}
+#pdet{margin-top:10px;display:none}
+.chain{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:flex-start}
+.chip{font-size:13px;padding:4px 9px;border-radius:7px;background:#f1f3f5;color:#8a919a;border:1px solid #e5e7eb;white-space:nowrap}
+.chip.done{background:#e8f6ec;color:#1a7f37;border-color:#b7e1c1}.chip.now{background:#e0eaff;color:#1d4ed8;border-color:#bcd0fb}.chip.fail{background:#fdecec;color:#c62828;border-color:#f3b4b4}
+.step{display:flex;flex-direction:column;align-items:center}
+.note{font-size:11px;color:#6e7781;margin-top:2px}.reason{font-size:11px;color:#c62828;max-width:260px;text-align:center}
+.views{display:grid;grid-template-columns:1fr 1fr;gap:12px;height:52vh;min-height:320px}
+.panel{position:relative;background:#fff;border:1px solid #e1e4e8;border-radius:12px;overflow:hidden}
+#head{width:100%;height:100%;object-fit:contain;background:#111;display:block}
+#v3{width:100%;height:100%;border:0;display:block}
+.over{position:absolute;top:8px;left:8px;background:rgba(255,255,255,.92);border:1px solid #e1e4e8;border-radius:8px;padding:3px 8px;font-size:13px}
+.over select{padding:2px 6px;font-size:13px}
+#hc{height:64px;vertical-align:middle;border:2px solid #d0d7de;border-radius:6px}
+#hist{display:none}
+table{border-collapse:collapse;width:100%;font-size:13px}td{padding:4px 6px;border-bottom:1px solid #eef0f2;white-space:nowrap}
+#htab tr{cursor:pointer}#htab tr:hover{background:#f6f8fa}#htab tr.sel{background:#e0eaff}a{color:#2563eb}
+#msg{font-size:13px;color:#1d4ed8}
+@media (max-width:760px){
+ .views{grid-template-columns:1fr;height:auto}.panel{height:42vh}
+ .strip{grid-template-columns:repeat(4,1fr)}
+ #title{font-size:22px}#top .right{margin-left:0;width:100%}
+}
 </style></head><body>
-<div id="taskbar" style="padding:6px 12px;background:#2a2f38;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
-  <span id="simreal" style="display:inline-flex;border:1px solid #888;border-radius:6px;overflow:hidden;font-weight:700">
-   <button id="msim" onclick="setmode(1)" style="border:0;border-radius:0">Sim</button><button id="mreal" onclick="setmode(0)" style="border:0;border-radius:0">Real</button></span>
-  <span id="task" style="font-size:24px;font-weight:700"></span>
-  <span id="simimg">Image <select id="frame" onchange="call('/api/conduct?pick='+encodeURIComponent(this.value))" title="Sim: the recorded head frame the task plans from"></select></span>
-  <button class="plan" id="bstart" onclick="start()">Start task</button>
-  <label style="cursor:pointer"><input type="checkbox" id="auto" onchange="call('/api/conduct?auto='+(this.checked?1:0))"> auto-start on new task</label>
-  <span id="tchain"></span>
-  <span id="boxes" style="font-size:13px"></span>
+<div class="wrap">
+<div class="card row" id="top">
+ <span class="seg"><button id="msim" onclick="setmode(1)">Sim</button><button id="mreal" onclick="setmode(0)">Real</button></span>
+ <span class="row" style="gap:6px" title="sends the task like POST /task: it starts at once">
+  <select id="titem"></select> → <select id="tbox"><option value="1">box 1</option><option value="2">box 2</option><option value="3" selected>box 3</option><option value="4">box 4</option><option value="5">box 5</option><option value="6">box 6</option></select>
+  <button class="primary" id="bsend" onclick="send()">▶ Send</button></span>
+ <span id="msg"></span>
+ <span class="right dim"><span id="robot" class="fail"></span> <span id="boxes"></span></span>
 </div>
-<div class="bar" id="ctls">
- <span class="ctl">
-  <span id="bexec" style="display:none;font-weight:600"></span>
-  <span id="bverd" style="display:none"><button onclick="call('/api/exec?do=held')">Held</button> <button onclick="call('/api/exec?do=empty')">Empty</button></span>
-  <span id="bcount" class="dim"></span>
-  <a id="hcl" href="/hand_check.png" target="_blank" style="display:none"><img id="hc" style="height:90px;vertical-align:middle;border:2px solid #888" title="gripper check (click: full size)"></a></span>
- <span class="sep ctl"></span>
- <span class="ctl"><button class="go" id="binit" onclick="initf('start')">Init pose</button>
-  <span id="confirm"><span id="cinfo" class="dim" style="font-size:12px"></span> <button class="go" onclick="if(confirm('Move both arms to the init pose and hold (about 10 s), along the orange line in 3D. OK?'))initf('confirm')">Move</button></span>
-  <button id="brel" onclick="initf('release')">Release</button>
-  <button id="bgrip" onclick="if(confirm('Check gripper: the left gripper opens, then closes (about 8 s). Keep hands away from the fingers. OK?'))call('/api/exec?do=grip')">Check gripper</button>
-  <span id="grip" style="font-size:13px"></span></span>
- <span id="atinit" title="both arms vs init.json (max joint error)"></span>
- <span style="flex:1"></span><span id="msg" class="nowc"></span><span id="low" class="dim"></span>
-</div>
-<details id="test" style="padding:2px 12px"><summary class="dim">Test (manual plan, no task)</summary>
- <span class="ctl">Item <select id="item"></select>
-  Basket <select id="boxmode" onchange="document.getElementById('box').style.display=this.value==='manual'?'':'none'"><option value="auto">from camera (SAM3)</option><option value="manual">manual (cardboard box etc.)</option></select>
-  <input id="box" size="24" style="display:none" title="cx,cy,lx,ly,rim,floor (pelvis frame, m)">
-  <button class="plan" id="bplan" onclick="plan()">Plan</button>
-  <span id="planinfo" class="dim" style="font-size:12px"></span></span>
-</details>
 
-<div class="chainrow"><span class="lab"><span id="pname" class="dim"></span></span><div id="pchain" style="display:flex;flex-wrap:wrap;gap:2px"></div></div>
-<div id="warn" style="display:none;padding:6px 12px;background:#6a2a10;color:#fc8;font-size:18px;font-weight:600"></div>
-<div id="now"></div>
-<div id="main"><img id="head" src=""><iframe id="v3"></iframe></div>
-<details><summary>History <span id="follow" class="dim"></span> · <a id="v3link" target="_blank">open 3D in a new tab</a></summary><table id="htab"></table></details>
+<div class="card" id="prog">
+ <div class="row"><span id="title"></span><span id="pill" class="pill"></span><button class="halt" id="bstop" style="display:none" onclick="stopt()" title="stops the robot and the task (no resume); the arm goes back to the init pose and holds">■ Stop</button></div>
+ <div class="strip" id="strip"></div>
+ <div id="detail"></div>
+ <div id="verd" style="display:none;margin-top:8px" class="row"><span class="dim">Gripper check:</span><button onclick="call('/api/exec?do=held')">Held</button><button onclick="call('/api/exec?do=empty')">Empty</button></div>
+ <div id="warn" style="display:none"></div>
+ <div id="pdet"><div class="dim" style="font-size:13px;margin-bottom:4px">Plan details <span id="pname"></span></div><div class="chain" id="pchain"></div></div>
+</div>
+
+<div class="views">
+ <div class="panel"><img id="head" src=""><span class="over" id="simimg">Image <select id="frame" onchange="call('/api/conduct?pick='+encodeURIComponent(this.value))" title="Sim: the recorded head frame the task plans from"></select></span></div>
+ <div class="panel"><iframe id="v3"></iframe></div>
+</div>
+
+<div class="card row" id="bottom">
+ <button id="binit" onclick="initf('start')">Init pose</button>
+ <span id="confirm" style="display:none" class="row"><span id="cinfo" class="dim" style="font-size:12px"></span><button class="primary" onclick="if(window._sim||confirm('Move both arms to the init pose and hold (about 10 s), along the orange line in 3D. OK?'))initf('confirm')">Move</button></span>
+ <button id="brel" class="back" onclick="initf('release')" title="back to the start (arms down), then weight 0">Release</button>
+ <button id="bgrip" onclick="if(confirm('Check gripper: the left gripper opens, then closes (about 8 s). Keep hands away from the fingers. OK?'))call('/api/exec?do=grip')">Check gripper</button>
+ <span id="grip" style="font-size:13px"></span>
+ <span id="atinit" style="font-size:13px"></span>
+ <a id="hcl" href="/hand_check.png" target="_blank" style="display:none"><img id="hc" title="gripper check (click: full size)"></a>
+ <span id="bcount" class="dim" style="font-size:13px"></span>
+ <span style="margin-left:auto"></span>
+ <button id="bhist" onclick="hist()">History ▸</button>
+</div>
+<div class="card" id="hist"><div class="dim" style="font-size:13px;margin-bottom:6px"><span id="follow"></span> · <a id="v3link" target="_blank">open 3D in a new tab</a></div><table id="htab"></table></div>
+</div>
 <script>
 const V3=location.protocol+'//'+location.hostname+':__V3PORT__/';
 document.getElementById('v3').src=V3; document.getElementById('v3link').href=V3;
 let ver='', inited=false;
-function esc(s){return String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
-async function call(u){const r=await (await fetch(u)).json();document.getElementById('msg').textContent=r.result;setTimeout(()=>document.getElementById('msg').textContent='',4000);tick();}
-function fr(){return window._sim?document.getElementById('frame').value:'';}
-function plan(){const m=document.getElementById('boxmode').value;call('/api/plan?item='+encodeURIComponent(document.getElementById('item').value)+'&box='+encodeURIComponent(m==='auto'?'auto':document.getElementById('box').value)+'&frame='+encodeURIComponent(fr()));}
-function start(){
- if(!window._sim && !confirm('Real: Start task moves the robot. The arms go to the init pose, then from a new head frame the waist may turn to reach and the left arm grasps, lifts, checks the gripper, THE WAIST TURNS to the box (up to 45 deg before the grasp to reach), the gripper opens over the box, the waist turns back, and the arm returns to init and holds there. Stand clear of the arms and the waist. OK?')) return;
- call('/api/conduct?do=start&frame='+encodeURIComponent(fr()));}
+const $=id=>document.getElementById(id);
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+async function call(u){const r=await (await fetch(u)).json();$('msg').textContent=r.result;clearTimeout(window._mt);window._mt=setTimeout(()=>$('msg').textContent='',5000);tick();}
+async function stopt(){const r=await (await fetch('/api/stop',{method:'POST'})).json();$('msg').textContent=r.result;clearTimeout(window._mt);window._mt=setTimeout(()=>$('msg').textContent='',5000);tick();}
+function send(){call('/api/conduct?send=1&item='+encodeURIComponent($('titem').value)+'&box='+$('tbox').value);}
 function initf(a){ if(a==='release' && window._exec && ['path','moving','waiting','holding','releasing','checking','turning','opening','ret_init','ret_path'].includes(window._exec)) return call('/api/exec?do=release'); call('/api/init?do='+a);}
-function setmode(sim){call('/api/mode?sim='+sim);}
+function setmode(sim){
+ if(!sim && window._sim && !confirm('Real: from now on, every task that arrives moves the G1 (POST /task or Send). The arms go to the init pose, the waist turns to reach and to the box, the left arm grasps, carries and places, then returns to init and holds. Stand clear of the arms and the waist. OK?')) return;
+ call('/api/mode?sim='+sim);}
+function hist(){const h=$('hist'), o=h.style.display!=='block'; h.style.display=o?'block':'none'; $('bhist').textContent=o?'History ▾':'History ▸';}
+function pdet(){const p=$('pdet'); p.style.display=p.style.display==='block'?'none':'block';}
 async function sel(n){await fetch('/api/select?a='+encodeURIComponent(n));tick();}
 function chain(id,steps){
- const mk={done:'✅',now:'<span class="spin">⏳</span>',fail:'❌',todo:''};
- document.getElementById(id).innerHTML=steps.map((s,i)=>(i?'<span class="arrow">→</span>':'')+'<div class="step"><span class="chip '+s.state+'">'+(mk[s.state]?mk[s.state]+' ':'')+esc(s.name)+'</span>'+(s.note?'<span class="note">'+esc(s.note)+'</span>':'')+(s.reason?'<span class="reason">'+esc(s.reason)+'</span>':'')+'</div>').join('');
+ const mk={done:'✓ ',now:'<span class="spin">⏳</span> ',fail:'✕ ',todo:''};
+ $(id).innerHTML=steps.map(s=>'<div class="step"><span class="chip '+s.state+'">'+mk[s.state]+esc(s.name)+'</span>'+(s.note?'<span class="note">'+esc(s.note)+'</span>':'')+(s.reason?'<span class="reason">'+esc(s.reason)+'</span>':'')+'</div>').join('');
+}
+const ST=[['init','Init','🏠'],['plan','Plan','🧭'],['pick','Pick','✋'],['check','Check','🔍'],['carry','Carry','➡️'],['place','Place','📦'],['return','Return','↩️']];
+function detail(C,K){
+ const ex=C.exec, ist=C.init, j=C.job;
+ if(['frame','loading','planning'].includes(j)) return '<span class="spin">⏳</span> '+esc(C.now_pick||'Planning');
+ const t={checking:'Checking the gripper', turning:'Turning the waist', opening:'Opening the gripper over the box', ret_init:'Returning to init', ret_path:'Returning along the init path',
+  moving:'Moving', holding:'Item held', releasing:'Releasing', path:(C.exec_reason||'Making the path to init')}[ex];
+ if(t) return (ex==='holding'?'':'<span class="spin">⏳</span> ')+esc(t)+(C.last_line?' <span class="dim">· '+esc(C.last_line)+'</span>':'');
+ if(ex==='waiting') return C.exec_hold?'At init, holding · waiting for the next task'+(C.sim?' (Release ends the Sim run)':' (Release returns, then weight 0)'):(C.exec_reason?'<span class="fail">'+esc(C.exec_reason)+'</span> · planning again soon':'At init');
+ if(ex==='failed') return '<span class="fail">'+esc(C.exec_reason||'stopped')+'</span>';
+ const it={making:'Init pose: making the path', confirm:'Init pose: check the orange line in 3D, then Move', moving:'Init pose: moving', holding:'Init pose: holding', returning:'Init pose: returning', releasing:'Init pose: releasing'}[ist];
+ if(it) return esc(it)+(C.sim?' (Sim)':'');
+ if(K.state==='done') return 'Placed in box '+esc(K.box)+'. Waiting for the next task.';
+ if(K.state==='failed') return '<span class="fail">'+esc(K.error||'failed')+'</span>';
+ return K.id?'':'Send a task, or POST /task';
 }
 async function tick(){
  try{
- const r=await (await fetch('/api/state')).json(); const m=r.meta||{}, C=r.ctl||{};
- {const K=C.task||{}, e=document.getElementById('task'), ST=['init','plan','pick','check','carry','place','return'];
-  const col={waiting:'#ccc',running:'#fc6',done:'#4c4',failed:'#f55'}[K.state]||'#ccc';
-  if(!K.id){e.innerHTML='<span class="dim" style="font-size:15px;font-weight:400">no task yet (POST /task)</span>';}
-  else{e.innerHTML='#'+K.id+' '+esc(K.item)+' → '+(K.box!=null?'box '+esc(K.box):'?')+' <span style="color:'+col+'">'+esc(K.state)+'</span>'+
-   ' <span style="font-size:13px;font-weight:400">'+(K.box_xyz?'['+K.box_xyz.map(v=>v.toFixed(2)).join(', ')+'] m':'<span class="fail">no box point</span>')+' · '+esc(K.source||'?')+' · '+Math.round(K.age)+' s ago'+(K.elapsed!=null?' · run '+Math.round(K.elapsed)+' s':'')+(K.error?' · <span class="fail">'+esc(K.error)+'</span>':'')+(K.note?' · '+esc(K.note):'')+'</span>';
-   const s=document.getElementById('item'); if(s.options.length && window._taskId!==K.id){window._taskId=K.id; s.value=K.item;}}
-  const i=ST.indexOf(K.stage);
-  document.getElementById('tchain').innerHTML=K.id?ST.map((n,j)=>{const c=K.state==='done'||(i>j&&K.state!=='waiting')?'✅':(i===j?(K.state==='failed'?'❌':(K.state==='running'?'<span class="spin">⏳</span>':'·')):'·');return '<span style="margin-right:6px;opacity:'+(c==='·'?0.45:1)+'">'+c+' '+n+'</span>';}).join(''):'';
-  document.getElementById('bstart').disabled=!K.id||K.state==='running'||K.state==='done';
-  const au=document.getElementById('auto'); if(document.activeElement!==au) au.checked=!!C.auto;
-  const B=C.boxes||{}; document.getElementById('boxes').innerHTML='boxes: '+(Object.keys(B).length?Object.keys(B).map(k=>'<b>'+k+'</b> ['+B[k].xyz.map(v=>v.toFixed(2)).join(',')+'] '+Math.round(B[k].age)+'s').join(' · '):'<span class="dim">none (POST /boxes)</span>');}
+ const r=await (await fetch('/api/state')).json(); const m=r.meta||{}, C=r.ctl||{}, K=C.task||{};
+ window._sim=!!C.sim; window._exec=C.exec;
+ document.body.classList.toggle('real',!C.sim);
+ $('msim').className=C.sim?'on':''; $('mreal').className=C.sim?'':'on realon';
+ $('simimg').style.display=C.sim?'':'none';
  if(!inited){inited=true;
-  document.getElementById('item').innerHTML=C.items.map(x=>'<option value="'+esc(x[0])+'">'+esc(x[1])+'</option>').join('');
-  document.getElementById('box').value=C.box_default;
-  document.getElementById('frame').innerHTML=(C.frames||[]).map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join('');
-  if(C.frame_pick) document.getElementById('frame').value=C.frame_pick;
-}
- {document.getElementById('cinfo').title='';const v=!C.shown?'live':C.head_v;
-  if(v!==ver){ver=v;if(v!=='live')document.getElementById('head').src='/head.jpg?v='+encodeURIComponent(v);}
-  if(v==='live')document.getElementById('head').src='/live.jpg?'+Date.now();}
- chain('pchain',C.pick_chain||[]);
- {const w=document.getElementById('warn'); w.textContent=C.warn||''; w.style.display=C.warn?'':'none';}
- document.getElementById('pname').textContent=C.shown?(m.target_name||''):'';
- document.getElementById('now').innerHTML=(C.others||[]).map(o=>'<span class="fail">⚠ '+esc(o.split(' ').slice(1).join(' ').slice(0,70))+'</span>').join(' ');
- document.getElementById('now').style.display=(C.others||[]).length?'':'none';
- const busyJob=['frame','loading','planning'].includes(C.job), ist=C.init;
- const exa=['path','moving','holding','releasing','checking','turning','opening','ret_init','ret_path'].includes(C.exec);   // waiting at init: Plan stays on
- document.getElementById('bplan').disabled=busyJob||exa;
- document.getElementById('binit').disabled=['making','confirm','moving','holding','releasing','returning'].includes(ist)||exa||C.exec==='waiting';
- document.getElementById('confirm').style.display=ist==='confirm'?'inline':'none';
- const I=C.init_info||{}; document.getElementById('cinfo').textContent=I.points? I.points+' pts · '+I.max_step_rad+' rad':'';
- window._exec=C.exec; const ex=C.exec;
- window._sim=!!C.sim;
- {const on='background:#4a8af4;color:#fff', off='background:#333;color:#aaa', rl='background:#c55a2a;color:#fff';
-  document.getElementById('msim').style.cssText='border:0;border-radius:0;'+(C.sim?on:off);
-  document.getElementById('mreal').style.cssText='border:0;border-radius:0;'+(C.sim?off:rl);
-  document.getElementById('simimg').style.display=C.sim?'':'none';}
- document.body.style.boxShadow=C.sim?'':'inset 0 0 0 4px #c55a2a';
-
- {const G=C.grip||{}, g=document.getElementById('grip'); g.innerHTML=G.state==='running'?'<span class="spin">⏳</span> '+esc(G.result):(G.state!=='idle'&&G.age<600)?'<span class="'+(G.state==='ok'?'ok':'fail')+'">'+esc(G.result)+'</span>':'';
-  document.getElementById('bgrip').disabled=G.state==='running'||exa||['making','confirm','moving','holding','releasing','returning'].includes(ist)||C.exec==='waiting';}
- document.getElementById('bverd').style.display=ex==='checking'?'':'none';
- {const Y=C.cycle||{}, hv=Y.check_v||0, hc=document.getElementById('hc'); document.getElementById('hcl').style.display=hv?'':'none';
+  $('titem').innerHTML=C.items.map(x=>'<option value="'+esc(x[0])+'">'+esc(x[1])+'</option>').join('');
+  $('frame').innerHTML=(C.frames||[]).map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join('');
+  if(C.frame_pick) $('frame').value=C.frame_pick;}
+ if(K.id && window._taskId!==K.id){window._taskId=K.id; if(document.activeElement!==$('titem')) $('titem').value=K.item; if(K.box!=null && document.activeElement!==$('tbox')) $('tbox').value=String(K.box);}
+ // top bar: boxes and robot
+ {const B=C.boxes||{}, ks=Object.keys(B);
+  $('boxes').textContent=ks.length?'Boxes '+ks.join(' · ')+' ready':'No box positions yet';
+  $('boxes').title=ks.map(k=>'box '+k+': ['+B[k].xyz.map(v=>v.toFixed(2)).join(', ')+'] m (pelvis) · '+Math.round(B[k].age)+' s ago'+(B[k].source?' · '+B[k].source:'')).join('\n');
+  if(document.activeElement!==$('tbox')) [...$('tbox').options].forEach(o=>{const t='box '+o.value+(B[o.value]?'':' (no position)'); if(o.textContent!==t) o.textContent=t;});   // only on change, never while open: a changed option closes the popup
+  const L=r.low||{}; $('robot').textContent=(!C.sim && (L.age==null||L.age>2))?'Robot not connected ·':'';}
+ // progress card
+ {const p=$('pill'); $('title').textContent=K.id?(K.item_en||K.item)+' → box '+(K.box??'?'):'No task yet';
+  const el=K.elapsed!=null?Math.round(K.elapsed)+' s':'';
+  p.className='pill '+(K.state||''); p.style.display=K.id?'':'none';
+  p.textContent=K.state==='running'?'running'+(el?' · '+el:''):K.state==='done'?'done'+(el?' · '+el:''):K.state==='failed'?'failed'+(K.error?' · '+K.error.slice(0,80):''):(K.state||'');
+  p.title=K.error||'';
+  const i=ST.findIndex(s=>s[0]===K.stage);
+  $('strip').innerHTML=ST.map(([k,n,ic],j)=>{
+   let c='', mk='';
+   if(K.state==='done'){c='done';mk='✓';}
+   else if(K.id && K.state!=='waiting'){ if(j<i){c='done';mk='✓';} else if(j===i){ if(K.state==='failed'){c='fail';mk='✕';} else {c='now';} } }
+   const icon=c==='now'?'<span class="spin">⏳</span>':ic;
+   return '<div class="tile '+c+(k==='plan'?' plan':'')+'"'+(k==='plan'?' onclick="pdet()" title="plan details"':'')+'><span class="mk">'+mk+'</span><div class="ic">'+icon+'</div><div class="lb">'+n+'</div></div>';}).join('');
+  $('detail').innerHTML=detail(C,K);
+  $('bsend').disabled=K.state==='running';
+  $('bstop').style.display=(K.state==='running'||K.state==='waiting')?'':'none';
+  $('verd').style.display=C.exec==='checking'?'':'none';
+  const w=[C.warn||'', ...(C.others||[]).map(o=>'⚠ another sender: '+o.split(' ').slice(1).join(' ').slice(0,70))].filter(x=>x);
+  $('warn').innerHTML=w.map(esc).join('<br>'); $('warn').style.display=w.length?'':'none';
+  chain('pchain',C.pick_chain||[]); $('pname').textContent=C.shown?(m.target_name||''):'';}
+ // camera
+ {const v=!C.shown?'live':C.head_v;
+  if(v!==ver){ver=v;if(v!=='live')$('head').src='/head.jpg?v='+encodeURIComponent(v);}
+  if(v==='live')$('head').src='/live.jpg?'+Date.now();}
+ // bottom row
+ {const ist=C.init, ex=C.exec;
+  const exa=['path','moving','holding','releasing','checking','turning','opening','ret_init','ret_path'].includes(ex);
+  $('binit').disabled=['making','confirm','moving','holding','releasing','returning'].includes(ist)||exa||ex==='waiting';
+  $('binit').innerHTML= ist==='making'?'<span class="spin">⏳</span> Init pose': ist==='moving'?'<span class="spin">⏳</span> Moving': ist==='holding'?'Holding': ist==='returning'?'<span class="spin">⏳</span> Returning':'Init pose';
+  $('confirm').style.display=ist==='confirm'?'':'none';
+  const I=C.init_info||{}; $('cinfo').textContent=I.points? I.points+' pts · '+I.max_step_rad+' rad':'';
+  $('brel').textContent= ist==='confirm'?'Cancel':'Release';
+  const G=C.grip||{}; $('grip').innerHTML=G.state==='running'?'<span class="spin">⏳</span> '+esc(G.result):(G.state!=='idle'&&G.age<600)?'<span class="'+(G.state==='ok'?'ok':'fail')+'">'+esc(G.result)+'</span>':'';
+  $('bgrip').disabled=G.state==='running'||exa||['making','confirm','moving','holding','releasing','returning'].includes(ist)||ex==='waiting';
+  const a=C.at_init; $('atinit').innerHTML= a==null ? '' : a<=0.05 ? '<span class="ok">✓ at init</span>' : '<span class="dim">not at init ('+a.toFixed(2)+' rad)</span>';
+  const Y=C.cycle||{}, hv=Y.check_v||0, hc=$('hc'); $('hcl').style.display=hv?'':'none';
   if(hv && hc.dataset.v!=String(hv)){hc.dataset.v=String(hv); hc.src='/hand_check.png?v='+hv;}
-  hc.style.borderColor=/held/.test(Y.verdict||'')?'#2a2':/empty/.test(Y.verdict||'')?'#c33':'#888';}
- {const Y=C.cycle||{}; document.getElementById('bcount').textContent=(Y.placed||Y.empty)?('placed '+Y.placed+' · empty '+Y.empty+(Y.verdict?' · last: '+Y.verdict:'')):'';}
- const be=document.getElementById('bexec'); be.style.display=(ex!=='idle')?'':'none';
- be.innerHTML= ex==='checking'?'<span class="spin">⏳</span> checking grasp': ex==='turning'?'<span class="spin">⏳</span> turning waist': ex==='opening'?'<span class="spin">⏳</span> opening': ex==='ret_init'?'<span class="spin">⏳</span> returning to init': ex==='ret_path'?'<span class="spin">⏳</span> returning': ex==='path'?'<span class="spin">⏳</span> '+esc(C.exec_reason||'making path'):ex==='waiting'?(C.exec_hold?'at init: holding, waiting for the next task'+(C.sim?' (Sim; <b>Release</b> ends the run)':' (<b>Release</b> returns, then weight 0)'):C.job==='frame'||C.job==='loading'||C.job==='planning'?'<span class="spin">⏳</span> at init: planning':'at init: planning again soon (<b>Release</b> to stop)'+(C.exec_reason?' <span class="fail" title="'+esc(C.exec_reason)+'">❌ '+esc(C.exec_reason.slice(0,70))+'</span>':'')): ex==='moving'?'<span class="spin">⏳</span> moving': ex==='holding'?'<span class="ok">holding object</span>': ex==='releasing'?'releasing': ex==='failed'?'<span class="fail" title="'+esc(C.exec_reason)+'">❌ '+esc((C.exec_reason||'').slice(0,60))+'</span>':'';
- document.getElementById('brel').textContent= ist==='confirm'?'Cancel': (ist==='moving'||ist==='returning'||['moving','path','checking','turning','opening','ret_init','ret_path','releasing'].includes(ex))?'Stop':'Release';
- document.getElementById('brel').style.background= (['moving','holding','returning'].includes(ist)||['moving','waiting','holding','checking','turning','opening','ret_init','ret_path','path'].includes(ex))?'#c33':'';
- document.getElementById('binit').innerHTML= ist==='making'?'<span class="spin">⏳</span> Init pose': ist==='moving'?'<span class="spin">⏳</span> Moving': ist==='holding'?'Holding': ist==='returning'?'<span class="spin">⏳</span> Returning':'Init pose';
- document.getElementById('bplan').innerHTML= busyJob?'<span class="spin">⏳</span>':'Plan';
- {const a=C.at_init, e=document.getElementById('atinit');
-  e.innerHTML= a==null ? '' : a<=0.05 ? '<span class="ok" style="font-size:18px">✅ at init</span>' : '<span class="dim">not at init ('+a.toFixed(2)+' rad)</span>';}
- const L=r.low||{};
- document.getElementById('low').innerHTML= L.age==null ? ' <span class="fail">no lowstate</span>' : (L.age<2?' robot connected':' <span class="fail">lowstate '+L.age+' s old</span>')+' · left hand '+(L.hand==null?'-':L.hand.toFixed(1)+' rad');
- document.getElementById('follow').textContent= r.follow ? '(latest)' : '(past run)';
- document.getElementById('htab').innerHTML=(r.follow?'':'<tr onclick="sel(\'latest\')"><td colspan=5><a>back to latest</a></td></tr>')+r.list.map(a=>'<tr class="'+(a.name===r.current?'sel':'')+'" onclick="sel(\''+a.name+'\')"><td>'+esc(a.name)+'</td><td>'+esc(a.target)+'</td><td class="'+(a.status==='ok'?'ok':a.status==='fail'?'fail':'nowc')+'">'+esc(a.status)+' '+esc(a.fail_stage||'')+'</td><td>'+esc((a.reason||'').slice(0,80))+'</td><td><a href="/files/'+a.name+'/" onclick="event.stopPropagation()">folder</a>'+(a.video?' <a href="/files/'+a.name+'/attempt.mp4" onclick="event.stopPropagation()">video</a>':'')+(a.sim_video||[]).map(v=>' <a href="/files/'+a.name+'/'+encodeURIComponent(v)+'" target="_blank" onclick="event.stopPropagation()">sim video</a>').join('')+'</td></tr>').join('');
+  hc.style.borderColor=/held/.test(Y.verdict||'')?'#1a7f37':/empty/.test(Y.verdict||'')?'#c62828':'#d0d7de';
+  $('bcount').textContent=(Y.placed||Y.empty)?('placed '+Y.placed+' · empty '+Y.empty):'';}
+ // history
+ $('follow').textContent= r.follow ? 'History (latest)' : 'History (past run)';
+ $('htab').innerHTML=(r.follow?'':'<tr onclick="sel(\'latest\')"><td colspan=5><a>back to latest</a></td></tr>')+r.list.map(a=>'<tr class="'+(a.name===r.current?'sel':'')+'" onclick="sel(\''+a.name+'\')"><td>'+esc(a.name)+'</td><td>'+esc(a.target)+'</td><td class="'+(a.status==='ok'?'ok':a.status==='fail'?'fail':'')+'">'+esc(a.status)+' '+esc(a.fail_stage||'')+'</td><td>'+esc((a.reason||'').slice(0,80))+'</td><td><a href="/files/'+a.name+'/" onclick="event.stopPropagation()">folder</a>'+(a.video?' <a href="/files/'+a.name+'/attempt.mp4" onclick="event.stopPropagation()">video</a>':'')+(a.sim_video||[]).map(v=>' <a href="/files/'+a.name+'/'+encodeURIComponent(v)+'" target="_blank" onclick="event.stopPropagation()">sim video</a>').join('')+'</td></tr>').join('');
  }catch(e){console.log(e)}
 }
 setInterval(tick,500);tick();
@@ -237,9 +280,10 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         """The conductor's API for teammates (TASK_API.md): POST /task, POST /boxes; POST /api/task = manual / test input."""
         u = urlparse(self.path)
-        fn = {"/task": CONDUCT.post_task, "/boxes": post_boxes, "/api/task": set_task}.get(u.path)
+        stop = lambda _body: (200, {"result": CONDUCT.stop(), "task": CONDUCT.view()})   # the red Stop: no resume, the arm back to init
+        fn = {"/task": CONDUCT.post_task, "/boxes": post_boxes, "/api/task": set_task, "/stop": stop, "/api/stop": stop}.get(u.path)
         if fn is None:
-            return self._send(404, b'{"error": "POST /task or /boxes"}', "application/json")
+            return self._send(404, b'{"error": "POST /task, /boxes or /stop"}', "application/json")
         try:
             code, out = fn(self.rfile.read(int(self.headers.get("Content-Length", 0) or 0)))
         except Exception as e:
@@ -255,7 +299,7 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, PAGE.replace("__V3PORT__", str(ARGS.v3_port)).encode(), "text/html; charset=utf-8")
             if u.path == "/api/state":
                 return self._send(200, json.dumps(state(), default=str).encode(), "application/json")
-            if u.path in ("/api/init", "/api/plan", "/api/exec", "/api/mode", "/api/conduct"):
+            if u.path in ("/api/init", "/api/exec", "/api/mode", "/api/conduct"):
                 if not self._same_origin():  # only from a page served here
                     return self._send(403, json.dumps({"result": "use the page on this server"}).encode(), "application/json")
                 if u.path == "/api/mode":   # the Sim | Real switch
@@ -264,30 +308,19 @@ class H(BaseHTTPRequestHandler):
                         r = "Refused: a run is up (Release first)"
                     else:
                         MODE["sim"] = sim
-                        r = "Mode: " + ("Sim" if sim else "Real (Start task moves the robot)")
-                elif u.path == "/api/conduct":   # the page's Start task button and the auto-start setting
-                    if "pick" in qs:   # the Image chosen for Sim
+                        r = "Mode: " + ("Sim" if sim else "Real (every task that arrives moves the G1)")
+                elif u.path == "/api/conduct":   # the page's Send (a task, as POST /task) and the Sim Image
+                    if "send" in qs:   # Send: the same as POST /task (starts at once)
+                        code, out = CONDUCT.post_task({"item": qs.get("item", [""])[0], "box": qs.get("box", [""])[0] or None, "source": "page"}, place=False)
+                        r = (f"Task #{out['id']}: {out['state']}" + (f" ({out['error']})" if out.get("error") else "")) if code == 200 else "Refused: " + str(out.get("error"))
+                    elif "pick" in qs:   # the Image chosen for Sim
                         LAST_FRAME["name"] = Path(qs["pick"][0]).name or None
                         r = "Image: " + str(LAST_FRAME["name"])
-                    elif "auto" in qs:
-                        AUTO["on"] = qs["auto"][0] == "1"
-                        r = "Auto-start on new task: " + ("ON" if AUTO["on"] else "OFF")
                     else:
-                        r = CONDUCT.start(frame=qs.get("frame", [""])[0].strip() or None)
+                        r = "?"
                 elif u.path == "/api/exec":
                     act = qs.get("do", [""])[0]
                     r = EXEC.release() if act == "release" else EXEC.verdict_override(act) if act in ("held", "empty") else GRIP.start() if act == "grip" else "?"
-                elif u.path == "/api/plan":
-                    box = qs.get("box", [""])[0].strip()
-                    item, box = qs.get("item", [""])[0], (None if box in ("", "auto") else box)
-                    fr = qs.get("frame", [""])[0].strip()
-                    real = not MODE["sim"] and not fr   # Test > Plan: Real = the robot cycle (plans again by itself), Sim = plan only
-                    if real and not EXEC.active():
-                        CONDUCT.owns = False   # no task
-                    if MODE["sim"] and not fr:
-                        r = "Refused: Sim plans from a recorded frame (Image)"
-                    else:
-                        r = EXEC.plan(item, box) if real else JOB.start(item, box, frame=fr or None)
                 else:
                     act = qs.get("do", [""])[0]
                     r = INIT.start() if act == "start" else INIT.confirm() if act == "confirm" else INIT.release() if act == "release" else "?"
@@ -395,6 +428,11 @@ def head_jpg():
         dd = safe_load(d)
         if "obs" in dd:
             img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+            tg = dd["meta"].get("target")
+            if "masks" in dd and tg is not None and 0 <= tg < len(dd["masks"]["masks"]):   # the target item outlined (page accent blue)
+                cnt, _ = cv2.findContours(dd["masks"]["masks"][tg].astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                cv2.drawContours(img, cnt, -1, (255, 255, 255), 7)
+                cv2.drawContours(img, cnt, -1, (235, 99, 37), 4)
         else:
             img = np.zeros((480, 640, 3), np.uint8)
             cv2.putText(img, "waiting for the camera frame", (150, 240), 0, 0.8, (200, 200, 200), 2)
@@ -433,11 +471,11 @@ def state():
            "others": others, "at_init": at_init, "sim": MODE["sim"], "exec_hold": CONDUCT.owns and not CONDUCT.controls(), "frame_pick": LAST_FRAME["name"] or newest_frame(),
            "sim_video": (EXEC.video if EXEC.video and Path(EXEC.video).exists() else None), "exec": EXEC.state, "exec_ready": EXEC.ready(),
            "frames": [f.stem for f in sorted((DATA / "frames").glob("*.npz"), key=lambda f: f.stat().st_mtime, reverse=True)[:30]],
-           "task": CONDUCT.view(), "boxes": boxes_view()["boxes"], "auto": AUTO["on"],
+           "task": CONDUCT.view(), "boxes": boxes_view()["boxes"],
            "grip": {"state": GRIP.state, "result": GRIP.result, "age": time.time() - GRIP.t},
            "cycle": {"placed": EXEC.placed, "empty": EXEC.empty, "verdict": EXEC.verdict,
                      "check_v": (lambda f: f.stat().st_mtime if f else 0)(hand_check_file())},
-           "exec_reason": EXEC.reason, "head_v": head_version(), "shown": show_result(), "warn": "⚠ no basket found: planned without walls (will not move)" if JOB.basket_none and JOB.state == "done" else ""}
+           "exec_reason": EXEC.reason, "now_pick": pnow, "last_line": EXEC.log[-1] if EXEC.active() and EXEC.log else "", "head_v": head_version(), "shown": show_result(), "warn": "⚠ no basket found: planned without walls (will not move)" if JOB.basket_none and JOB.state == "done" else ""}
     if d is None:
         return {"low": low, "ctl": ctl, "list": lst, "meta": {}, "stages": [], "version": "", "current": None, "follow": SEL["name"] is None}
     m = read_meta(d)

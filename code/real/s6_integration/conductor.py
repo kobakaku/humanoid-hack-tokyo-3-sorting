@@ -90,6 +90,7 @@ class InitFlow:
         self.state, self.p, self.log, self.info = "idle", None, [], {}
         self.path = None  # [N, 29]
         self.legs, self.t_eng, self.t_state, self.fail_at, self.reason = [], None, time.time(), None, ""
+        self.sim, self.stop_sim, self.path_file = False, False, None   # Sim: make_path --from-pose the sim arm, played into the sim state (no robot)
 
     def _set(self, st, reason=""):
         self.state, self.t_state = st, time.time()
@@ -101,17 +102,26 @@ class InitFlow:
             return "already running: " + self.state
         if EXEC.active():
             return "Refused: Execute is running"
-        b = busy_others(self)
-        if b:
-            return "Refused: another sender is running: " + b[0][:80]
-        if LOW["q"] is None or time.time() - LOW["t"] > 2:
-            return "Refused: no rt/lowstate"
+        self.sim = MODE["sim"]
+        if not self.sim:
+            b = busy_others(self)
+            if b:
+                return "Refused: another sender is running: " + b[0][:80]
+            if LOW["q"] is None or time.time() - LOW["t"] > 2:
+                return "Refused: no rt/lowstate"
         self.path, self.info, self.fail_at, self.reason, self.log = None, {}, None, "", []
         self._set("making")
         threading.Thread(target=self._make, daemon=True).start()
         return "Making the path"
 
     def _make(self):
+        if self.sim:
+            try:
+                self.path, self.path_file, self.info = sim_make_path(sim_q_now(), "sim_path_initpose")
+                return self._set("confirm")
+            except Exception as e:
+                self.fail_at = 0
+                return self._set("failed", str(e)[:200])
         try:
             r = subprocess.run([str(PY_TELEOP), "-u", "make_path.py", "init"],  # make_path's default path (side swing)
                                cwd=str(POSES), capture_output=True, text=True, timeout=120)
@@ -137,6 +147,11 @@ class InitFlow:
         if time.time() - self.t_state > 120:
             self._set("idle")
             return "Path is older than 2 min. Press Init pose again"
+        if self.sim:
+            self.stop_sim = False
+            self._set("moving")
+            threading.Thread(target=self._play_sim, daemon=True).start()
+            return "Sim: moving to init (nothing sent to the robot)"
         b = busy_others(self)
         if b:
             return "Refused: another sender is running: " + b[0][:80]
@@ -175,7 +190,32 @@ class InitFlow:
                 self.fail_at = self.IDX.get(self.state, 2)
                 self._set("failed", f"goto_pose.py stopped (exit {code}): " + (self.log[-1] if self.log else ""))
 
+    def _play_sim(self):
+        ok = sim_play(self.path, self.info["speed"], lambda: self.stop_sim, self.info.get("hand"))
+        if ok:
+            self._set("holding")
+        elif self.state == "releasing":   # Stop while moving: stays where it is
+            self._set("released")
+
+    def _back_sim(self):   # Release while holding: back along the same path, as goto_pose does
+        self._set("returning")
+        sim_play(self.path[::-1], self.info["speed"], lambda: self.stop_sim, self.info.get("hand"))
+        self._set("released")
+
+    def end_sim_hold(self):
+        """A Sim task starts from here: the Sim Init pose hold ends where it is (no return)."""
+        if self.sim and self.state in ("confirm", "holding"):
+            self._set("released")
+
     def release(self):
+        if self.sim and self.state in ("moving", "holding", "returning", "releasing"):
+            if self.state == "holding":
+                self.stop_sim = False
+                threading.Thread(target=self._back_sim, daemon=True).start()
+                return "Sim: returning the same way"
+            self.stop_sim = True
+            self._set("releasing")
+            return "Sim: stopped here"
         if self.p is None or self.p.poll() is not None:
             if self.state == "confirm":
                 self._set("idle")
@@ -298,7 +338,7 @@ class PlanJob:
             (DATA / "plan_out").mkdir(exist_ok=True)
             logf = open(DATA / "plan_out" / f"{ts}.log", "w")
             resident = planner_ready()
-            if not resident and planner_up():   # 21:47: busy with another session's plan -> wait for it, do not fail / spawn
+            if not resident and planner_up():   # the planner is busy with another plan -> wait for it, do not fail / spawn
                 self.reason = "planner busy: waiting"
                 t0 = time.time()
                 while not planner_ready() and planner_up() and time.time() - t0 < 120:
@@ -371,7 +411,7 @@ class PlanJob:
         return self.state in ("frame", "loading", "planning")
 
 
-MODE = {"sim": True}   # the page's Sim | Real switch. Sim: Start task runs exec_pick --sim on a recorded frame; Real: the robot
+MODE = {"sim": True}   # the page's Sim | Real switch. Sim: a task runs exec_pick --sim on a recorded frame; Real: the robot
 SIM_STATE = DATA / "sim_state.json"   # exec_pick --sim writes the simulated joints here; the 3D view draws them
 SIM = {"q": None, "hand": None, "t": 0.0, "item": None}   # item: {pos, quat [w,x,y,z], size, held} (pelvis frame) or None
 
@@ -386,6 +426,66 @@ def read_sim_state():
     return SIM
 
 
+ARMS_DOWN_PATH = DATA / "s0b/code/real/s0b_teleop/poses/saved/path_init.json"   # a path measured on the G1: its first point is the arms down
+
+
+def sim_q_now():
+    """Where the simulated robot is: the last sim state, else the arms down (measured on the G1), else init.json."""
+    if SIM["q"] is not None:
+        return np.asarray(SIM["q"], float)
+    try:
+        return np.asarray(json.loads(ARMS_DOWN_PATH.read_text())["path"][0], float)
+    except Exception:
+        return np.asarray(json.loads(INIT_POSE.read_text())["q"], float)
+
+
+def sim_make_path(q_from, name="sim_path_init"):
+    """make_path.py init --from-pose (no robot): the same path the G1 would take from q_from. -> (path [N, 29], path json, info)"""
+    src = DATA / "sim_from.json"
+    src.write_text(json.dumps({"name": "sim_from", "q": [float(x) for x in q_from]}))
+    r = subprocess.run([str(PY_TELEOP), "-u", "make_path.py", "init", "--from-pose", str(src), "--out", "sim_path_init"],
+                       cwd=str(POSES), capture_output=True, text=True, timeout=120)
+    made, out = POSES / "saved" / "sim_path_init.json", DATA / f"{name}.json"
+    m = re.search(r"(\d+) points; worst IK position error ([\d.]+) mm.*largest joint step between points ([\d.]+) rad", r.stdout)
+    if r.returncode or not m or not made.exists():
+        made.unlink(missing_ok=True)
+        tail = (r.stdout + r.stderr).strip().splitlines()
+        raise RuntimeError("make_path.py failed: " + (tail[-1] if tail else "?"))
+    d = json.loads(made.read_text())
+    made.unlink()   # keep the team repo's saved/ as it was
+    d["path"] = [[float(x) for x in q_from]] + d["path"]   # make_path re-solves its first point by IK: start from the sim arm itself (as exec_path)
+    out.write_text(json.dumps(d))
+    return np.array(d["path"], float), out, {"points": int(m.group(1)), "ik_err_mm": float(m.group(2)), "max_step_rad": float(m.group(3)),
+                                             "q_at_make": [float(x) for x in q_from[15:29]], "speed": float(d.get("speed") or 0.47),
+                                             "hand": d.get("dex1_left_q")}
+
+
+def sim_write(q, hand=None, item=None):
+    """Write the sim state (the format exec_pick --sim writes) so the 3D view follows. Nothing goes to the robot."""
+    t = time.time()
+    tmp = SIM_STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"t": t, "q": [float(x) for x in q], "hand_left": hand, "hand": hand, "item": item}))
+    tmp.replace(SIM_STATE)
+    SIM.update(q=np.asarray(q, float), hand=hand, t=t, item=item)
+
+
+def sim_play(path, speed, stop, hand=None, hz=20.0):
+    """Play a joint path into the sim state at `speed` rad/s (the largest joint), as goto_pose would. stop(): True ends early."""
+    for a, b in zip(path[:-1], path[1:]):
+        n = max(1, int(np.ceil(np.abs(b - a).max() / speed * hz)))
+        for k in range(1, n + 1):
+            if stop():
+                return False
+            sim_write(a + (b - a) * k / n, hand)
+            time.sleep(1.0 / hz)
+    return True
+
+
+def sim_active():
+    """A Sim run is up (exec_pick --sim, or Init pose in Sim): the 3D view follows the sim state."""
+    return (EXEC.sim and EXEC.active()) or (INIT.sim and INIT.state in ("moving", "holding", "releasing", "returning"))
+
+
 class ExecJob:
     """Robot moves ON + Plan: make_path init, then ONE sender (exec_pick.py --wait-plan): it goes to init and
     holds; when it says "waiting for plan" this page waits for the arm to be still, takes the head frame there, plans
@@ -397,6 +497,7 @@ class ExecJob:
         self.avoid, self.sent_tcp, self.placed, self.empty, self.verdict = [], None, 0, 0, ""
         self.sent_attempt, self.last_yaw, self.t_task = None, None, 0.0
         self.sim, self.sim_frame, self.video = False, None, None   # Sim run: exec_pick --sim, plans from sim_frame
+        self.by = None   # "release" / "stop": the page button that ended or stopped the run (for a readable task error)
 
     def _follow_task(self):
         """While the conductor runs a task, the cycle plans that task's item."""
@@ -451,7 +552,7 @@ class ExecJob:
             return None
         if LOW["q"] is None or time.time() - LOW["t"] > 2:
             return "no rt/lowstate"
-        if LOW.get("t_hand") is None or time.time() - LOW["t_hand"] > 2:   # 20:26: the arm ran with no Dex1 service
+        if LOW.get("t_hand") is None or time.time() - LOW["t_hand"] > 2:   # seen once: the arm ran with no Dex1 service
             return "no Dex1 gripper state (rt/dex1/left/state): is the hand service running?"
         if INIT.state in ("making", "moving", "releasing", "returning"):   # a held init (or a preview) is handed over in _run()
             return "the Init pose button is moving the arm"
@@ -461,7 +562,7 @@ class ExecJob:
         return None
 
     def plan(self, item, box, sim_frame=None):
-        """Start task (and, in Real, the Test section's Plan with the live camera). sim_frame: a Sim run on that frame."""
+        """A task starting (and, in Real, the Test section's Plan with the live camera). sim_frame: a Sim run on that frame."""
         if self.state == "waiting":   # already at init: plan again from a new frame
             if self.p is None or self.p.poll() is not None:
                 return "Refused: exec_pick is not running"
@@ -484,7 +585,7 @@ class ExecJob:
             return "Refused: " + why
         self.sim, self.sim_frame, self.video = sim, (f.stem if sim else None), None
         self.item, self.box, self.sent = item, box, None
-        self.log, self.reason, self.cancel = [], "", False
+        self.log, self.reason, self.cancel, self.by = [], "", False, None
         self.avoid, self.sent_tcp, self.placed, self.empty, self.verdict = [], None, 0, 0, ""
         self._set("path")
         threading.Thread(target=self._run, daemon=True).start()
@@ -502,9 +603,18 @@ class ExecJob:
     def _run_sim(self):
         """exec_pick --sim: the same stdin / stdout as the robot run, nothing sent to the robot."""
         try:
-            SIM_STATE.unlink(missing_ok=True)
-            SIM.update(q=None, t=0.0, item=None)
-            cmd = [str(PY), "-u", "exec_pick.py", "--sim", "--hold-pose", str(INIT_POSE), "--wait-plan", "--cycle", "--sim-state", str(SIM_STATE)]
+            at_init = INIT.sim and INIT.state == "holding"   # after Init pose in Sim: start at init, Release retraces the Init pose path
+            if at_init:
+                pre = INIT.path_file
+                INIT.end_sim_hold()
+            else:
+                self.reason = "Sim: making the init path from the sim arm"
+                _, pre, _ = sim_make_path(sim_q_now())   # the path the G1 would take from where the sim arm is (Release retraces it)
+                self.reason = ""
+            if self.cancel:
+                return self._set("failed", "cancelled by Release before anything started")
+            cmd = [str(PY), "-u", "exec_pick.py", "--sim"] + (["--sim-at-init"] if at_init else []) + [
+                "--pre-path", str(pre), "--hold-pose", str(INIT_POSE), "--wait-plan", "--cycle", "--sim-state", str(SIM_STATE)]
             print(time.strftime("%H:%M:%S"), "exec:", " ".join(cmd), flush=True)
             self.p = subprocess.Popen(cmd, cwd=str(MOVER), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
             self._set("moving")
@@ -526,7 +636,7 @@ class ExecJob:
                     time.sleep(0.2)
                 if INIT.p is not None and INIT.p.poll() is None:
                     return self._set("failed", "init hold did not release within 60 s")
-                if not self._still():     # 20:20: a path made while the arm still settled was 0.35 rad off
+                if not self._still():     # seen once: a path made while the arm still settled was 0.35 rad off
                     return self._set("failed", "the arm did not settle within 10 s after the init release")
                 self.reason = ""
             if self.cancel:
@@ -569,6 +679,9 @@ class ExecJob:
         f = self.plan_file()
         if self.state != "waiting" or self.p is None or self.p.poll() is not None:
             return
+        if CONDUCT.owns and not CONDUCT.controls():   # the task was stopped while planning: hold at init, send nothing
+            print(time.strftime("%H:%M:%S"), "plan not sent: the task has ended", flush=True)
+            return
         if f is None:
             self.reason = "no plan: trying again"
             return self.plan_failed()
@@ -610,11 +723,13 @@ class ExecJob:
                 self.reason = line
             elif line.startswith("checking grasp"):
                 self._set("checking")
-            elif line.startswith("grasp check:"):
-                self.verdict = line.split(":", 1)[1].strip()[:60]
-                if "empty" in line.split("(")[0] and self.sent_tcp:
+            elif line.startswith("grasp check"):   # "grasp check <lift|carry|place>: held|empty|unknown[ (kept)] (...)"
+                where, _, v = line[len("grasp check"):].partition(":")
+                head = v.split("(")[0]
+                self.verdict = (where.strip() + ": " if where.strip() else "") + v.strip()[:60]
+                if "empty" in head and self.sent_tcp:
                     self.avoid.append(self.sent_tcp)
-                elif "held" in line.split("(")[0]:
+                elif "held" in head:
                     self.avoid = []
                 self._set("moving")
             elif line.startswith("turning waist") or line.startswith("turning back") or line.startswith("waist turn skipped"):
@@ -630,7 +745,7 @@ class ExecJob:
                 self._set("moving")
             elif line.startswith("holding"):
                 self._set("holding")
-            elif line.startswith("opening"):                  # Release while holding: open over the basket (the item drops in)
+            elif line.startswith("opening") or line.startswith("release: opened"):   # Release / Stop: open over the basket; placing: open over the box
                 self._set("opening")
             elif line.startswith("returning to init"):        # Release while holding: retreat over the basket, gripper closed
                 self._set("ret_init")
@@ -653,6 +768,7 @@ class ExecJob:
             return "Cancelled (nothing sent)"
         if self.p is None or self.p.poll() is not None:
             return "Not moving"
+        self.by = "release"
         if self.state in ("waiting", "holding"):   # Enter: (holding: over the basket,) back the same way, then weight -> 0
             self.p.stdin.write("\n")
             self.p.stdin.flush()
@@ -661,6 +777,16 @@ class ExecJob:
         self.p.send_signal(signal.SIGINT)   # Stop at any other stage (returns included): weight -> 0 where the arm is
         self._set("releasing")
         return "Sim: stopped" if self.sim else "Stopped (weight -> 0 here)"
+
+    def stop(self):
+        """Stop (the page's red button, POST /stop): exec_pick opens the gripper if closed (over the basket), goes back to
+        init and keeps holding there; it prints "task: failed stopped (Stop)". No resume."""
+        if self.p is None or self.p.poll() is not None:
+            return False
+        self.by = "stop"
+        self.p.stdin.write("stop\n")
+        self.p.stdin.flush()
+        return True
 
     def active(self):
         return self.state == "path" or (self.p is not None and self.p.poll() is None)
@@ -723,7 +849,7 @@ def busy_others(flow, fresh=True):
         if "pgrep" in l or any(l.startswith(f"{m} ") for m in mine):
             continue
         exe = (l.split(" ", 2) + [""])[1]
-        if "python" not in exe and not re.search(SENDERS, exe):   # 21:39: an ssh "bash -c ps … | grep -E '…goto_pose…'" counted as a sender
+        if "python" not in exe and not re.search(SENDERS, exe):   # seen once: an ssh "bash -c ps … | grep -E '…goto_pose…'" counted as a sender
             continue
         if "exec_pick.py" in l and "--go" not in l:
             continue  # exec_pick without --go is a dry run
@@ -772,7 +898,6 @@ LAST_FRAME = {"name": None}   # the Image chosen on the page (Sim)
 def newest_frame():
     f = sorted((DATA / "frames").glob("*.npz"), key=lambda f: f.stat().st_mtime)
     return f[-1].stem if f else None
-AUTO = {"on": False}   # page setting "auto-start on new task" (default OFF: a person presses Start)
 MAX_EMPTY, MAX_PLAN_FAIL = 3, 5
 
 
@@ -801,7 +926,8 @@ def save_json(f, obj):
 
 
 def load_state():
-    """After a restart: the box table, and the last task (a running one comes back as failed: its exec is gone)."""
+    """After a restart: the box table, and the last task. A running or waiting one comes back as failed "server restarted":
+    nothing starts by itself. The mode is not kept: the page always starts in Sim."""
     try:
         BOXES.update(json.loads(BOXES_FILE.read_text()))
     except Exception:
@@ -812,8 +938,8 @@ def load_state():
             CONDUCT.next_id = int(v["id"]) + 1
             CONDUCT.task = {"id": v["id"], "item": v["item"], "item_en": v.get("item_en", v["item"]), "box": v.get("box"),
                             "place_given": v.get("box_xyz") if v.get("box") is None else None, "source": v.get("source", ""),
-                            "state": "failed" if v.get("state") == "running" else v.get("state", "waiting"), "stage": v.get("stage"),
-                            "error": "the page restarted while it ran" if v.get("state") == "running" else v.get("error"),
+                            "state": "failed" if v.get("state") in ("running", "waiting") else v.get("state", "failed"), "stage": v.get("stage"),
+                            "error": "server restarted" if v.get("state") in ("running", "waiting") else v.get("error"),
                             "t": time.time() - float(v.get("age") or 0), "t_start": None, "t_end": None, "empties": 0, "plan_fails": 0,
                             "note": v.get("note", "")}
     except Exception:
@@ -888,15 +1014,17 @@ TASK_STAGES = ("init", "plan", "pick", "check", "carry", "place", "return")   # 
 class Conductor:
     """One task = init -> plan (--place box point) -> pick -> check -> carry -> place -> return; then done, the arm held at
     init until the next task (exec_pick --wait-plan --cycle stays up). An empty grasp re-plans the same task (up to
-    MAX_EMPTY); MAX_PLAN_FAIL failed or refused plans in a row fail it. Start: the page's button, or a new task when
-    "auto-start" is on. Robot moves OFF: Start only plans (nothing moves) and the task stays waiting."""
+    MAX_EMPTY); MAX_PLAN_FAIL failed or refused plans in a row fail it. Every accepted task starts at once, in the page's mode
+    (Sim: exec_pick --sim on the chosen Image; Real: the G1 moves)."""
     def __init__(self):
         self.task, self.next_id, self.lock = None, 1, threading.Lock()
         self.result = None   # "retry" after exec_pick's "task: retry" (empty grasp)
-        self.owns = False    # the running exec_pick was started (or taken over) by Start task: its "at init" goes through at_init
+        self.owns = False    # the running exec_pick was started (or taken over) by a task: its "at init" goes through at_init
 
     # ---- API
     def post_task(self, body, place=None):
+        """POST /task (body: JSON bytes); from the page's Send and /api/task, body is a dict and place a point or False.
+        An accepted task starts at once; 409 while one runs. If it cannot start, it is failed with the reason."""
         j, err = read_json(body) if place is None else (body, None)
         if err:
             return 400, {"error": err}
@@ -914,11 +1042,13 @@ class Conductor:
                          "place_given": place, "source": str(j.get("source", ""))[:60], "state": "waiting", "stage": None,
                          "error": None, "t": time.time(), "t_start": None, "t_end": None, "empties": 0, "plan_fails": 0, "note": ""}
             self.next_id += 1
-        self._save()
-        print(time.strftime("%H:%M:%S"), "task", self.task["id"], item, "-> box", box, "from", self.task["source"], flush=True)
-        if AUTO["on"]:
-            r = self.start()
-            print(time.strftime("%H:%M:%S"), "auto-start ->", r, flush=True)
+            self._save()
+            print(time.strftime("%H:%M:%S"), "task", self.task["id"], item, "-> box", box, "from", self.task["source"],
+                  "(Sim)" if MODE["sim"] else "(Real)", flush=True)
+            r = self.start()   # inside the lock: a second POST sees "running" and gets 409
+            print(time.strftime("%H:%M:%S"), "start ->", r, flush=True)
+            if self.task["state"] != "running":
+                self._set("failed", error=r)
         return 200, self.view()
 
     def box_xyz(self):
@@ -938,7 +1068,7 @@ class Conductor:
         return {"id": t["id"], "item": t["item"], "item_en": t["item_en"], "box": t["box"], "box_xyz": self.box_xyz(),
                 "state": t["state"], "stage": t["stage"], "error": t["error"], "source": t["source"], "note": t["note"],
                 "age": round(now - t["t"], 1), "elapsed": round((t["t_end"] or now) - t["t_start"], 1) if t["t_start"] else None,
-                "empties": t["empties"], "plan_fails": t["plan_fails"], "auto_start": AUTO["on"]}
+                "empties": t["empties"], "plan_fails": t["plan_fails"]}
 
     def _save(self):
         save_json(TASK_FILE, self.view())
@@ -951,6 +1081,8 @@ class Conductor:
             t["state"] = state
             if state in ("done", "failed"):
                 t["t_end"] = time.time()
+                if (t.get("note") or "").startswith("Stop:"):
+                    t["note"] = ""
                 print(time.strftime("%H:%M:%S"), "task", t["id"], state, error or "", flush=True)
         if stage:
             t["stage"] = stage
@@ -967,11 +1099,11 @@ class Conductor:
             return "Refused: no task"
         if t["state"] == "running":
             return "Refused: the task is running"
-        if t["state"] == "done":
-            return "Refused: the task is done (POST the next task)"
+        if t["state"] in ("done", "failed"):
+            return "Refused: the task has ended (send a new one)"
         sim = MODE["sim"]
         if sim and not frame:
-            frame = LAST_FRAME["name"] or newest_frame()   # auto-start: the Image last chosen on the page
+            frame = LAST_FRAME["name"] or newest_frame()   # the Image last chosen on the page
             if not frame:
                 return "Refused: Sim needs a recorded frame (Image)"
         if not sim:
@@ -1026,14 +1158,19 @@ class Conductor:
         elif line.startswith("task: failed plan refused"):   # sim only: the conductor retries refused plans (5 in a row fail), as in Real
             pass
         elif line.startswith("task: failed"):
-            self._set("failed", error=line[12:].strip() or "failed")
+            why = line[12:].strip() or "failed"
+            if why.startswith("stopped (Stop)"):
+                why = "stopped: Stop pressed"
+            elif why.startswith("stopped (Release)"):
+                why = "stopped: Release pressed"
+            self._set("failed", error=why)
         elif line.startswith("task: retry"):
             self.result = "retry"
 
     def at_init(self, first):
         """exec_pick says "at init; waiting for plan". -> "plan" (plan now), "retry" (after 3 s), "idle" (hold, no plan)."""
         t = self.task
-        if not self.controls():   # done / failed: the arm stays held at init until the next Start task
+        if not self.controls():   # done / failed: the arm stays held at init until the next task
             return "idle"
         if self.result == "retry":
             self.result = None
@@ -1064,7 +1201,31 @@ class Conductor:
     def on_exec_end(self, state, reason):
         self.owns = False
         if self.controls():
-            self._set("failed", error=f"exec ended ({state}): {reason}"[:200])
+            self._set("failed", error="stopped: Release pressed" if EXEC.by == "release" else f"exec ended ({state}): {reason}"[:200])
+
+    def stop(self):
+        """POST /stop: stop the running task, no resume. Planning: the task fails, the arm stays held at init. Moving:
+        exec_pick opens the gripper if closed, goes back to init and holds. No task running: nothing happens."""
+        t = self.task
+        if t is None or t["state"] not in ("running", "waiting"):
+            return "No task running: nothing to stop"
+        if t["state"] == "waiting":
+            self._set("failed", error="stopped: Stop pressed")
+            return f"Task #{t['id']} stopped (it had not started)"
+        if EXEC.state == "path":   # making the init path, exec_pick not started: nothing sent yet
+            EXEC.cancel = True
+            self._set("failed", error="stopped: Stop pressed")
+            return f"Task #{t['id']} stopped before the arm moved"
+        if EXEC.state == "waiting" or t["stage"] == "init":   # at init planning, or on the startup path to init (exec_pick ignores
+            # "stop" there; the path ends at init): the task fails, the arm holds at init and no plan is sent
+            self._set("failed", error="stopped: Stop pressed")
+            return f"Task #{t['id']} stopped (the arm holds at init)"
+        if EXEC.stop():   # exec_pick goes back to init and prints "task: failed stopped (Stop)"
+            t["note"] = "Stop: going back to init"
+            self._save()
+            return f"Task #{t['id']}: stopping, the arm goes back to init"
+        self._set("failed", error="stopped: Stop pressed")
+        return f"Task #{t['id']} stopped"
 
 
 CONDUCT = Conductor()
