@@ -18,7 +18,7 @@ from scene_types import Grasp, Item
 
 CAN_R, CAN_H = 0.0365, 0.117                   # Pringles S [m]
 CARAMEL = np.array([0.087, 0.045, 0.022])      # caramel box [m]
-OPENING = 0.092                                # widest opening used (the pads are 95 mm apart fully open) [m]
+OPENING = 0.085                                # widest opening used: the real Dex1-1 opens to 85 mm (the model says 95) [m]
 FINGER_REACH = 0.032                           # the pads reach this far beyond the tool point [m]
 PAD_MID = 0.0125                               # middle of the pads, beyond the tool point [m]
 PAYLOAD = {"can": (0.12, 0.045), "bag": (0.21, 0.06), "caramel": (0.09, 0.03), None: (0.21, 0.06)}   # (hangs this far, radius)
