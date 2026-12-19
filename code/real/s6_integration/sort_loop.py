@@ -802,7 +802,28 @@ class Replay(Robot):
         return 0.03
 
 
+class _Tee:
+    """Write what is printed to the terminal and to a file as well."""
+
+    def __init__(self, stream, path):
+        self.stream, self.file = stream, open(path, "a", encoding="utf-8", buffering=1)
+
+    def write(self, s):
+        self.stream.write(s)
+        self.file.write(s)
+
+    def flush(self):
+        self.stream.flush()
+        self.file.flush()
+
+
 def main():
+    log_dir = Path(__file__).resolve().parents[3] / "logs" / "sort_loop"     # <repo>/logs is not under git
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / time.strftime("%Y%m%d-%H%M%S.log")
+    sys.stdout = _Tee(sys.stdout, log_path)
+    sys.stderr = _Tee(sys.stderr, log_path)
+    print("command: " + " ".join(sys.argv))
     ap = argparse.ArgumentParser()
     ap.add_argument("--orders", default="", help="product:box pairs, e.g. bag:3,can:2")
     ap.add_argument("--go", action="store_true", help="really send the motions")
