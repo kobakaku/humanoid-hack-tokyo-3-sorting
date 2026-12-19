@@ -7,6 +7,7 @@ only sent if all of it keeps clear of the basket, the boxes and the robot's own 
   sort_loop.py --orders bag:3,can:2            # plan only: prints what it would do, sends nothing
   sort_loop.py --orders bag:3,can:2 --go       # really move (gantry on, a person at the remote)
   sort_loop.py --orders can:3 --replay frames/ # no robot: recorded frames, to check the logic
+  sort_loop.py --stage carry --go              # first check on the robot: arm to the carry posture and back
 
 --orders: product:box pairs, product one of can, bag, caramel. Without --orders the display is read (perceive_vlm).
 Ctrl-C stops the motion where it is; the arms are given back to Unitree's controller when the program ends.
@@ -31,6 +32,8 @@ PILE_DROP = 0.012         # ... unless the pile under the grasp went down by thi
 TRIES = 4                 # grasps tried for one order
 SURE = 0.8                # an item's kind is trusted from this score on
 MAX_TILT = 2.5            # the floor may look this tilted before the camera pose is distrusted [deg]
+HAND_BODY = 0.035         # half thickness of the gripper body: the camera sees its top surface [m]
+HAND_MISMATCH = 0.04      # the hand may be seen this far from where the joint angles put it [m]
 START_POSE = np.array([-1.35, 0.57, -0.55, 1.0, 0.57, 0.19, -1.51])   # arm forward and up (the replay starts here)
 
 
@@ -40,7 +43,7 @@ class Sorter:
         self.basket_yaw, self.box_yaws = basket_yaw, box_yaws
         self.scene = Scene()
         q = robot.q()
-        self.q7, self.waist = q[LEFT_ARM].copy(), np.array([q[12], q[14]])
+        self.q7, self.waist, self.hand = q[LEFT_ARM].copy(), np.array([q[12], q[14]]), motion.HAND_OPEN
         self.planner = motion.Planner(arm, motion.world_of(self.scene), q)
 
     def _replan(self):
@@ -52,7 +55,7 @@ class Sorter:
         else:
             for s in segments:
                 self.log(f"  (plan) {s.name}: {len(s.q7)} points, hand {s.hand:.2f}")
-        self.q7, self.waist = segments[-1].q7[-1].copy(), segments[-1].waist[-1].copy()
+        self.q7, self.waist, self.hand = segments[-1].q7[-1].copy(), segments[-1].waist[-1].copy(), segments[-1].hand
 
     def to_carry(self, go):
         """From wherever the arm is to the carry posture (motion.Planner.route finds a clear way).
@@ -63,15 +66,20 @@ class Sorter:
         P = self.planner
         if np.abs(self.q7 - P.carry).max() < 1e-3:
             return
-        touching = []
-        pts, radii = motion.spheres(self.arm, P._full(self.q7, self.waist), motion.HAND_OPEN)
-        for c in P.world:
-            if motion.clearance(pts, radii, [c], self.arm.fk(P._full(self.q7, self.waist), "torso_link"))[0] < P.margin:
-                touching.append(c.name)
-        if touching:
-            self.log(f"  the arm starts next to: {', '.join(touching)}")
+        touching = self._touching()
         segs = P.route(self.q7, P.carry, self.waist, motion.HAND_OPEN, skip_first=tuple(touching), name="to carry")
         self._play(segs, go)
+
+    def _touching(self):
+        """Names of the scene cuboids the arm is next to right now."""
+        P = self.planner
+        q = P._full(self.q7, self.waist)
+        pts, radii = motion.spheres(self.arm, q, motion.HAND_OPEN)
+        T = self.arm.fk(q, "torso_link")
+        touching = tuple(c.name for c in P.world if motion.clearance(pts, radii, [c], T)[0] < P.margin)
+        if touching:
+            self.log(f"  the arm starts next to: {', '.join(touching)}")
+        return touching
 
     def face(self, yaw, go, hand=motion.HAND_OPEN, payload=None, name="turn"):
         target = np.array([yaw, 0.0])
@@ -139,12 +147,48 @@ class Sorter:
                 return None
             tip = chosen.T_base_tcp[:3, 3]
             self.log(f"pick {kind}: grasp at {tip.round(3)}, opening {chosen.width * 1000:.0f} mm, try {attempt + 1}")
-            self._play(plan, go)
+            k = next(i for i, s in enumerate(plan) if s.name == "approach") + 1
+            self._play(plan[:k], go)                      # the hand is now over the basket, in the camera's view
+            if go:
+                self._check_hand()
+            self._play(plan[k:], go)
             if not go or self._holding(frame, tip):
                 return payload
             self.log("  nothing in the hand: opening and trying again")
             self._play([motion.Segment("open", self.q7[None], self.waist[None], motion.HAND_OPEN, pause=0.4)], go)
         return None
+
+    def _check_hand(self):
+        """Compare where the hand is seen with where the joint angles say it is, before it goes down between things.
+
+        The gripper body and the two finger pads are projected into the picture; the depth measured there must match.
+        A mismatch means the camera pose or the arm model is off, and the reach would go to the wrong place.
+        """
+        self.robot.hold(0.3, self.q7, self.waist, self.hand)
+        frame = self.robot.frame()
+        q = frame.q
+        Tb = self.arm.fk(q, "left_dex1_base_link")
+        Tc = np.linalg.inv(frame.T_base_cam)
+        errs = []
+        for p in ([0.02, 0.0, 0.0], [0.06, 0.0, 0.0]):                       # points on the gripper body, seen from above
+            pb = (Tb @ np.append(p, 1.0))[:3]
+            px = frame.pixel(pb)
+            if px is None or not (4 <= px[0] < frame.depth.shape[1] - 4 and 4 <= px[1] < frame.depth.shape[0] - 4):
+                continue
+            u, v = int(px[0]), int(px[1])
+            patch = frame.depth[v - 3:v + 4, u - 3:u + 4]
+            patch = patch[patch > 0.1]
+            if len(patch) < 8:
+                continue
+            expected = float((Tc @ np.append(pb, 1.0))[2])
+            errs.append(float(np.median(patch)) - (expected - HAND_BODY))    # the camera sees the top surface of the body
+        if not errs:
+            self.log("  hand check: the gripper is not in view (nothing compared)")
+            return
+        worst = max(errs, key=abs)
+        self.log(f"  hand check: seen {worst * 1000:+.0f} mm from where the joint angles put it")
+        if abs(worst) > HAND_MISMATCH:
+            raise Stopped(f"the hand is seen {worst * 1000:+.0f} mm away from where the joint angles put it")
 
     def _holding(self, before, tip):
         gap = self.robot.hand_gap()
@@ -163,7 +207,7 @@ class Sorter:
         """Where the robot stands, from the floor seen in this frame: pelvis height and how level the camera model is."""
         floor = geometry.find_floor(frame)
         if floor.count:
-            self.log(f"  floor: pelvis {floor.z:.3f} m above it, tilt {np.degrees(floor.tilt):.1f} deg")
+            self.log(f"  floor: pelvis {-floor.z:.3f} m above it, tilt {np.degrees(floor.tilt):.1f} deg")
             if np.degrees(floor.tilt) > MAX_TILT:
                 raise motion.Rejected(f"the floor looks tilted by {np.degrees(floor.tilt):.1f} deg: the camera pose is not what the joint angles say")
         return floor
@@ -202,6 +246,19 @@ class Sorter:
                 raise motion.Rejected("the item was lost on the way")
         self.log(f"place in box {number} at {box.center.round(3)}")
         self._play(segs, go)
+
+    def stage_carry(self, go, wait):
+        """First check on the robot: measure the basket, raise the arm to the carry posture, wait, and take it back."""
+        if abs(self.waist[0] - self.basket_yaw) < 0.05:
+            self.look(go)
+        P = self.planner
+        q0 = self.q7.copy()
+        touching = self._touching()
+        up = P.route(q0, P.carry, self.waist, motion.HAND_OPEN, skip_first=touching, name="to carry")
+        self._play(up, go)
+        wait()
+        back = [motion.Segment("back", s.q7[::-1], s.waist[::-1], s.hand) for s in up[::-1]]
+        self._play(back, go)
 
     def run(self, orders, go):
         # The basket is measured before the arm moves at all: it stands right in front of the hand.
@@ -278,6 +335,7 @@ def main():
     ap.add_argument("--replay", default=None, help="folder of recorded frames instead of the robot")
     ap.add_argument("--basket-yaw", type=float, default=0.0, help="waist yaw that faces the basket, deg")
     ap.add_argument("--box-yaws", default="-30,-60,-90", help="waist yaws from which the boxes are looked at, deg")
+    ap.add_argument("--stage", choices=["all", "carry"], default="all", help="carry: only raise the arm to the carry posture, wait for Enter, and take it back")
     ap.add_argument("--iface", default="enP2p1s0")
     a = ap.parse_args()
     orders = []
@@ -298,6 +356,10 @@ def main():
     if a.go and not a.replay:
         robot.engage()
     try:
+        if a.stage == "carry":
+            sorter.stage_carry(go, (lambda: input("in the carry posture. Enter takes the arm back. ")) if a.go and not a.replay else (lambda: None))
+            print("carry stage done" + ("" if go else " (plan only: nothing was sent)"))
+            return
         if not orders:
             kind, number = vlm.read_order(robot.frame().rgb)
             if kind is None or number is None:
