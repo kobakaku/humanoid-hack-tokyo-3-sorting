@@ -753,6 +753,8 @@ class ExecJob:
                 self._set("ret_path")
             elif line.startswith("released"):
                 self._set("released")
+            elif line.startswith("scan:"):   # the box scan's waist turn (SCAN): "scan: at <deg> (still)", "scan: back", "scan: refused ..."
+                SCAN.on_line(line)
             elif line.startswith("sim video:"):
                 self.video = line.split(":", 1)[1].strip()
         code = self.p.wait()
@@ -1008,6 +1010,180 @@ def boxes_view():
     return {"boxes": {k: dict(v, age=round(now - v["t"], 1)) for k, v in sorted(BOXES.items())}}
 
 
+# ---------------------------------------------------------------- box scan (markers on the boxes)
+SCAN_CFG = TEAM / "code/real/config/box_scan.yaml"   # scan yaws and per-box offsets from the marker (markers.yaml: the markers)
+SCANS = DATA / "scans"                               # one folder per scan: the head frames and the drawn marker pictures
+
+
+def cam_pose(q):
+    """Head camera optical frame -> pelvis (waist at 0) at the joints q (29, rt/lowstate order), as the planner does."""
+    from real.g1_head import joint_T, R_LINK_OPT
+    qw = np.asarray(q, float)[12:15]
+    return (joint_T("waist_yaw_joint", qw[0]) @ joint_T("waist_roll_joint", qw[1]) @ joint_T("waist_pitch_joint", qw[2])
+            @ joint_T("d435_joint") @ R_LINK_OPT)
+
+
+class BoxScan:
+    """Scan boxes (page button, POST /api/scan_boxes): with the arm held at init and no task, exec_pick turns the waist
+    to each scan yaw ("scan <deg>"; it holds still and says "scan: at <deg> (still)"), a head frame and the joints are taken,
+    "scan back" turns it back to the start ("scan: back"),
+    MarkerPoser (s2b_find_boxes) poses the markers, each goes to the pelvis frame and to its box's opening
+    (box_scan.yaml), and the boxes table gets them with source "scan".
+    Sim: the waist turn plays in the sim state; the markers come from the chosen Image if it has any."""
+    def __init__(self):
+        self.state, self.msg, self.t, self.dir, self.images, self.found = "idle", "", 0.0, None, [], {}
+        self.lines, self.poser = __import__("queue").Queue(), None
+
+    def view(self):
+        last = sorted(d for d in SCANS.iterdir() if d.is_dir()) if SCANS.exists() else []
+        return {"state": self.state, "msg": self.msg, "age": round(time.time() - self.t, 1) if self.t else None,
+                "dir": self.dir.name if self.dir else None, "images": self.images, "found": self.found,
+                "history": [{"name": d.name, "images": [f.name for f in sorted(d.glob("scan_*.jpg"))]} for d in last[-5:][::-1]]}
+
+    def start(self):
+        if self.state == "running":
+            return "Already scanning"
+        t = CONDUCT.task
+        if t and t["state"] in ("running", "waiting"):
+            return "Refused: a task is running (scan when it has ended)"
+        if JOB.active():
+            return "Refused: planning"
+        if INIT.state not in ("idle", "released", "failed", "done"):
+            return "Refused: the Init pose button holds the arm (Release it first; the scan holds at init itself)"
+        if EXEC.active() and EXEC.sim != MODE["sim"]:
+            return "Refused: a " + ("Sim" if EXEC.sim else "Real") + " run is up: Release it first"
+        if EXEC.active() and EXEC.state != "waiting":
+            return "Refused: the arm is moving"
+        started = ""
+        if not EXEC.active():   # bring the arm to init and hold there (the same start as a task's, without planning)
+            CONDUCT.owns = True
+            r = EXEC.plan(ITEMS[0], None, sim_frame=LAST_FRAME["name"] or newest_frame())
+            if not (r.startswith("Moving") or r.startswith("Sim:")):
+                CONDUCT.owns = False
+                return r
+            started = " (first to init)"
+        self.state, self.msg, self.t, self.images, self.found = "running", "starting", time.time(), [], {}
+        self.dir = SCANS / time.strftime("%Y%m%d-%H%M%S")
+        threading.Thread(target=self._run, daemon=True).start()
+        return "Scanning the boxes" + started
+
+    def on_line(self, line):
+        self.lines.put(line)
+
+    def _say(self, cmd, want, timeout=40):
+        """Send cmd to exec_pick and wait for a line starting with one of want; "scan: refused" or a turn back fails."""
+        if EXEC.p is None or EXEC.p.poll() is not None:
+            raise RuntimeError("exec_pick is not running")
+        while not self.lines.empty():
+            self.lines.get_nowait()
+        EXEC.p.stdin.write(cmd + "\n")
+        EXEC.p.stdin.flush()
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            try:
+                ln = self.lines.get(timeout=0.5)
+            except Exception:
+                if EXEC.p.poll() is not None:
+                    raise RuntimeError("exec_pick ended")
+                continue
+            if ln.startswith(want):
+                return ln
+            if ln.startswith("scan: refused") or ": turning back" in ln:
+                raise RuntimeError(ln)
+        raise RuntimeError(f"no answer to {cmd!r} in {timeout} s")
+
+    def _turn(self, deg):   # exec_pick turns the waist and holds still; it turns back by itself after its --scan-timeout (10 s)
+        self._say(f"scan {deg:g}", "scan: at")
+
+    def _back(self):
+        self._say("scan back", "scan: back")
+
+    def _frame(self, deg):
+        """-> (rgb, depth, K, q). Real: a fresh head frame and the joints (grab.py). Sim: the chosen Image, if it has markers."""
+        if EXEC.sim:
+            name = LAST_FRAME["name"] or EXEC.sim_frame or newest_frame()   # the Image chosen on the page
+            o = np.load(DATA / "frames" / (str(name).removesuffix(".npz") + ".npz"))
+            return o["rgb"], o["depth"], o["K"], o["q"], name
+        f = self.dir / f"yaw_{deg:+g}"
+        r = subprocess.run([str(PY), "-u", str(PLANNER / "grab.py"), str(f)], cwd=str(PLANNER), capture_output=True, text=True, timeout=40)
+        if r.returncode or not Path(str(f) + ".npz").exists():
+            raise RuntimeError("Camera: " + ((r.stdout + r.stderr).strip().splitlines() or ["?"])[-1][:120])
+        o = np.load(str(f) + ".npz")
+        return o["rgb"], o["depth"], o["K"], o["q"], f.name
+
+    def _run(self):
+        import yaml
+        from real.s2b_find_boxes.marker_pose import MarkerPoser, draw
+        turned = False
+        try:
+            t0 = time.time()
+            while EXEC.state != "waiting":   # first to init, when the scan started the run
+                if not EXEC.active() or time.time() - t0 > 120:
+                    raise RuntimeError("the arm did not reach init: " + (EXEC.reason or EXEC.state))
+                self.msg = "going to init"
+                time.sleep(0.3)
+            cfg = yaml.safe_load(SCAN_CFG.read_text())
+            offs = {str(k): v for k, v in (cfg.get("boxes") or {}).items()}
+            self.poser = self.poser or MarkerPoser()
+            self.dir.mkdir(parents=True, exist_ok=True)
+            best, notes, sim_done = {}, [], False
+            for deg in cfg["scan_yaws_deg"]:
+                self.msg = f"turning the waist to {deg:g}°"
+                turned = True
+                self._turn(deg)
+                if EXEC.sim and sim_done:
+                    self.msg = "turning back"
+                    self._back()
+                    turned = False
+                    continue
+                self.msg = f"looking at {deg:g}°"
+                rgb, depth, K, q, src = self._frame(deg)
+                poses = self.poser.detect(rgb, K, depth)
+                img = draw(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), poses, np.asarray(K, np.float64))
+                cv2.putText(img, f"scan {deg:+g} deg  {src}  markers {[p.id for p in poses]}", (8, 22), 0, 0.6, (0, 0, 0), 4)
+                cv2.putText(img, f"scan {deg:+g} deg  {src}  markers {[p.id for p in poses]}", (8, 22), 0, 0.6, (255, 255, 255), 1)
+                self.msg = "turning back"
+                self._back()   # the frame is taken: back to the start before the next angle
+                turned = False
+                fn = f"scan_{deg:+g}.jpg"
+                cv2.imwrite(str(self.dir / fn), img)
+                self.images.append(fn)
+                if EXEC.sim:   # one saved frame: detect once; the turns are only played
+                    sim_done = True
+                    if not poses:
+                        notes.append(f"Sim: Image {src} has no markers (no saved frame has any yet): detection skipped")
+                Tc = cam_pose(q)
+                for p in poses:
+                    if p.box is None:
+                        continue
+                    k = str(p.box)
+                    T = Tc @ p.T
+                    o = offs.get(k, {})
+                    xyz = T[:3, 3] + T[:3, :3] @ np.asarray(o.get("offset", [0, 0, 0]), float)
+                    xyz[2] += float(o.get("rim_dz", 0.0))
+                    if k not in best or p.reproj_err < best[k]["err"]:   # seen twice: the sharper one
+                        best[k] = {"xyz": [round(float(v), 4) for v in xyz], "err": round(float(p.reproj_err), 2), "deg": deg, "id": p.id}
+            self.found = best
+            if best:
+                code, out = post_boxes(json.dumps({"frame": "pelvis", "boxes": {k: v["xyz"] for k, v in best.items()}, "source": "scan"}).encode())
+                if code != 200:
+                    notes.append("boxes table refused: " + str(out.get("error")))
+            json.dump({"found": best, "notes": notes, "yaws": cfg["scan_yaws_deg"], "sim": EXEC.sim}, open(self.dir / "scan.json", "w"), indent=1)
+            self.state, self.t = "done", time.time()
+            self.msg = (("boxes " + " · ".join(sorted(best)) + " found") if best else "no box marker found") + ("; " + "; ".join(notes) if notes else "")
+        except Exception as e:
+            self.state, self.t, self.msg = "failed", time.time(), repr(e)[:200]
+            if turned:
+                try:
+                    self._back()
+                except Exception:
+                    pass
+        print(time.strftime("%H:%M:%S"), "scan", self.state, self.msg, flush=True)
+
+
+SCAN = BoxScan()
+
+
 TASK_STAGES = ("init", "plan", "pick", "check", "carry", "place", "return")   # exec_pick prints "stage: <name>" (all but plan)
 
 
@@ -1038,6 +1214,8 @@ class Conductor:
         with self.lock:
             if self.task and self.task["state"] == "running":
                 return 409, {"error": "busy", "task": self.view()}
+            if SCAN.state == "running":   # the waist is turning to look at the boxes: send again when it is done
+                return 409, {"error": "busy: scanning the boxes", "task": self.view()}
             self.task = {"id": self.next_id, "item": item, "item_en": ITEM_EN.get(item, item), "box": None if box is None else int(box),
                          "place_given": place, "source": str(j.get("source", ""))[:60], "state": "waiting", "stage": None,
                          "error": None, "t": time.time(), "t_start": None, "t_end": None, "empties": 0, "plan_fails": 0, "note": ""}

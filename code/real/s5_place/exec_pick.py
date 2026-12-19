@@ -142,6 +142,8 @@ def main():
     ap.add_argument("--waist-deg", type=float, default=-90.0, help="--cycle: waist yaw turn with the item, negative = clockwise seen from above "
                     "0 = no turn. Only done when the plan checked this same turn (ik_pick --waist-deg)")
     ap.add_argument("--waist-speed", type=float, default=0.3, help="rad/s of the waist turn (0.4 s ramps)")
+    ap.add_argument("--scan-settle", type=float, default=0.5, help="scan <deg>: hold still this long at the angle before \"scan: at\" [s]")
+    ap.add_argument("--scan-timeout", type=float, default=10.0, help="scan <deg>: turn back after this long without \"scan back\" [s]")
     ap.add_argument("--check-cmd", default="auto", help="--cycle: command that prints one JSON line {\"held\": true|false|null, ...} (hand_check.py). "
                     "auto = s4_check/hand_check.py if it exists; '' = none. A line 'held' or 'empty' on stdin during the check overrides it")
     ap.add_argument("--check-at-m", type=float, default=0.15, help="--cycle: the lift pauses at this height for the check (the plan's lift_marks); "
@@ -393,7 +395,8 @@ def main():
                 return
             time.sleep(period)
 
-    def turn_waist(delta):   # waist yaw by delta [rad] with the arms held: the sender's waist target is moved, nothing else
+    def turn_waist(delta, abort=None):   # waist yaw by delta [rad] with the arms held: the sender's waist target is moved, nothing else
+        """abort(): checked every command; True stops the turn where it is. -> False if aborted"""
         w0 = np.array(s.waist_hold, float)
         L, sgn = abs(float(delta)), float(np.sign(delta))
         t0 = time.monotonic()
@@ -402,10 +405,13 @@ def main():
             dist, T = profile(t, L, a.waist_speed)
             s.waist_hold = w0 + np.array([sgn * dist, 0.0, 0.0])
             send(last["q"], last["h"])
+            if abort is not None and abort():
+                return False
             if t >= T:
                 break
             time.sleep(period)
         s.waist_hold = w0 + np.array([delta, 0.0, 0.0])
+        return True
 
     def hold_still(sec):
         t0 = time.monotonic()
@@ -419,14 +425,20 @@ def main():
         for ln in sys.stdin:
             ln = ln.strip()
             if not ln:
+                if rec.get("scanning"):   # Release during a scan: it turns back first, then the Release runs
+                    rec["scan_release"] = True
                 if a.sim and rec.get("in_task"):   # --sim: Release during a task plays the way back (sim_back)
                     rec["sim_stop"] = True
                 inbox.put(("enter",))
             elif ln == "stop":   # Stop: the task ends, the arm goes back to init and holds there (not a Release)
-                if rec.get("in_task") and not rec.get("going_back"):
+                if rec.get("scanning"):   # a scan turns back to its start and the arm holds at init
+                    rec["scan_stop"] = True
+                elif rec.get("in_task") and not rec.get("going_back"):
                     rec["stop"] = True
                 else:
                     print("stop: no task moving (holding)" if not rec.get("going_back") else "stop: already going back", flush=True)
+            elif ln.split()[0] == "scan" and rec.get("in_task"):
+                print("scan: refused (a task is running)", flush=True)
             elif ln.split()[0] == "plan":
                 try:
                     parts = shlex.split(ln)
@@ -782,6 +794,55 @@ def main():
             say("returning the same way"); along(pre[::-1], HAND_OPEN)
         say("back at the start")
 
+    def scan(cmd):
+        """At init with no task: "scan <deg>" turns the waist yaw to <deg> with the arms held, holds still for the head
+        camera until "scan back" (or --scan-timeout), Stop or Release, then turns back to where it started."""
+        parts = cmd.split()
+        if len(parts) == 2 and parts[1] == "back":
+            print("scan: refused (not scanning)", flush=True)
+            return
+        try:
+            deg = float(parts[1]) if len(parts) == 2 else None
+        except ValueError:
+            deg = None
+        if deg is None:
+            print("scan: refused (expected: scan <deg>, or scan back)", flush=True)
+            return
+        if abs(np.radians(deg)) > 2.4:   # the waist yaw limit, as for the turn after a lift
+            print(f"scan: refused ({deg:g} deg is past the waist yaw limit, 2.4 rad)", flush=True)
+            return
+        yaw0 = float(s.waist_hold[0])
+        rec["scanning"], rec["scan_stop"], rec["scan_release"] = True, False, False
+        say(f"scan: turning to {deg:g}", "scan", deg=deg)
+        why = None
+        if not turn_waist(np.radians(deg) - yaw0, abort=lambda: rec["scan_stop"] or rec["scan_release"]):
+            why = "Stop" if rec["scan_stop"] else "Release"
+        else:
+            hold_still(a.scan_settle)
+            say(f"scan: at {deg:g} (still)", "scan still", deg=deg)
+            t0 = time.monotonic()
+            while why is None:
+                m = take()
+                if m and m[0] == "other" and m[1] == "scan back":
+                    break
+                if m and m[0] == "enter":
+                    inbox.put(m)   # the Release runs once the waist is back
+                if m and m[0] == "plan":
+                    print("plan refused: scanning (send scan back first)", flush=True)
+                elif m and m[0] == "other":
+                    print(f"scan: ignored while scanning: {m[1][:60]!r}", flush=True)
+                if rec["scan_stop"] or rec["scan_release"]:
+                    why = "Stop" if rec["scan_stop"] else "Release"
+                elif time.monotonic() - t0 > a.scan_timeout:
+                    why = f"no scan back in {a.scan_timeout:g} s"
+                else:
+                    send(last["q"], last["h"]); time.sleep(period)
+        if why:
+            print(f"scan: {why}: turning back", flush=True)
+        turn_waist(yaw0 - float(s.waist_hold[0]))
+        rec["scanning"] = False
+        say("scan: back", "scan back")
+
     def back_along(hs, h):
         """Commands hs (this task's history: t, q, hand, waist) backwards, holds skipped, at their own pace, hand h."""
         keep = [k for k in range(len(hs)) if k == 0 or np.abs(hs[k][1] - hs[k - 1][1]).max() > 1e-6 or np.abs(hs[k][3] - hs[k - 1][3]).max() > 1e-6]
@@ -851,6 +912,9 @@ def main():
                     m = take()
                     if m is None:
                         send(last["q"], last["h"]); time.sleep(period)
+                        continue
+                    if m[0] == "other" and m[1].split()[0] == "scan":
+                        scan(m[1])
                         continue
                     if m[0] == "other":
                         print(f"unknown line: {m[1][:80]!r} (expected: plan <ikplan npz> [<attempt folder>], or an empty line)", flush=True)

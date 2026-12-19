@@ -1,0 +1,16 @@
+# The page's "Scan boxes" (s6_integration/conductor.py): where the waist turns, and where each box's opening is from its marker.
+# Markers themselves (family, IDs, sizes) are in markers.yaml.
+
+scan_yaws_deg: [-60, 60]   # waist yaw for each look (deg, + = left); placeholder until checked on the robot
+
+# Per box: the box opening's centre at rim height, from the marker's centre.
+#   offset: [x, y, z] in the marker frame (m): x right, y up, z out of the printed face
+#   rim_dz: added to the pelvis z after the offset (m)
+# Placeholder: offset 0 and rim = the marker's own height, until it is known where the markers sit on the boxes.
+boxes:
+  1: {offset: [0.0, 0.0, 0.0], rim_dz: 0.0}
+  2: {offset: [0.0, 0.0, 0.0], rim_dz: 0.0}
+  3: {offset: [0.0, 0.0, 0.0], rim_dz: 0.0}
+  4: {offset: [0.0, 0.0, 0.0], rim_dz: 0.0}
+  5: {offset: [0.0, 0.0, 0.0], rim_dz: 0.0}
+  6: {offset: [0.0, 0.0, 0.0], rim_dz: 0.0}

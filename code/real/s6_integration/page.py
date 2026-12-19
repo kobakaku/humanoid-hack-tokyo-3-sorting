@@ -148,6 +148,8 @@ table{border-collapse:collapse;width:100%;font-size:13px}td{padding:4px 6px;bord
  <button id="binit" onclick="initf('start')">Init pose</button>
  <span id="confirm" style="display:none" class="row"><span id="cinfo" class="dim" style="font-size:12px"></span><button class="primary" onclick="if(window._sim||confirm('Move both arms to the init pose and hold (about 10 s), along the orange line in 3D. OK?'))initf('confirm')">Move</button></span>
  <button id="brel" class="back" onclick="initf('release')" title="back to the start (arms down), then weight 0">Release</button>
+ <button id="bscan" onclick="scanb()" title="turn the waist to look at the box markers, then write the boxes table">Scan boxes</button>
+ <span id="scanmsg" style="font-size:13px"></span>
  <button id="bgrip" onclick="if(confirm('Check gripper: the left gripper opens, then closes (about 8 s). Keep hands away from the fingers. OK?'))call('/api/exec?do=grip')">Check gripper</button>
  <span id="grip" style="font-size:13px"></span>
  <span id="atinit" style="font-size:13px"></span>
@@ -156,7 +158,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}td{padding:4px 6px;bord
  <span style="margin-left:auto"></span>
  <button id="bhist" onclick="hist()">History ▸</button>
 </div>
-<div class="card" id="hist"><div class="dim" style="font-size:13px;margin-bottom:6px"><span id="follow"></span> · <a id="v3link" target="_blank">open 3D in a new tab</a></div><table id="htab"></table></div>
+<div class="card" id="hist"><div class="dim" style="font-size:13px;margin-bottom:6px"><span id="follow"></span> · <a id="v3link" target="_blank">open 3D in a new tab</a></div><div id="scans" style="font-size:13px;margin-bottom:6px"></div><table id="htab"></table></div>
 </div>
 <script>
 const V3=location.protocol+'//'+location.hostname+':__V3PORT__/';
@@ -166,6 +168,9 @@ const $=id=>document.getElementById(id);
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 async function call(u){const r=await (await fetch(u)).json();$('msg').textContent=r.result;clearTimeout(window._mt);window._mt=setTimeout(()=>$('msg').textContent='',5000);tick();}
 async function stopt(){const r=await (await fetch('/api/stop',{method:'POST'})).json();$('msg').textContent=r.result;clearTimeout(window._mt);window._mt=setTimeout(()=>$('msg').textContent='',5000);tick();}
+async function scanb(){
+ if(!window._sim && !confirm('Scan boxes (Real): the arms go to the init pose if they are not there, then the waist turns to each scan angle and back to 0. Stand clear of the arms and the waist. OK?')) return;
+ const r=await (await fetch('/api/scan_boxes',{method:'POST'})).json();$('msg').textContent=r.result;clearTimeout(window._mt);window._mt=setTimeout(()=>$('msg').textContent='',5000);tick();}
 function send(){call('/api/conduct?send=1&item='+encodeURIComponent($('titem').value)+'&box='+$('tbox').value);}
 function initf(a){ if(a==='release' && window._exec && ['path','moving','waiting','holding','releasing','checking','turning','opening','ret_init','ret_path'].includes(window._exec)) return call('/api/exec?do=release'); call('/api/init?do='+a);}
 function setmode(sim){
@@ -207,7 +212,8 @@ async function tick(){
  if(K.id && window._taskId!==K.id){window._taskId=K.id; if(document.activeElement!==$('titem')) $('titem').value=K.item; if(K.box!=null && document.activeElement!==$('tbox')) $('tbox').value=String(K.box);}
  // top bar: boxes and robot
  {const B=C.boxes||{}, ks=Object.keys(B);
-  $('boxes').textContent=ks.length?'Boxes '+ks.join(' · ')+' ready':'No box positions yet';
+  const sc=ks.filter(k=>B[k].source==='scan').map(k=>B[k].age), sa=sc.length?Math.min(...sc):null;
+  $('boxes').textContent=ks.length?'Boxes: '+ks.join(' · ')+(sa!=null?' (scan '+(sa<120?Math.round(sa)+' s':Math.round(sa/60)+' min')+' ago)':''):'No box positions yet';
   $('boxes').title=ks.map(k=>'box '+k+': ['+B[k].xyz.map(v=>v.toFixed(2)).join(', ')+'] m (pelvis) · '+Math.round(B[k].age)+' s ago'+(B[k].source?' · '+B[k].source:'')).join('\n');
   if(document.activeElement!==$('tbox')) [...$('tbox').options].forEach(o=>{const t='box '+o.value+(B[o.value]?'':' (no position)'); if(o.textContent!==t) o.textContent=t;});   // only on change, never while open: a changed option closes the popup
   const L=r.low||{}; $('robot').textContent=(!C.sim && (L.age==null||L.age>2))?'Robot not connected ·':'';}
@@ -244,6 +250,9 @@ async function tick(){
   const I=C.init_info||{}; $('cinfo').textContent=I.points? I.points+' pts · '+I.max_step_rad+' rad':'';
   $('brel').textContent= ist==='confirm'?'Cancel':'Release';
   const G=C.grip||{}; $('grip').innerHTML=G.state==='running'?'<span class="spin">⏳</span> '+esc(G.result):(G.state!=='idle'&&G.age<600)?'<span class="'+(G.state==='ok'?'ok':'fail')+'">'+esc(G.result)+'</span>':'';
+  {const S=C.scan||{}; $('bscan').disabled=S.state==='running'||K.state==='running'||K.state==='waiting'||exa||['making','confirm','moving','holding','releasing','returning'].includes(ist);
+   $('bscan').innerHTML=S.state==='running'?'<span class="spin">⏳</span> Scanning':'Scan boxes';
+   $('scanmsg').innerHTML=S.state==='running'?esc(S.msg):(S.state!=='idle'&&S.age<120)?'<span class="'+(S.state==='done'?'ok':'fail')+'">'+esc(S.msg)+'</span>':'';}
   $('bgrip').disabled=G.state==='running'||exa||['making','confirm','moving','holding','releasing','returning'].includes(ist)||ex==='waiting';
   const a=C.at_init; $('atinit').innerHTML= a==null ? '' : a<=0.05 ? '<span class="ok">✓ at init</span>' : '<span class="dim">not at init ('+a.toFixed(2)+' rad)</span>';
   const Y=C.cycle||{}, hv=Y.check_v||0, hc=$('hc'); $('hcl').style.display=hv?'':'none';
@@ -251,6 +260,7 @@ async function tick(){
   hc.style.borderColor=/held/.test(Y.verdict||'')?'#1a7f37':/empty/.test(Y.verdict||'')?'#c62828':'#d0d7de';
   $('bcount').textContent=(Y.placed||Y.empty)?('placed '+Y.placed+' · empty '+Y.empty):'';}
  // history
+ {const H=(C.scan||{}).history||[]; $('scans').innerHTML=H.length?'Box scans: '+H.map(h=>esc(h.name)+' '+h.images.map(i=>'<a target="_blank" href="/scans/'+encodeURIComponent(h.name)+'/'+encodeURIComponent(i)+'">'+esc(i.replace('scan_','').replace('.jpg','°'))+'</a>').join(' ')).join(' · '):'';}
  $('follow').textContent= r.follow ? 'History (latest)' : 'History (past run)';
  $('htab').innerHTML=(r.follow?'':'<tr onclick="sel(\'latest\')"><td colspan=5><a>back to latest</a></td></tr>')+r.list.map(a=>'<tr class="'+(a.name===r.current?'sel':'')+'" onclick="sel(\''+a.name+'\')"><td>'+esc(a.name)+'</td><td>'+esc(a.target)+'</td><td class="'+(a.status==='ok'?'ok':a.status==='fail'?'fail':'')+'">'+esc(a.status)+' '+esc(a.fail_stage||'')+'</td><td>'+esc((a.reason||'').slice(0,80))+'</td><td><a href="/files/'+a.name+'/" onclick="event.stopPropagation()">folder</a>'+(a.video?' <a href="/files/'+a.name+'/attempt.mp4" onclick="event.stopPropagation()">video</a>':'')+(a.sim_video||[]).map(v=>' <a href="/files/'+a.name+'/'+encodeURIComponent(v)+'" target="_blank" onclick="event.stopPropagation()">sim video</a>').join('')+'</td></tr>').join('');
  }catch(e){console.log(e)}
@@ -281,7 +291,8 @@ class H(BaseHTTPRequestHandler):
         """The conductor's API for teammates (TASK_API.md): POST /task, POST /boxes; POST /api/task = manual / test input."""
         u = urlparse(self.path)
         stop = lambda _body: (200, {"result": CONDUCT.stop(), "task": CONDUCT.view()})   # the red Stop: no resume, the arm back to init
-        fn = {"/task": CONDUCT.post_task, "/boxes": post_boxes, "/api/task": set_task, "/stop": stop, "/api/stop": stop}.get(u.path)
+        fn = {"/task": CONDUCT.post_task, "/boxes": post_boxes, "/api/task": set_task, "/stop": stop, "/api/stop": stop,
+              "/api/scan_boxes": lambda _body: (200, {"result": SCAN.start(), "scan": SCAN.view()})}.get(u.path)
         if fn is None:
             return self._send(404, b'{"error": "POST /task, /boxes or /stop"}', "application/json")
         try:
@@ -360,6 +371,11 @@ class H(BaseHTTPRequestHandler):
                     subprocess.Popen([sys.executable, str(Path(__file__).resolve().parent / "render_attempt.py"), str(d)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                      env={**os.environ, "MUJOCO_GL": "egl"})
                 return self._send(200, b"{}", "application/json")
+            if u.path.startswith("/scans/"):   # the box scan's drawn marker pictures
+                f = (SCANS / unquote(u.path[len("/scans/"):])).resolve()
+                if SCANS.resolve() in f.parents and f.suffix == ".jpg" and f.exists():
+                    return self._send(200, f.read_bytes(), "image/jpeg")
+                return self._send(404, b"not found", "text/plain")
             if u.path.startswith("/files/"):
                 rel = Path(unquote(u.path[len("/files/"):]))
                 p = (ROOT / rel).resolve()
@@ -471,7 +487,7 @@ def state():
            "others": others, "at_init": at_init, "sim": MODE["sim"], "exec_hold": CONDUCT.owns and not CONDUCT.controls(), "frame_pick": LAST_FRAME["name"] or newest_frame(),
            "sim_video": (EXEC.video if EXEC.video and Path(EXEC.video).exists() else None), "exec": EXEC.state, "exec_ready": EXEC.ready(),
            "frames": [f.stem for f in sorted((DATA / "frames").glob("*.npz"), key=lambda f: f.stat().st_mtime, reverse=True)[:30]],
-           "task": CONDUCT.view(), "boxes": boxes_view()["boxes"],
+           "task": CONDUCT.view(), "boxes": boxes_view()["boxes"], "scan": SCAN.view(),
            "grip": {"state": GRIP.state, "result": GRIP.result, "age": time.time() - GRIP.t},
            "cycle": {"placed": EXEC.placed, "empty": EXEC.empty, "verdict": EXEC.verdict,
                      "check_v": (lambda f: f.stat().st_mtime if f else 0)(hand_check_file())},
