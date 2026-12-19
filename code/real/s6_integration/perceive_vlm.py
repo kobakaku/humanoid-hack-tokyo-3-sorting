@@ -308,9 +308,9 @@ def _crop(rgb, mask, pad=0.6, side=256):
 
 
 def _kind_by_look(rgb, item):
-    """(kind, score) from colour and size alone. The can is the only product with a green body or a red lid;
-    the bag and the caramel box are both yellow, and only the length of the patch tells them apart, which is
-    weak when the patch is a part of an item."""
+    """(kind, score) from colour and size alone. The can is the only product with a green body or a red lid.
+    The bag and the caramel box are both yellow: a patch longer than the box can only be a bag, a short one is
+    a caramel box or a bag that is partly covered, so its score stays low."""
     if item.mask is None or not item.mask.any():
         return None, 0.0
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)[item.mask]
@@ -320,72 +320,27 @@ def _kind_by_look(rgb, item):
     hue = vivid[:, 0]                                             # OpenCV hue: red 0 / 180, yellow 30, green 60
     green, red = ((hue >= 40) & (hue <= 90)).mean(), ((hue <= 6) | (hue >= 172)).mean()
     if green > 0.3 or red > 0.4:
-        return "can", 0.7
+        return "can", 0.85
     xy = item.points[:, :2] - item.points[:, :2].mean(0)
     length = 4.0 * np.sqrt(np.linalg.eigvalsh(np.cov(xy.T))[-1]) if len(xy) > 10 else 0.0   # ~ full length of the long side
-    if length and length < 0.11:
-        return "caramel", 0.4
-    return "bag", 0.6 if length > 0.13 else 0.4
-
-
-_BOX = re.compile(r'\[\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*"([a-z]+)"')
-
-
-def locate_items(rgb, max_items=10):
-    """[(kind, (u0, v0, u1, v1))] for the products the model sees in the picture, boxes in pixels of `rgb`;
-    [] without the LLM. The boxes are rough: they say which patches of the picture belong to one product,
-    not where its edges are, and the kind is a first reading (classify_items reads it again on the patch)."""
-    h, w = rgb.shape[:2]
-    text = ask_text([rgb], "The picture is from a robot's head camera looking down into a shopping basket. "
-                           f"Find the products you can see in the basket, the ones on top first, at most {max_items}. "
-                           f"Products: {PRODUCT_LOOKS}. "
-                           'Answer with one line of JSON and nothing else: {"items": [[x1, y1, x2, y2, "bag"], ...]}, '
-                           'one entry per product, the last element "can", "bag" or "caramel".',
-                    max_tokens=40 + 22 * max_items, timeout=max(TIMEOUT_S, LOCATE_TIMEOUT_S))
-    out, last = [], None
-    # read entry by entry, so that an answer cut off at the token limit still gives its complete entries
-    for x0, y0, x1, y1, label in _BOX.findall(text or ""):
-        kind = _kind(label)
-        # the model answers on a 0..1000 grid over the picture, whatever its size
-        u0, u1 = sorted((float(x0) * w / BOX_GRID, float(x1) * w / BOX_GRID))
-        v0, v1 = sorted((float(y0) * h / BOX_GRID, float(y1) * h / BOX_GRID))
-        box = (round(max(0.0, u0)), round(max(0.0, v0)), round(min(w - 1.0, u1)), round(min(h - 1.0, v1)))
-        # a model that has run out of products keeps writing the last box again, moved by a step: same size, same column or row
-        step = last is not None and abs((box[2] - box[0]) - (last[2] - last[0])) <= 3 and abs((box[3] - box[1]) - (last[3] - last[1])) <= 3 \
-            and (abs(box[0] - last[0]) <= 3 or abs(box[1] - last[1]) <= 3)
-        last = box
-        if step or kind is None or box[2] - box[0] < 8 or box[3] - box[1] < 8 or (box[2] - box[0]) * (box[3] - box[1]) > 0.5 * w * h:
-            continue
-        if any(_overlap(box, b) > 0.8 for _, b in out):          # the same product listed again
-            continue
-        out.append((kind, box))
-        if len(out) >= max_items:
-            break
-    return out
-
-
-def _overlap(a, b):
-    """Intersection over union of two boxes (u0, v0, u1, v1)."""
-    iw, ih = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
-    if iw <= 0 or ih <= 0:
-        return 0.0
-    inter = iw * ih
-    return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)
+    if length > 0.13:
+        return "bag", 0.8
+    return ("caramel", 0.5) if length and length < 0.11 else ("bag", 0.5)
 
 
 def classify_items(rgb, items, batch=12):
-    """[(kind, score)] for each item, in order.
+    """[(kind, score)] for each item, in order. A score of 0.8 or more means the kind can be relied on.
 
-    Colour decides the can (green body, red lid). For the rest the LLM names the product from a crop with the
-    item outlined; without the LLM, or where its answer is not usable, the length of the patch gives a weaker
-    guess. The score is high only where the LLM and the look agree.
+    Colour decides the can, and a long yellow patch is a bag; the LLM cannot overrule these (it misnames them
+    more often than the rule does). The LLM decides the short yellow patches, where the rule cannot tell a
+    caramel box from a bag that is partly covered: its answer counts as sure only where it agrees with the rule.
     """
     out = [_kind_by_look(rgb, it) for it in items]
-    seen = [i for i, it in enumerate(items) if it.mask is not None and it.mask.any()]
+    open_ = [i for i, (kind, score) in enumerate(out) if kind is not None and score < 0.8]
     if not vlm_ready():
         return out
-    for k in range(0, len(seen), batch):
-        part = seen[k:k + batch]
+    for k in range(0, len(open_), batch):
+        part = open_[k:k + batch]
         a = ask([_crop(rgb, items[i].mask) for i in part],
                 f"Each of the {len(part)} pictures shows part of a shopping basket; one product, or a visible part of it, "
                 f"is outlined in magenta. Name the outlined product. Products: {PRODUCT_LOOKS}. "
@@ -394,17 +349,11 @@ def classify_items(rgb, items, batch=12):
         if not isinstance(kinds, list) or len(kinds) != len(part):
             continue
         for i, k_ in zip(part, kinds):
-            kind, look = _kind(k_), out[i][0]
-            if kind is None:
-                continue
-            if kind == look:
-                out[i] = (kind, 0.95)
-            elif look == "can":                    # a green or red patch that the model calls something else
-                out[i] = ("can", 0.6)
-            elif kind == "can":                    # a yellow patch that the model calls a can
-                out[i] = (kind, 0.5)
-            else:
-                out[i] = (kind, 0.8)
+            kind = _kind(k_)
+            if kind == out[i][0]:
+                out[i] = (kind, 0.9)
+            elif kind in ("bag", "caramel"):
+                out[i] = (kind, 0.6)
     return out
 
 

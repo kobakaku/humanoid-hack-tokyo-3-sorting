@@ -181,7 +181,7 @@ class Sorter:
             grasps = grasping.find_grasps(frame, basket, items, kind)
             grasps.sort(key=lambda g: g.item is None or g.item.score < SURE)   # items whose kind is doubtful come last
             payload = grasping.PAYLOAD[kind]
-            top = max(basket.rim_z, max((i.top_z for i in items), default=basket.rim_z))
+            top = max(basket.clear_z or basket.rim_z, max((i.top_z for i in items), default=basket.rim_z))
             plan, why = None, "no place to grip"
             for g in grasps:
                 try:
@@ -287,10 +287,10 @@ class Sorter:
         self._replan()
         return new
 
-    def place(self, number, payload, go):
+    def place(self, number, payload, go, flat=False):
         box = self._measure_box(number, payload, go)
         try:
-            segs, _ = self.planner.place(box, self.waist, payload)
+            segs, _ = self.planner.place(box, self.waist, payload, flat=flat)
         except motion.Rejected as e:
             if not self.robot.can_walk:
                 raise
@@ -298,7 +298,7 @@ class Sorter:
             self.face(float(np.clip(self.waist[0], -WAIST_COVERS, WAIST_COVERS)), go, motion.HAND_CLOSED, payload)
             self.stand_for(box.center, BOX_DIST, go, payload)
             box = self._measure_box(number, payload, go)
-            segs, _ = self.planner.place(box, self.waist, payload)
+            segs, _ = self.planner.place(box, self.waist, payload, flat=flat)
         if go:
             gap = self.robot.hand_gap()
             if gap is not None and gap < EMPTY_GAP / 2:
@@ -332,7 +332,7 @@ class Sorter:
                 payload = self.pick(kind, go)
                 if payload is None:
                     continue
-                self.place(number, payload, go)
+                self.place(number, payload, go, flat=kind == "bag")
                 done += 1
                 self.log(f"{kind} -> box {number}: done in {time.time() - t0:.0f} s")
             except motion.Rejected as e:

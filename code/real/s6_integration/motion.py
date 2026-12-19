@@ -322,8 +322,6 @@ class Planner:
             back = max(back, (top_z + OVER_RIM - T[2, 3]) / -a[2])
         T_pre = T.copy()
         T_pre[:3, 3] = T[:3, 3] - a * back
-        T_up = T.copy()
-        T_up[2, 3] = max(T[2, 3] + 0.08, top_z + OVER_RIM + (payload[0] if payload else 0.0))
         segs = []
         if np.abs(np.asarray(q7_now) - self.carry).max() > 1e-3:
             segs.append(self.joints(q7_now, self.carry, waist_now, HAND_OPEN, name="to carry"))
@@ -335,22 +333,37 @@ class Planner:
         segs.append(down)
         q_at = down.q7[-1]
         segs.append(Segment("close", q_at[None], waist[None], HAND_CLOSED, pause=0.8))
-        up = self.line(q_at, T, T_up, waist, HAND_CLOSED, name="lift")   # the item is not counted until it is clear of the pile
-        segs.append(up)
-        segs.append(self.joints(up.q7[-1], self.carry, waist, HAND_CLOSED, payload, name="to carry (loaded)"))
-        return segs, waist
+        # Straight up until the item hangs clear of the pile if the arm reaches that high there, else as high as it reaches;
+        # the rest of the way up is the move to the carry posture, which stays over the basket.
+        full = top_z + OVER_RIM + (payload[0] if payload else 0.0)
+        last = None
+        for z in sorted({max(T[2, 3] + 0.08, full), max(T[2, 3] + 0.08, top_z + 0.15), max(T[2, 3] + 0.08, top_z + 0.10), T[2, 3] + 0.08}, reverse=True):
+            T_up = T.copy()
+            T_up[2, 3] = z
+            try:
+                up = self.line(q_at, T, T_up, waist, HAND_CLOSED, name="lift")   # the item is not counted until it is clear of the pile
+                back = self.joints(up.q7[-1], self.carry, waist, HAND_CLOSED, payload, name="to carry (loaded)")
+                return segs + [up, back], waist
+            except Rejected as e:
+                last = e
+        raise last
 
-    def place(self, box, waist_now, payload=None, drop=0.03):
-        """Segments from the carry posture to releasing over the box and back to carry, and the waist angles used."""
+    def place(self, box, waist_now, payload=None, drop=0.03, flat=False):
+        """Segments from the carry posture to releasing over the box and back to carry, and the waist angles used.
+
+        flat: what is held is flat and wider than the box is across (a chips bag). It hangs with its face across the
+        finger closing direction, so the fingers are turned to close along the label side of the box: the bag then
+        goes in along the long side of the opening. If the arm cannot turn that far, the roll is left free.
+        """
         why = []
         for lean in LEANS:
             try:
-                return self._place(box, np.asarray(waist_now, float), payload, drop, lean)
+                return self._place(box, np.asarray(waist_now, float), payload, drop, lean, flat)
             except Rejected as e:
                 why.append(f"lean {lean:.2f}: {e}")
         raise Rejected(" | ".join(why))
 
-    def _place(self, box, waist_now, payload, drop, lean):
+    def _place(self, box, waist_now, payload, drop, lean, flat=False):
         length = payload[0] if payload else 0.05
         waist = np.array([self.aim(box.center), lean])
         segs = [self.turn(self.carry, waist_now, waist, HAND_CLOSED, payload, name="turn to box")]
@@ -365,17 +378,22 @@ class Planner:
             for tilt in (0.0, 0.3, 0.6, 0.9, 1.2):      # straight down first, then leaning forward more and more
                 ax = np.array([np.sin(tilt) * np.cos(heading), np.sin(tilt) * np.sin(heading), -np.cos(tilt)])
                 reach = length * np.cos(tilt)           # how far the held item hangs below the tool
-                T_over = tool_pose([xy[0], xy[1], box.rim_z + OVER_RIM + reach], ax)
-                T_low = T_over.copy()
-                T_low[2, 3] = max(box.rim_z + drop + min(reach, 0.10), box.rim_z + 0.02)
-                try:
-                    q_over = self.solve(T_over, waist, self.carry, "over the box", free_roll=True)
-                    move = self.joints(self.carry, q_over, waist, HAND_CLOSED, payload, name="over the box")
-                    low = self.line(q_over, T_over, T_low, waist, HAND_CLOSED, payload, name="lower", free_roll=True)
-                    found = (q_over, move, low)
+                along = np.array([np.cos(box.yaw), np.sin(box.yaw), 0.0])
+                for closing in ([along, -along, None] if flat else [None]):
+                    T_over = tool_pose([xy[0], xy[1], box.rim_z + OVER_RIM + reach], ax, closing)
+                    T_low = T_over.copy()
+                    T_low[2, 3] = max(box.rim_z + drop + min(reach, 0.10), box.rim_z + 0.02)
+                    free = closing is None
+                    try:
+                        q_over = self.solve(T_over, waist, self.carry, "over the box", free_roll=free)
+                        move = self.joints(self.carry, q_over, waist, HAND_CLOSED, payload, name="over the box")
+                        low = self.line(q_over, T_over, T_low, waist, HAND_CLOSED, payload, name="lower", free_roll=free)
+                        found = (q_over, move, low)
+                        break
+                    except Rejected as e:
+                        last = e
+                if found:
                     break
-                except Rejected as e:
-                    last = e
             if found:
                 break
         if not found:

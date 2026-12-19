@@ -46,6 +46,7 @@ class Basket:
     size: np.ndarray                # inner opening [long, short] at the rim
     rim_z: float                    # height of the rim
     floor_z: float                  # height of the inside bottom
+    clear_z: float | None = None    # top of anything standing above the rim (open flaps of a carton); None: the rim
 
 
 @dataclass
