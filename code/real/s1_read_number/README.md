@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-`send_task.py` reads the display's order ("product → box number") and where the numbered boxes stand, and sends them to the conductor (`code/real/s6_integration/` on `main`, see its `TASK_API.md`) as `POST /task` and `POST /boxes`. It reads the head camera and the conductor's state only; it never commands the robot.
+`send_task.py` reads the display's order ("product → box number") and sends it to the conductor (`code/real/s6_integration/` on `main`, see its `TASK_API.md`) as `POST /task`. The conductor finds the boxes itself ("Scan boxes" on its page); with `--boxes` this program also sends where the numbered boxes stand as `POST /boxes`, which overwrites the conductor's own scan. It reads the head camera and the conductor's state only; it never commands the robot.
 
 The reading itself is the sort loop's perception in `../s6_integration/`: `perceive_vlm.read_order` for the display (needs the LLM), and `perceive_geometry.find_boxes`, `perceive_vlm.read_box_numbers` and `perceive_geometry.number_in_row` for the boxes.
 
@@ -12,6 +12,7 @@ The reading itself is the sort loop's perception in `../s6_integration/`: `perce
 export VLM_BASE_URL=https://<pod>-8000.proxy.runpod.net/v1 VLM_MODEL=Qwen/Qwen3-VL-8B-Instruct VLM_API_KEY=<key>
 python code/real/s1_read_number/send_task.py                 # conductor at 127.0.0.1:8070
 python code/real/s1_read_number/send_task.py --once --dry-run   # one round, print what would be sent
+python code/real/s1_read_number/send_task.py --boxes            # also the box map
 python code/real/s1_read_number/send_task.py --boxes-only       # only the box map
 python code/real/s1_read_number/send_task.py --display 0        # the display through USB camera 0
 ```
@@ -28,7 +29,7 @@ python code/real/s1_read_number/send_task.py --display 0        # the display th
 
 ## When it sends
 
-- **Boxes**: every numbered box in view, as the opening centre at the top of its flaps, pelvis frame. A box outside what the conductor accepts (x −0.1 to 0.9, y −0.8 to 0.8, z −0.6 to 0.9 m) is left out and named on the terminal, since one such box makes the conductor refuse the whole request.
+- **Boxes** (only with `--boxes` or `--boxes-only`): every numbered box in view, as the opening centre at the top of its flaps, pelvis frame. A box outside what the conductor accepts (x −0.1 to 0.9, y −0.8 to 0.8, z −0.6 to 0.9 m) is left out and named on the terminal, since one such box makes the conductor refuse the whole request.
 - **Task**: when the same order is read `--stable` times in a row, no task is running, and the order differs from the last one sent or the display showed something else in between.
 - **Only in Sim**: tasks are sent only while the conductor's page is in Sim, unless `--allow-real` is given. Switching the page to Real stays the operator's decision.
 - **Head frames**: the waist angles come from the conductor's `GET /api/state`. A frame taken while the waist moved more than 0.01 rad is not used.

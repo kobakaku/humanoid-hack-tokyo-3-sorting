@@ -3,11 +3,12 @@
     python send_task.py                       # on Thor: head camera, conductor at 127.0.0.1:8070, Sim only
     python send_task.py --url http://192.168.35.64:8070 --once --dry-run      # print what would be sent
     python send_task.py --frame f.npz --once --dry-run                        # a saved frame (rgb, depth, K, q)
+    python send_task.py --boxes               # also POST /boxes
     python send_task.py --boxes-only          # only POST /boxes
-    python send_task.py --display-only        # only POST /task
 
-Reads; never commands the robot. Each round:
-  boxes    find_boxes + read_box_numbers + number_in_row on one head frame (the same steps as sort_loop), then
+Reads; never commands the robot. The order is sent every round. The conductor finds the boxes itself (its page's
+"Scan boxes"); a POST /boxes overwrites what it found, so the box map is sent only when asked for. Each round:
+  boxes    (--boxes, --boxes-only) find_boxes + read_box_numbers + number_in_row on one head frame (the same steps as sort_loop), then
            POST /boxes with the opening centre of each numbered box at the height of its flaps, pelvis frame.
            Boxes outside the range the conductor accepts are left out and named on the terminal.
   display  read_order on the display picture (head camera, a USB camera, or a file); the same (product, number)
@@ -165,8 +166,8 @@ def main():
     ap.add_argument("--url", default="http://127.0.0.1:8070", help="the conductor's page")
     ap.add_argument("--display", default="head", help="where the display is seen: head, a USB camera index, or an image file")
     ap.add_argument("--frame", default=None, help="a saved head frame (npz with rgb, depth, K and q or T_base_cam) instead of the camera")
-    ap.add_argument("--boxes-only", action="store_true")
-    ap.add_argument("--display-only", action="store_true")
+    ap.add_argument("--boxes", action="store_true", help="also send the box map (overwrites the conductor's own scan)")
+    ap.add_argument("--boxes-only", action="store_true", help="send only the box map")
     ap.add_argument("--once", action="store_true", help="one round, then stop")
     ap.add_argument("--period", type=float, default=1.0, help="seconds between rounds")
     ap.add_argument("--boxes-every", type=float, default=10.0, help="seconds between box maps")
@@ -180,9 +181,9 @@ def main():
     last_boxes = 0.0
     while True:
         t0 = time.time()
-        need_head = not a.display_only or a.display == "head"
-        frame = frames.get() if need_head else None
-        if not a.display_only and frame is not None and (a.once or t0 - last_boxes >= a.boxes_every):
+        send_boxes = a.boxes or a.boxes_only
+        frame = frames.get() if send_boxes or a.display == "head" else None
+        if send_boxes and frame is not None and (a.once or t0 - last_boxes >= a.boxes_every):
             last_boxes = t0
             boxes = box_map(frame)
             body = {"frame": "pelvis", "boxes": boxes, "source": SOURCE}

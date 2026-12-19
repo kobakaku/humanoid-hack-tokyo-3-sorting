@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-`send_task.py` は、表示の注文（「商品 → 箱の番号」）と、番号の付いた箱の位置を読み、conductor（`main` の `code/real/s6_integration/`、`TASK_API.md`）に `POST /task` と `POST /boxes` で送ります。読むのは頭のカメラと conductor の状態だけで、ロボットには何も指令しません。
+`send_task.py` は、表示の注文（「商品 → 箱の番号」）を読み、conductor（`main` の `code/real/s6_integration/`、`TASK_API.md`）に `POST /task` で送ります。箱は conductor が自分で探します（ページの「Scan boxes」）。`--boxes` を付けると、番号の付いた箱の位置も `POST /boxes` で送ります。これは conductor が自分で読んだ値を上書きします。読むのは頭のカメラと conductor の状態だけで、ロボットには何も指令しません。
 
 読み取りには、`../s6_integration/` にある自動の仕組みの認識を使います。
 
@@ -15,6 +15,7 @@
 export VLM_BASE_URL=https://<pod>-8000.proxy.runpod.net/v1 VLM_MODEL=Qwen/Qwen3-VL-8B-Instruct VLM_API_KEY=<key>
 python code/real/s1_read_number/send_task.py                 # conductor は 127.0.0.1:8070
 python code/real/s1_read_number/send_task.py --once --dry-run   # 1 回だけ。送る中身を表示するだけ
+python code/real/s1_read_number/send_task.py --boxes            # 箱の地図も送る
 python code/real/s1_read_number/send_task.py --boxes-only       # 箱の地図だけ
 python code/real/s1_read_number/send_task.py --display 0        # 表示を USB カメラ 0 で見る
 ```
@@ -31,7 +32,7 @@ python code/real/s1_read_number/send_task.py --display 0        # 表示を USB 
 
 ## いつ送るか
 
-- **箱**: 見えている番号付きの箱ごとに、箱の口の中心をふたの上端の高さで、pelvis 座標で送ります。conductor が受け付ける範囲（x −0.1〜0.9、y −0.8〜0.8、z −0.6〜0.9 m）の外の箱は送らず、端末に名前を出します。範囲外の箱が 1 つでもあると、conductor は全部を断るためです。
+- **箱**（`--boxes` か `--boxes-only` のときだけ）: 見えている番号付きの箱ごとに、箱の口の中心をふたの上端の高さで、pelvis 座標で送ります。conductor が受け付ける範囲（x −0.1〜0.9、y −0.8〜0.8、z −0.6〜0.9 m）の外の箱は送らず、端末に名前を出します。範囲外の箱が 1 つでもあると、conductor は全部を断るためです。
 - **仕事**: 次の 3 つがそろったときに送ります。
   - 同じ注文を `--stable` 回続けて読んだ
   - 走っている仕事がない
