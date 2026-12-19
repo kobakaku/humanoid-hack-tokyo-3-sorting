@@ -68,7 +68,7 @@ python code/sim/reach.py --help
 python code/sim/reach.py
 ```
 
-This checks only right gripper base position within 1 cm using assumed robot poses. It does not validate gripper orientation, grasping or collision-free motion.
+This checks only left gripper base position within 1 cm using assumed robot poses. It does not validate gripper orientation, grasping or collision-free motion.
 
 ## Measurements still needed
 

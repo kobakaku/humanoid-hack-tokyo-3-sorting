@@ -23,6 +23,12 @@ flaps.add_argument(
 parser.set_defaults(upright=True)
 parser.add_argument("--view", action="store_true")
 parser.add_argument(
+    "--export-only",
+    action="store_true",
+    help="Write MJCF for the manipulation benchmark without stepping or rendering",
+)
+parser.add_argument("--output", type=Path, default=root / "results/venue")
+parser.add_argument(
     "--seed",
     type=int,
     default=4,
@@ -32,7 +38,7 @@ parser.add_argument(
     "--layout", choices=["venue", "practice", "line", "arc"], default="arc"
 )
 args = parser.parse_args()
-output = root / "results/venue"
+output = args.output
 output.mkdir(parents=True, exist_ok=True)
 scene = ET.Element("mujoco", model="Pickers tabletop")
 ET.SubElement(scene, "option", timestep="0.002", integrator="implicitfast")
@@ -213,6 +219,13 @@ for k, (kind, dx, dy, shape, size, mass, color) in enumerate(items):
         rgba=color + (" 0" if kind == "chips" else " 1"),
     )
     decorate(body, kind, products)
+mode = args.layout + "-" + ("upright" if args.upright else "standard")
+(output / (mode + ".xml")).write_text(ET.tostring(scene, encoding="unicode"))
+(output / (mode + ".json")).write_text(
+    json.dumps({"centers": centers, "rim_height_cm": h + bh})
+)
+if args.export_only:
+    raise SystemExit(0)
 model = mj.MjModel.from_xml_string(ET.tostring(scene, encoding="unicode"), assets=files)
 data = mj.MjData(model)
 mj.mj_forward(model, data)
@@ -224,11 +237,6 @@ inside = sum(
     for px, py, pz in data.xpos[1:]
 )
 print(f"{inside}/{len(items)} product centers over basket footprint; {bh} cm rim")
-mode = args.layout + "-" + ("upright" if args.upright else "standard")
-(output / (mode + ".xml")).write_text(ET.tostring(scene, encoding="unicode"))
-(output / (mode + ".json")).write_text(
-    json.dumps({"centers": centers, "rim_height_cm": h + bh})
-)
 if args.view:
     import time
 

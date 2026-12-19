@@ -1,14 +1,13 @@
-"""Offline right Dex1 base position check. No robot connection, collision or grasp checks."""
+"""Offline left Dex1 base position check. No robot connection, collision or grasp checks."""
 
 import argparse
-import hashlib
 import json
-import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import mujoco as mj
 import numpy as np
+from g1 import ARM, urdf
 from scipy.optimize import least_squares
 
 root = Path(__file__).resolve().parents[2]
@@ -25,22 +24,7 @@ parser.add_argument(
     "--clearance", type=float, default=15, help="Dex1 base above rim in cm"
 )
 a = parser.parse_args()
-path = root / "external/g1/g1.urdf"
-url = "https://raw.githubusercontent.com/unitreerobotics/unitree_ros/master/robots/g1_description/g1_29dof_mode_15_with_dex1_1.urdf"
-raw = (
-    path.read_bytes()
-    if path.exists()
-    else urllib.request.urlopen(url, timeout=20).read()
-)
-if (
-    hashlib.sha256(raw).hexdigest()
-    != "1a0a4f493d6686cd93952d8e67d6144d4c337929151c745e0440b8a28f08ed1a"
-):
-    raise ValueError("Upstream URDF changed. Verify before comparing results.")
-path.parent.mkdir(exist_ok=True, parents=True)
-if not path.exists():
-    path.write_bytes(raw)
-robot = ET.fromstring(raw)
+robot = urdf()
 for link in robot.findall("link"):
     for node in list(link):
         if node.tag in ("visual", "collision"):
@@ -50,19 +34,8 @@ for node in robot.findall("mujoco"):
 ET.SubElement(ET.SubElement(robot, "mujoco"), "compiler", fusestatic="false")
 m = mj.MjModel.from_xml_string(ET.tostring(robot, encoding="unicode"))
 d = mj.MjData(m)
-hand = m.body("right_dex1_base_link").id
-joints = [
-    m.joint("right_" + j + "_joint")
-    for j in (
-        "shoulder_pitch",
-        "shoulder_roll",
-        "shoulder_yaw",
-        "elbow",
-        "wrist_roll",
-        "wrist_pitch",
-        "wrist_yaw",
-    )
-]
+hand = m.body("left_dex1_base_link").id
+joints = [m.joint("left_" + j + "_joint") for j in ARM]
 q = [j.qposadr[0] for j in joints]
 v = [j.dofadr[0] for j in joints]
 lo, hi = np.array([j.range for j in joints]).T
@@ -104,7 +77,7 @@ def matches(target):
 
 
 print(
-    "Right Dex1 base position only, 1 cm tolerance. No collision, orientation or path checks."
+    "Left Dex1 base position only, 1 cm tolerance. No collision, orientation or path checks."
 )
 print(vars(a))
 for layout in ("venue", "practice", "line", "arc"):

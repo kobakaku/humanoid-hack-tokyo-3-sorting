@@ -12,6 +12,12 @@ __pycache__/
 !/code/sim/venue.py
 !/code/sim/products.py
 !/code/sim/reach.py
+!/code/sim/g1.py
+!/code/sim/benchmark.py
+!/code/sim/dream_sim.py
+!/code/sim/test_benchmark.py
+!/code/sim/requirements-dream.txt
+/MUJOCO_LOG.TXT
 !/code/sim/requirements.txt
 !/code/sim/config/
 !/code/sim/textures/
