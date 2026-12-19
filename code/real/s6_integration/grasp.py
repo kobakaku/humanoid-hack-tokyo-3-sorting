@@ -34,6 +34,7 @@ BOX_MATCH, BOX_GOES_ON = 0.70, 0.35            # a caramel box: this much of its
 BOX_SCORE = 0.55                               # fit minus what speaks against it: real boxes get 0.67 and more, flat bits of bags 0.5 and less
 BOX_TOL = 0.008                                # depth agreement on the box surface (the real camera is noisier than the simulated one) [m]
 NEAR = 110                                     # points used per place looked at
+TOWARDS_LEFT = 0.45                            # largest leftward component of the approach, seen from the waist towards the item
 MAX_HITS = 0.09                                # share of the gripper points that may be inside the pile (loose items give way)
 ON_SHAPE = 0.006                               # a point this close to the fitted surface belongs to it [m]
 MIN_ON = 250                                   # fewest seen points a fitted shape must explain
@@ -395,6 +396,12 @@ def take_out_caramels(frame, basket, items):
 
 # ---------- candidates: (middle of the pads, approach, closing, distance from the best place to hold it) ----------
 
+def _leftward(a, p):
+    """Component of the approach a that points to the left, in the frame that looks from the waist towards p."""
+    f = np.asarray(p[:2], float) / max(np.linalg.norm(p[:2]), 1e-6)
+    return float(-f[1] * a[0] + f[0] * a[1])
+
+
 def _rigid_candidates(kind, R, c):
     """Grips aligned with a fitted can or caramel box."""
     out = []
@@ -555,6 +562,8 @@ def find_grasps(frame, basket, items=None, kind=None, limit=40):
         for style, cands, inside, mine, covered, sure in jobs:
             # the left arm reaches from the robot's side: an approach that points back at the robot cannot be reached
             cands = [k for k in cands if k[1][:2] @ k[0][:2] / max(np.linalg.norm(k[0][:2]), 1e-6) > -TOWARDS_ROBOT]
+            # nor can it come from the right and point to the left (the left hand would have to reach across)
+            cands = [k for k in cands if _leftward(k[1], k[0]) < TOWARDS_LEFT]
             if not cands:
                 continue
             opening = OPENING if style != "squeeze" else 0.085
