@@ -420,7 +420,7 @@ def _rigid_candidates(kind, R, c):
         e1 /= np.linalg.norm(e1)
         e2 = np.cross(u, e1)
         closings = [np.cos(a) * e1 + np.sin(a) * e2 for a in np.linspace(0, np.pi, 12, endpoint=False)]
-        slides = [(u, s) for s in (-0.020, -0.010, 0.0, 0.010, 0.020)]   # the 64 mm pads stay on the 117 mm can
+        slides = [(u, s) for s in (-0.026, -0.013, 0.0, 0.013, 0.026)]   # as far as the 64 mm pads stay on the 117 mm can
     else:
         closings = [R[:, 1], R[:, 2]]
         slides = [(R[:, 0], s) for s in (-0.025, 0.0, 0.025)]
