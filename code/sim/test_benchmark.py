@@ -11,10 +11,12 @@ from unittest.mock import Mock, patch
 import mujoco as mj
 import numpy as np
 from benchmark import Episode, make_scene, orientation
-from chair import LABELS, yaw_preview
-from chair_pick import HOME, OPEN, Transfer, Trial, practice_scene
+from chair import HOME, LABELS, yaw_preview
+from chair_loop import Loop, read_screen, screen
+from chair_pick import MIN_TURN_GAP, OPEN, Transfer, Trial, practice_scene
 from dream_sim import decode, feed
 from pick_policy import Candidate, Rejected, can_candidates
+from PIL import Image
 
 
 class ChairLayout(unittest.TestCase):
@@ -152,6 +154,86 @@ class LoadedTransfer(unittest.TestCase):
         self.assertTrue(planner.m.body(trial.obj).name.startswith("can_"))
         self.assertLess(trial.drift, 0.01)
 
+    def test_continuous_handoff(self):
+        loop = Loop(self.planner)
+        image = Image.new("RGB", (640, 480))
+        # Substitute the four RGB-D estimates from the two-task demo, including
+        # the changed measurements after approaching each target.
+        carton = Candidate(
+            (147, 364),
+            np.array([0.36916426591102375, 0.589916578447539, 0.7355419869901318]),
+            np.array([0.9999999706643581, 0.0002422215575209758, 0]),
+        )
+        aligned = Candidate(
+            (147, 364),
+            np.array([0.36914973962687586, 0.5899161519130555, 0.7355425147251082]),
+            np.array([0.9999998763314291, 0.0004973299974548532, 0]),
+        )
+        can = Candidate(
+            (155, 374),
+            np.array([0.36976057818768365, 0.5899792158504926, 0.677295487226555]),
+            np.array(
+                [0.9999814964408665, -0.000002232591232274399, 0.00608331906946037]
+            ),
+            "can",
+            np.array(
+                [-0.006083319479143258, -0.0003669953434214393, 0.9999814290968269]
+            ),
+        )
+        corrected = Candidate(
+            (154, 374),
+            np.array([0.36993096558920135, 0.5899526020224906, 0.6772957213519628]),
+            np.array(
+                [0.9999836301577951, -0.00000342551173590655, 0.005721835780914387]
+            ),
+            "can",
+            np.array(
+                [-0.0057218368062959294, -0.0005986636419009397, 0.9999834509557676]
+            ),
+        )
+        scans = [(image, [obj]) for obj in (carton, aligned, can, corrected)]
+        with patch("chair_loop.detect", side_effect=scans):
+            loop.task(1, screen(3))
+            first = loop.obj
+            elapsed = loop.d.time
+            loop.task(2, screen(5))
+        self.assertGreater(loop.d.time, elapsed)
+        self.assertEqual(loop.scans, 4)
+        self.assertNotEqual(first, loop.obj)
+        self.assertEqual(loop.delivered, {first: 2, loop.obj: 6})
+        self.assertEqual(len(loop.timeline), len(loop.frames))
+        self.assertEqual(loop.labels[-1], "Ready / read next task")
+        loop.check_joints(self.planner.start)
+        np.testing.assert_allclose(self.planner.start[1:], HOME, atol=0.001)
+        self.assertGreaterEqual(loop.turn_gap, MIN_TURN_GAP)
+        returning = [
+            q[self.planner.q[1:]]
+            for q, phase in zip(loop.frames, loop.labels, strict=True)
+            if phase in ("Yaw back to basket", "Ready / read next task")
+        ]
+        self.assertTrue(returning)
+        self.assertLess(np.max(np.abs(np.asarray(returning) - HOME)), 0.01)
+
+    def test_empty_close_retries_without_turning(self):
+        loop = Loop(self.planner)
+        with (
+            patch(
+                "chair_loop.detect",
+                return_value=(Image.new("RGB", (640, 480)), [self.choice]),
+            ),
+            patch("chair_pick.CLOSED", OPEN),
+            self.assertRaisesRegex(Rejected, "retries exhausted"),
+        ):
+            loop.task(1, screen(3), attempts=2)
+        self.assertEqual(loop.scans, 4)
+        self.assertFalse(loop.delivered)
+        self.assertNotIn("Turn to boxes", loop.labels)
+        self.assertNotIn("Release", loop.labels)
+        self.assertEqual(loop.labels[-1], "Retry / refresh perception")
+        loop.check_joints(self.planner.start)
+        with self.assertRaises(Rejected):
+            read_screen(screen(6))
+
     def test_no_contact_blocks_home_and_turn(self):
         trial = Trial(self.planner)
         with (
@@ -163,11 +245,24 @@ class LoadedTransfer(unittest.TestCase):
         self.assertNotIn("Turn to boxes", trial.labels)
         self.assertNotIn("Release", trial.labels)
 
+    def test_low_payload_blocks_waist_turn(self):
+        trial = Trial(self.planner)
+        # A taller obstacle leaves the TCP clear but the carton below the required gap.
+        trial.rim += 0.10
+        with self.assertRaisesRegex(Rejected, "highest box rim"):
+            trial.run(5, self.choice)
+        self.assertGreater(trial.d.site("left_tcp").xpos[2] - trial.rim, MIN_TURN_GAP)
+        self.assertLess(trial.turn_gap, MIN_TURN_GAP)
+        self.assertEqual(trial.labels[-1], "Home")
+        self.assertNotIn("Turn to boxes", trial.labels)
+        self.assertNotIn("Release", trial.labels)
+
     def test_hold_home_turn_release(self):
         trial = Trial(self.planner)
         trial.run(5, self.choice)
         self.assertEqual(trial.labels[-1], "Placement verified")
         self.assertLess(trial.drift, 0.01)
+        self.assertGreaterEqual(trial.turn_gap, MIN_TURN_GAP)
         phases = [
             "Test lift",
             "Home",

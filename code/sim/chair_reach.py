@@ -255,7 +255,7 @@ class Reach:
         ), f"yaw {np.degrees(path[0, 0]):.0f} deg, error {err * 1000:.2f} mm"
 
 
-def replay(m, frames, phases=None, policy="Empty hand"):
+def replay(m, frames, phases=None, policy="Empty hand", timeline=None):
     from mujoco import viewer
 
     keys = SimpleQueue()
@@ -270,6 +270,7 @@ def replay(m, frames, phases=None, policy="Empty hand"):
         window.cam.distance, window.cam.azimuth, window.cam.elevation = 1.9, 127, -42
         window.opt.geomgroup[3] = 1
         last = time.monotonic()
+        last_card = None
         while window.is_running():
             now = time.monotonic()
             if not paused:
@@ -277,7 +278,7 @@ def replay(m, frames, phases=None, policy="Empty hand"):
             last = now
             while not keys.empty():
                 key = keys.get()
-                if key - ord("0") in frames:
+                if not timeline and key - ord("0") in frames:
                     box, t, paused = key - ord("0"), 0, False
                 elif key == ord(" "):
                     paused = not paused
@@ -289,19 +290,27 @@ def replay(m, frames, phases=None, policy="Empty hand"):
                 box, t = boxes[(boxes.index(box) + 1) % len(boxes)], 0
             index = min(len(frames[box]) - 1, round(t * 50))
             phase = f"\n{phases[box][index]}" if phases else ""
+            slot, controls = box, "1-6 slot   E endpoint"
+            if timeline:
+                slot, card = timeline[index]
+                controls = "E endpoint"
+                if card is not last_card:
+                    h, w = card.shape[:2]
+                    window.set_images((mj.MjrRect(12, 12, w, h), card))
+                    last_card = card
             with window.lock():
                 d.qpos[:] = frames[box][index]
                 mj.mj_forward(m, d)
                 m.geom_rgba[:] = colors
                 for tail in ("floor", "side1", "side-1", "end1", "end-1"):
-                    m.geom(f"bin_{box - 1}_{tail}").rgba[:] = [0.065, 0.64, 0.39, 1]
+                    m.geom(f"bin_{slot - 1}_{tail}").rgba[:] = [0.065, 0.64, 0.39, 1]
                 for name in ("pad1", "pad2", "left_dex1_base_link"):
                     m.geom_rgba[m.geom_bodyid == m.body(name).id] = [0.14, 0.42, 1, 1]
             window.set_texts(
                 (
                     int(mj.mjtFont.mjFONT_SHADOW),
                     None,
-                    f"{policy} | {destination(box)} | 2x replay{phase}\n1-6 slot   E endpoint   R restart   Space pause",
+                    f"{policy} | {destination(slot)} | 2x replay{phase}\n{controls}   R restart   Space pause",
                     None,
                 )
             )

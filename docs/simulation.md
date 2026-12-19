@@ -11,6 +11,25 @@ python -m pip install -r code/sim/requirements.txt
 python code/sim/test_benchmark.py
 ```
 
+## Continuous two-task replay
+
+```sh
+mjpython code/sim/chair_loop.py --tasks 3 5 --view
+HF_HUB_OFFLINE=1 mjpython code/sim/chair_loop.py --tasks 3 5 --vlm "$MODEL" --view
+```
+
+The first command uses geometry. The second uses the optional local MLX setup below for selection and a second look above each target. The simulated number display uses template matching, not a feed from the competition screen. The lower-left preview marks the product, the green box is the destination, and the current phase appears at top left. The viewer replays one computed run at 2×. **Space** pauses and **R** restarts playback. The replay repeats after the last task, not between picks.
+
+The default 20-product fixture exposes a carton over a can. After the carton goes to box 3, the arm retracts, the waist turns back, and a new head image shows the newly exposed can for box 5. Both tasks use the same physics state. Each placement rechecks earlier deliveries. `--mixed` uses the loose pile instead; a second reachable target is not guaranteed. The loop retries recoverable misses up to three total attempts per task. Unstable contact, slip or a collision stops the run. Placement uses precomputed per-product, per-slot targets with a shared carrying pose. No VLM runs after grasp verification until the next pick.
+
+## One raised home pose for inspection and transfer
+
+The `inspect` keyframe uses the same seven left-arm targets as loaded home and the empty return. The left arm reaches forward with a slight elbow bend and the gripper angled down. The right arm stays parked. In the centered model, at zero yaw, the grip center is about 42 cm forward and 15 cm left of the pelvis, 118 cm above the floor. This puts the hand slightly above shoulder height, not overhead. The [joint targets](../code/sim/chair.py) are simulation settings, not commands for the real G1.
+
+After a verified lift, the arm retracts to home and settles before the waist turns. The simulator requires **at least 10 cm from the bottom of the tilted product to the highest box rim** before and throughout loaded yaw, including the settling interval. `min turn gap` reports the smallest vertical separation, not the distance from the wrist or a general collision margin. A violation stops the run. The arm can descend for placement only after yaw settles.
+
+After release and placement verification, the continuous loop retracts to the same arm pose before turning back. The next image is taken there, without a trip down to the hip. A recoverable empty close also returns to this pose before retrying. An arm-down carry would put the product below the rims, while a straight overhead carry would invert the gripper and require overhead clearance the scene does not model.
+
 ## Pick, verify, turn and place
 
 ```sh

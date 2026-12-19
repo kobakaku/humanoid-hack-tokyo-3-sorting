@@ -7,8 +7,12 @@ from pathlib import Path
 
 import mujoco as mj
 import numpy as np
-from g1 import add_robot, vec
+from g1 import ARM, add_robot, vec
 from products import visual
+
+# Forward, elbow bent, gripper angled down. URDF left-arm order in radians.
+# Inspection, loaded rotation and the empty return all use the same arm targets.
+HOME = np.array([-2.3325, 0.372, -0.6451, 1.5732, 0.6724, 1.1814, -1.5133])
 
 # Slots are one-based, left to right, near row first. A blank face is not a known ID.
 LABELS = json.loads(
@@ -230,7 +234,7 @@ def robot(scene, layout, files):
     q, ctrl = m.qpos0.copy(), np.zeros(m.nu)
     for name, value in {
         "waist_yaw": np.radians(layout["basket_yaw_deg"]),
-        "left_elbow": 1.4,
+        **{f"left_{key}": angle for key, angle in zip(ARM, HOME, strict=True)},
         "left_dex1_finger_joint_1": 0.0245,
         "left_dex1_finger_joint_2": 0.0245,
     }.items():

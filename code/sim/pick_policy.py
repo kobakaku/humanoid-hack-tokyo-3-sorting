@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 import mujoco as mj
@@ -124,14 +125,21 @@ def annotate(image, options):
     return marked
 
 
-def mlx_choice(model_path, image_path, names):
-    """Optional local Apple Silicon inference. Only the annotated RGB goes to the VLM."""
+@lru_cache(maxsize=1)
+def load_model(model_path):
     if not model_path.is_dir():
         raise Rejected("Expected a local MLX vision model directory")
-    from mlx_vlm import generate, load
+    from mlx_vlm import load
+
+    return load(str(model_path.resolve()))
+
+
+def mlx_choice(model_path, image_path, names):
+    """Optional local Apple Silicon inference. Only the annotated RGB goes to the VLM."""
+    from mlx_vlm import generate
     from mlx_vlm.prompt_utils import apply_chat_template
 
-    model, processor = load(str(model_path.resolve()))
+    model, processor = load_model(model_path)
     prompt = (
         "Which label marks the accessible product farthest from the large brown box? Output only "
         + " or ".join(names)
@@ -151,7 +159,7 @@ def mlx_choice(model_path, image_path, names):
     ).text.strip()
 
 
-def select(m, d, output: Path, model_path=None, *, mixed=False):
+def detect(m, d, mixed):
     image, xyz = observe(m, d)
     floor = m.geom("basket_floor")
     wall = m.geom("basket_side1")
@@ -160,6 +168,11 @@ def select(m, d, output: Path, model_path=None, *, mixed=False):
     if mixed:
         found.extend(can_candidates(image, xyz, *region))
         found.sort(key=lambda c: -c.center[2])
+    return image, found
+
+
+def select(m, d, output: Path, model_path=None, *, mixed=False):
+    image, found = detect(m, d, mixed)
     options = {chr(65 + i): c for i, c in enumerate(found)}
     output.mkdir(parents=True, exist_ok=True)
     path = output / "choices.png"
