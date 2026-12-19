@@ -1,0 +1,153 @@
+"""Offline scoring and Dream adapter tests. The first run fetches the pinned G1 URDF."""
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from argparse import Namespace
+from pathlib import Path
+from unittest.mock import Mock
+
+import mujoco as mj
+import numpy as np
+from benchmark import Episode, make_scene, orientation
+from chair import yaw_preview
+from dream_sim import decode, feed
+
+
+class ChairLayout(unittest.TestCase):
+    def scene(self, layout, name, *options):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).with_name("venue.py")),
+                    "--layout",
+                    layout,
+                    *options,
+                    "--export-only",
+                    "--output",
+                    tmp,
+                ],
+                check=True,
+            )
+            return mj.MjModel.from_xml_path(str(Path(tmp) / f"{name}.xml"))
+
+    def test_centered_boxes(self):
+        m = self.scene("chair-boxes", "chair-boxes-centered-upright", "--centered")
+        table, seat = m.geom("table"), m.geom("chair_seat")
+        self.assertAlmostEqual(table.pos[0], m.body("pelvis").pos[0])
+        self.assertGreater(seat.pos[1] - seat.size[1], table.pos[1] + table.size[1])
+        floors = [m.geom(f"bin_{i}_floor") for i in range(6)]
+        for i, floor in enumerate(floors):
+            self.assertAlmostEqual(
+                floor.pos[2] - floor.size[2], table.pos[2] + table.size[2]
+            )
+            self.assertTrue(
+                (
+                    abs(floor.pos[:2] - table.pos[:2]) + floor.size[:2]
+                    <= table.size[:2]
+                ).all()
+            )
+            self.assertEqual(m.geom(f"tag_{i + 1}_paper").contype[0], 0)
+        for row in (floors[:3], floors[3:]):
+            self.assertGreater(row[0].pos[0], row[1].pos[0])
+            self.assertGreater(row[1].pos[0], row[2].pos[0])
+        self.assertGreater(floors[0].pos[1], floors[3].pos[1])
+
+    def test_left_basket_and_empty_turn(self):
+        m = self.scene("chair", "chair")
+        d = mj.MjData(m)
+        mj.mj_resetDataKeyframe(m, d, m.key("inspect").id)
+        mj.mj_forward(m, d)
+        self.assertTrue(all(c.dist >= -1e-6 for c in d.contact))
+        seat, basket, table = (
+            m.geom(name) for name in ("chair_seat", "basket_floor", "table")
+        )
+        self.assertAlmostEqual(
+            seat.pos[2] + seat.size[2], basket.pos[2] - basket.size[2]
+        )
+        self.assertGreater(basket.pos[0], d.body("pelvis").xpos[0])
+        self.assertGreater(basket.pos[0] - basket.size[0], table.pos[0] + table.size[0])
+        self.assertFalse(any(m.geom(i).name.startswith("bin_") for i in range(m.ngeom)))
+        products = m.jnt_bodyid[m.jnt_type == mj.mjtJoint.mjJNT_FREE]
+        self.assertEqual(len(products), 20)
+        mj.mj_step(m, d, nstep=2500)
+        yaw = d.actuator("waist_yaw").ctrl
+        robot = m.body_rootid[m.geom_bodyid] == m.body("pelvis").id
+        for goal in (0, yaw[0]):
+            for value in yaw_preview(yaw[0], goal, m.opt.timestep):
+                yaw[0] = value
+                mj.mj_step(m, d)
+                self.assertFalse(robot[d.contact.geom].any())
+            mj.mj_step(m, d, nstep=250)
+            self.assertAlmostEqual(d.joint("waist_yaw").qpos[0], goal, places=3)
+            self.assertTrue(
+                (abs(d.xpos[products, :2] - basket.pos[:2]) < basket.size[:2]).all()
+            )
+            self.assertTrue((d.xpos[products, 2] > basket.pos[2]).all())
+            self.assertFalse(d.warning.number.any())
+
+
+class Sorting(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        args = Namespace(layout="arc", seed=4, center=89, gap=15, height=80, pitch=15)
+        with tempfile.TemporaryDirectory() as tmp:
+            cls.model = make_scene(args, Path(tmp))
+
+    def test_scoring(self):
+        ep = Episode(self.model)
+        self.assertFalse(ep.result("any", 2)["success"])
+        # Construct the end of a synthetic trial to exercise the judge, not a grasp policy.
+        i = next(i for i, name in ep.products.items() if name.startswith("can_"))
+        start = self.model.body(i).jntadr[0]
+        ep.d.qpos[self.model.jnt_qposadr[start] : self.model.jnt_qposadr[start] + 3] = (
+            ep.bins[1].pos + [0, 0, 0.08]
+        )
+        ep.d.qvel[:] = 0
+        mj.mj_forward(self.model, ep.d)
+        self.assertFalse(ep.result("can", 2)["success"])
+        ep.lifted.add(i)
+        self.assertTrue(ep.result("can", 2)["success"])
+        self.assertTrue(ep.result("any", 2)["success"])
+        self.assertFalse(ep.result("chips", 2)["success"])
+        self.assertFalse(ep.result("can", 1)["success"])
+        ep.held.add(i)
+        self.assertFalse(ep.result("can", 2)["success"])
+        ep.held.clear()
+        ep.collisions.add("basket_end1")
+        self.assertFalse(ep.result("can", 2)["success"])
+
+    def test_left_only(self):
+        ep = Episode(self.model)
+        client = Mock()
+        self.assertTrue(
+            all(
+                self.model.actuator(i).name.startswith("left_")
+                for i in range(self.model.nu)
+            )
+        )
+        feed(client, ep, np.zeros((480, 640, 3), dtype=np.uint8), "pick one can", 0.0)
+        frames, state = client.set_observation.call_args.args
+        self.assertEqual(frames["video.wrist_l"], frames["video.wrist_r"])
+        pos, rot = ep.pose()
+        rot6 = state["state.left_eef_rot6"]
+        np.testing.assert_allclose(orientation(rot6), rot, atol=1e-7)
+        answer = {
+            "per_key": {
+                "action.left_eef_xyz": np.tile(pos, (48, 1)),
+                "action.left_eef_rot6": np.tile(rot6, (48, 1)),
+                "action.left_grip": np.ones(48),
+            }
+        }
+        xyz, rotation, grip = decode(answer)
+        ep.move6(xyz[0], rotation[0], grip[0])
+        np.testing.assert_allclose(ep.pose()[0], pos, atol=1e-5)
+        answer["per_key"]["action.left_grip"][0] = np.nan
+        with self.assertRaises(ValueError):
+            decode(answer)
+
+
+if __name__ == "__main__":
+    unittest.main()

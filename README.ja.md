@@ -9,7 +9,7 @@
 [![Robot](https://img.shields.io/badge/Robot-Unitree%20G1%20%2B%20Dex1--1-2da44e)](docs/steps/0a-connect.ja.md)
 [![Compute](https://img.shields.io/badge/Compute-Jetson%20Thor-76b900)](docs/README.ja.md)
 
-[English](README.md) · [ドキュメント](docs/README.ja.md) · [担当](docs/team.ja.md)
+[English](README.md) · [ドキュメント](docs/README.ja.md) · [MuJoCo シミュレーションを実行](docs/simulation.ja.md) · [担当](docs/team.ja.md)
 
 <img src="docs/images/grasp_pair.png" width="720" alt="sim で掴む">
 
@@ -41,6 +41,7 @@
 ## 🗂️ 構成
 
 ```
+code/sim/    オフラインの MuJoCo シーンと左手の到達確認
 code/real/   G1 で動かす本番のコード。段ごとに 1 つのフォルダ
   s0a_connect/  s0b_teleop/  s0c_calibration/
   s1_read_number/  s2a_find_items/  s2b_find_boxes/
