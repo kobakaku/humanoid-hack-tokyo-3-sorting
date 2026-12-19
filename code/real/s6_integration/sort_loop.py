@@ -36,7 +36,7 @@ MOVES = 3                 # other items moved aside for one order
 SURE = 0.8                # an item's kind is trusted from this score on
 MAX_TILT = 5.0            # the floor may look this tilted before the camera pose is distrusted [deg] (on the gantry the pelvis hangs 2 to 3 deg off level)
 HAND_MISMATCH = 0.04      # the arm may be seen this far from where the joint angles put it [m]
-BASKET_DIST = 0.38        # the robot stands with the basket centre this far ahead of the waist [m] (the chair under it must stay clear of the legs)
+BASKET_DIST = 0.42        # the robot stands with the basket centre this far ahead of the waist [m]: nearer, the near rim leaves the picture and the basket is measured too far away
 BOX_DIST = 0.46           # ... and a box centre this far [m]
 NEAR_ENOUGH = 0.04        # no walking for less than this [m]
 WAIST_COVERS = 1.3        # the feet turn only for what is further to the side than this [rad]
@@ -490,6 +490,16 @@ class Sorter:
             self.log(f"  box {number} not seen yet: expected at {np.round(box.center, 3)} from the order of the row")
         return box
 
+    def _check_spacing(self, number):
+        """Refuse a map in which the wanted box stands closer to another box than boxes can stand: a label was read
+        wrongly, or one box was measured as two."""
+        box = next(b for b in self.scene.boxes if b.number == number)
+        for other in self.scene.boxes:
+            gap = np.linalg.norm(other.center - box.center)
+            if other is not box and gap < 0.7 * min(min(box.size), min(other.size)):
+                raise motion.Rejected(f"box {number} and box {other.number} are measured {gap * 100:.0f} cm apart: closer than two boxes can stand")
+        return box
+
     def _measure_box(self, number, payload, go):
         """Look at the boxes again from here and put the whole map of boxes where they are seen now.
 
@@ -500,7 +510,7 @@ class Sorter:
         """
         box = self._known_box(number)
         if not go:
-            return box
+            return self._check_spacing(number)
         deep = np.array([-np.sin(box.yaw), np.cos(box.yaw)])
         along = np.array([deep[1], -deep[0]])
         front = min(b.center @ deep for b in self.scene.boxes)
@@ -523,15 +533,21 @@ class Sorter:
                 self.walked = False
                 self._table_lip(frame)
                 self._replan()
-                return next(b for b in self.scene.boxes if b.number == number)
+                return self._check_spacing(number)
         if self.walked:
             raise motion.Rejected(f"no box number can be read after the walk: not letting go over box {number} without a measurement")
         self.log(f"  box {number} is not seen from here: using where it was")
-        return box
+        return self._check_spacing(number)
 
     def _fit_map(self, seen, number):
         """Move the map of boxes so that it fits the boxes seen now (all with numbers), and take over the seen ones.
         False if none of them is in the map or they do not fit it."""
+        for i, a in enumerate(seen):
+            for b in seen[i + 1:]:
+                gap = np.linalg.norm(a.center - b.center)
+                if a.number == b.number or gap < 0.7 * min(min(a.size), min(b.size)):
+                    self.log(f"  boxes {a.number} and {b.number} are seen {gap * 100:.0f} cm apart: not trusted, looking again")
+                    return False
         known = {b.number: b for b in self.scene.boxes if b.number is not None}
         pairs = [(known[b.number], b) for b in seen if b.number in known and b.number not in self.guessed]
         if not pairs:

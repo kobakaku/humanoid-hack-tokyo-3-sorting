@@ -785,6 +785,10 @@ class SimG1(Robot):
     def q(self):
         return self.io.q
 
+    def now(self):
+        """The clock of the run: simulated seconds, which pass at another rate than real ones."""
+        return float(self.io.d.time)
+
     def command(self, q7, waist, hand):
         self.io.command(q7, waist[0], hand, waist_pitch=waist[1])
 
