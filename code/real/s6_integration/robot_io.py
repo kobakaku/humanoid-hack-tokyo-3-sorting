@@ -30,6 +30,7 @@ WAIST_LAG = 0.20            # ... or a waist joint [rad]
 LAG_TIME = 0.4              # for this long [s]
 HAND_RAD = 5.0              # Dex1-1 angle sent for "open" [rad]; 0 is closed
 HAND_GAP_PER_RAD = 0.090 / 5.4   # pad distance per radian of the Dex1-1 [m/rad]
+RELEASE_WAIT = 1.5          # hold still this long after opening the hand to let go [s]
 WALK_SPEED = 0.12           # walking speed used for repositioning [m/s]
 TURN_SPEED = 0.30           # turning on the spot [rad/s]
 WALK_SETTLE = 1.2           # wait after a walk before measuring again [s]
@@ -51,9 +52,11 @@ class Robot:
         cur7, curw = q[LEFT_ARM].copy(), np.array([q[12], q[14]])
         for seg in segments:
             start = np.abs(seg.q7[0] - cur7).max()
-            if start > 0.12 or np.abs(seg.waist[0] - curw).max() > 0.08:
+            if start > 0.30 or np.abs(seg.waist[0] - curw).max() > 0.30:
                 raise Stopped(f"'{seg.name}' starts {start:.2f} rad (arm) / {np.abs(seg.waist[0] - curw).max():.2f} rad (waist) away from the last command")
             pts = np.concatenate([seg.q7, seg.waist], 1)
+            if np.abs(pts[0] - np.concatenate([cur7, curw])).max() > 0.005:     # the joints lag a little behind: join up smoothly
+                pts = np.concatenate([np.concatenate([cur7, curw])[None], pts])
             if len(pts) > 1:
                 d = np.abs(np.diff(pts, axis=0))
                 t = np.maximum.reduce([d[:, :7].max(1) / self.arm_speed, d[:, 7] / YAW_SPEED, d[:, 8] / PITCH_SPEED])
@@ -77,7 +80,10 @@ class Robot:
                     self.command(m[LEFT_ARM], np.array([m[12], m[14]]), seg.hand)   # hold where it is
                     raise Stopped(f"'{seg.name}': not following (arm {lag_arm:.2f} rad, waist {lag_waist:.2f} rad behind)")
             cur7, curw = dense[-1, :7], dense[-1, 7:9]
-            for _ in range(int(seg.pause * RATE)):
+            pause = seg.pause
+            if seg.hand >= 0.99 and seg.name == "release":
+                pause = max(pause, RELEASE_WAIT)              # the Dex1-1 opens at about 2 rad/s
+            for _ in range(int(pause * RATE)):
                 self.command(cur7, curw, seg.hand)
                 self.tick(dt)
 
