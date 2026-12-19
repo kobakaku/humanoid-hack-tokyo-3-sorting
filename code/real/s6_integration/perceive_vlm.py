@@ -28,6 +28,7 @@ BASE_URL = os.environ.get("VLM_BASE_URL", "").rstrip("/")
 MODEL = os.environ.get("VLM_MODEL", "")
 TIMEOUT_S = float(os.environ.get("VLM_TIMEOUT", "6"))
 NUMBERS = (1, 2, 3, 4, 5, 6)
+BOX_GRID = 1000.0          # Qwen3-VL gives box corners on a 0..1000 grid; set to 0 for a model that answers in pixels
 
 # Names the display may use for each product (Japanese and English), for the prompt and for matching the answer.
 PRODUCT_NAMES = {
@@ -312,6 +313,37 @@ def _kind_by_look(rgb, item):
     if length and length < 0.11:
         return "caramel", 0.4
     return "bag", 0.6 if length > 0.13 else 0.4
+
+
+def locate_items(rgb, max_items=24):
+    """[(kind, (u0, v0, u1, v1))] for each product the model sees in the picture, boxes in pixels of `rgb`;
+    [] without the LLM. The boxes are rough: they say which patches of the picture belong to one product,
+    not where its edges are."""
+    h, w = rgb.shape[:2]
+    a = ask([rgb], "The picture is from a robot's head camera looking down into a shopping basket. "
+                   f"Find every product you can see in the basket, also the partly covered ones. Products: {PRODUCT_LOOKS}. "
+                   'Give {"items": [{"bbox_2d": [x1, y1, x2, y2], "label": "can" | "bag" | "caramel"}, ...]} '
+                   "with one entry per product.", max_tokens=1500)
+    found = a.get("items") if a else None
+    if not isinstance(found, list):
+        return []
+    out = []
+    for it in found[:max_items]:
+        kind, box = _kind(it.get("label")) if isinstance(it, dict) else None, it.get("bbox_2d") if isinstance(it, dict) else None
+        if kind is None or not isinstance(box, list) or len(box) != 4:
+            continue
+        try:
+            x0, y0, x1, y1 = (float(v) for v in box)
+        except (TypeError, ValueError):
+            continue
+        # the model answers on a 0..1000 grid over the picture, whatever its size
+        u0, u1 = sorted((x0 * w / BOX_GRID, x1 * w / BOX_GRID))
+        v0, v1 = sorted((y0 * h / BOX_GRID, y1 * h / BOX_GRID))
+        u0, v0, u1, v1 = max(0.0, u0), max(0.0, v0), min(w - 1.0, u1), min(h - 1.0, v1)
+        if u1 - u0 < 8 or v1 - v0 < 8 or (u1 - u0) * (v1 - v0) > 0.5 * w * h:
+            continue
+        out.append((kind, (round(u0), round(v0), round(u1), round(v1))))
+    return out
 
 
 def classify_items(rgb, items, batch=12):

@@ -30,6 +30,7 @@ EMPTY_GAP = 0.004         # fingers closed tighter than this hold nothing [m]
 PILE_DROP = 0.012         # ... unless the pile under the grasp went down by this much [m]
 TRIES = 4                 # grasps tried for one order
 SURE = 0.8                # an item's kind is trusted from this score on
+MAX_TILT = 2.5            # the floor may look this tilted before the camera pose is distrusted [deg]
 START_POSE = np.array([-1.35, 0.57, -0.55, 1.0, 0.57, 0.19, -1.51])   # arm forward and up (the replay starts here)
 
 
@@ -101,7 +102,8 @@ class Sorter:
         """Face the basket and measure it and the pile. Returns (frame, items)."""
         self.face(self.basket_yaw, go, name="turn to basket")
         frame = self.robot.frame()
-        basket = geometry.find_basket(frame)
+        self._stance(frame)
+        basket = geometry.find_basket(frame, previous=self.scene.basket)
         if basket is None:
             raise motion.Rejected("the basket is not in view")
         self.scene.basket = basket
@@ -157,10 +159,42 @@ class Sorter:
         h0, h1 = height(before), height(after)
         return h0 is not None and h1 is not None and h0 - h1 > PILE_DROP
 
-    def place(self, number, payload, go):
+    def _stance(self, frame):
+        """Where the robot stands, from the floor seen in this frame: pelvis height and how level the camera model is."""
+        floor = geometry.find_floor(frame)
+        if floor.count:
+            self.log(f"  floor: pelvis {floor.z:.3f} m above it, tilt {np.degrees(floor.tilt):.1f} deg")
+            if np.degrees(floor.tilt) > MAX_TILT:
+                raise motion.Rejected(f"the floor looks tilted by {np.degrees(floor.tilt):.1f} deg: the camera pose is not what the joint angles say")
+        return floor
+
+    def _measure_box(self, number, payload, go):
+        """Turn to the box and measure it again from there, so the place is planned on what is seen now."""
         box = next((b for b in self.scene.boxes if b.number == number), None)
         if box is None:
             raise motion.Rejected(f"box {number} has not been seen")
+        aim = np.array([self.planner.aim(box.center), 0.0])
+        if np.abs(aim - self.waist).max() > 1e-3:
+            self._play([self.planner.turn(self.q7, self.waist, aim, motion.HAND_CLOSED, payload, name="turn to box")], go)
+        if not go:
+            return box
+        self.robot.hold(0.4, self.q7, self.waist, motion.HAND_CLOSED)
+        frame = self.robot.frame()
+        seen = geometry.find_boxes(frame)
+        for b, n in zip(seen, vlm.read_box_numbers(frame, seen)):
+            b.number = n
+        new = next((b for b in seen if b.number == number), None) or next((b for b in seen if np.linalg.norm(b.center - box.center) < BOX_MERGE), None)
+        if new is None:
+            self.log(f"  box {number} is not seen from here: using where it was")
+            return box
+        new.number = number
+        self.log(f"  box {number} measured again: moved {np.linalg.norm(new.center - box.center) * 1000:.0f} mm, top {new.rim_z + PELVIS_Z:.3f} m above the floor")
+        self.scene.boxes[self.scene.boxes.index(box)] = new
+        self._replan()
+        return new
+
+    def place(self, number, payload, go):
+        box = self._measure_box(number, payload, go)
         segs, _ = self.planner.place(box, self.waist, payload)
         if go:
             gap = self.robot.hand_gap()
