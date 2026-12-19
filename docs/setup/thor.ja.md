@@ -46,6 +46,7 @@ source .venv/bin/activate
 | [4. 把持の確認・ハンド](../steps/4-check.ja.md) | [Dex1-1 のハンドのサーバー](#5-dex1-1-のハンド) | |
 | [0-B. テレオペ](../steps/0b-teleop.ja.md#thor-で動かす) | [xr_teleoperate](https://github.com/unitreerobotics/xr_teleoperate)（`.conda-teleop`、Python 3.10） | `7e5026e` |
 | [3-B. VLA](../steps/3b-vla.ja.md#thor-で動かすunitree_il_lerobotlerobot-041) | [unitree_IL_lerobot](https://github.com/unitreerobotics/unitree_IL_lerobot)（`.conda-lerobot`、Python 3.10、LeRobot 0.4.1） | `41c2805` |
+| [3-B. GR00T N1.6](../steps/3b-vla.ja.md#gr00t-n16isaac-gr00t-の-gr00t_1d6) | [Isaac-GR00T](https://github.com/NVIDIA/Isaac-GR00T)（`external/Isaac-GR00T/.venv`、Python 3.12、torch 2.10） | `9b37aa1` |
 | 全部 | [torch / torchvision](https://pytorch.org/)（CUDA 13） | 2.15.0 / 0.29.2 |
 
 - 機械：Jetson Thor（JetPack 7.1、Ubuntu 24.04、CUDA 13.0、メモリ 122 GB）
