@@ -30,5 +30,21 @@ Proposed handoff: one N×3 cloud per visible instance, metres, camera axes right
 ## First physical slot
 
 - Follow staff instructions, use the gantry and verify emergency stop before motion. Confirm calibration with its owner. Never connect replay to live motion.
-- With the PC2 camera server streaming, run `mkdir -p records` then `python code/real/camera.py --n 1 --save records/b01.npz` from the Thor repo with its environment active. Use a new filename per capture. This saves **only** `rgb`, `depth` in metres and `K`. For synchronized 3D work, record the timestamp returned by `Camera.read()` and matching joint state separately.
+- [Check both camera streams](#verify-the-head-camera) before selecting an item. A browser preview can keep showing the last image after the stream stops.
 - Collect an empty basket, individual products and several mixed arrangements, including clutter and occlusion. Reserve unseen layouts for final evaluation. Inspect masks and clouds offline before testing physical picks. Follow the [event rules](../event/README.md) and keep the team's pass criteria unchanged.
+
+## Verify the head camera
+
+Run this read-only check in the activated Thor repo. Use a new filename for each capture.
+
+```sh
+mkdir -p records
+python code/real/camera.py --n 30 --save records/b01.npz
+```
+
+The default client waits for new color and depth messages on every read. Check the reported frame rate, valid depth fraction and arrival skew. If the viewer looks frozen, compare it with the saved RGB image. A colorized preview cannot replace metric depth.
+
+- **Timeout on port 55555 (color) or 56001 (depth):** check [PC2's camera service](../setup/g1.md#3-head-camera). After a reboot, confirm the D435i is available and no other service owns it before starting Teleimager. Don't run both camera servers at once.
+- **Direct capture works but the viewer is stale:** reconnect the viewer to the publisher rather than restarting a working camera.
+
+The archive contains only `rgb`, aligned `depth` in metres (zero means missing) and `K` for 640×480. For a robot-frame grasp, separately record the joint state and timing. `Camera.read()` reports color arrival time on Thor, not sensor exposure time. A saved point in camera coordinates alone isn't a motion target.
