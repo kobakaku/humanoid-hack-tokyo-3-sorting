@@ -1,0 +1,26 @@
+# Read by code/real/perception.py.
+
+# Exposure to Thor arrival of a color frame [s]; joints are taken at arrival minus this.
+# Measure with code/real/s0c_calibration/calibrate_camera.py --latency.
+camera_latency_s: 0.05
+
+tcp_offset_m: 0.110          # left TCP along x of left_dex1_base_link
+T_cam_correction: null       # 4x4 applied in the camera optical frame; from calibrate_camera.py
+
+stale_s: 0.02                # nearest joint or hand sample farther than this from the frame time
+camera_stale_s: 0.3          # color frame older than this when the snapshot is built
+max_skew_s: 0.07             # color and depth arrival times farther apart than this
+moving: {arm_rad_s: 0.05, waist_rad_s: 0.02}
+
+# Depth points kept around the TCP, box in the TCP frame (x along the fingers, y across them) [m]
+tcp_cloud: {enabled: true, x: [-0.09, 0.04], y: [-0.07, 0.07], z: [-0.05, 0.05], max_points: 4000}
+
+# Space between the fingers, TCP frame: x range, the gap from the hand angle minus a margin per side, half height
+between_fingers: {x: [-0.045, 0.005], margin_m: 0.004, half_height_m: 0.015}
+
+# Calibration tag on the left Dex1-1: ID (in markers.yaml under calibration) and its center pose in
+# left_dex1_base_link, measured on the robot. null until mounted.
+gripper_tag: null            # {id: 20, xyz: [0.0, 0.0, 0.0], rpy: [0.0, 0.0, 0.0]}
+
+# Startup values of the runtime parameters (perception.py --param, or the viewer)
+markers: {enabled: false, rate_hz: 5.0}

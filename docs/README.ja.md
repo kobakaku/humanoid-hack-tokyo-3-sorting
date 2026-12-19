@@ -8,6 +8,7 @@
 
 - PC2 の頭部カメラと左手の Dex1-1 は [G1 セットアップ](setup/g1.ja.md)、チームの実行環境は [Thor セットアップ](setup/thor.ja.md)を参照。
 - 画像上の座標を動作に使う前に、[接続](steps/0a-connect.ja.md)と[キャリブレーション](steps/0c-calibration.ja.md)を確認する。会場で 6 個の箱の印字番号と位置を照合する。
+- 頭部カメラ、マーカー、左 TCP、ハンドの状態は[認識ベース](perception-base.ja.md)でブラウザから確認する。
 - 採点、締め切り、提出物は[大会ルール](event/README.ja.md)を参照。
 
 ## オフライン
