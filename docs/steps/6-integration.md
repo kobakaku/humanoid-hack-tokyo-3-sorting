@@ -25,7 +25,11 @@ To share with the team, append `--share <Thor-IP>` to the observer command. Use 
 
 To edit reviews from your laptop, run `ssh -N -L 8078:127.0.0.1:8078 user@<Thor-IP>` and open http://127.0.0.1:8078. Stop the observer with Ctrl-C; it never sends robot commands. No additional dependencies are needed in Thor's `.venv`.
 
-Each `tasks/*/rec.jsonl` becomes one run. New planner records link retries to their attempt folders. Older recordings may only identify the last render folder via `video.txt`. Images and video appear when available. An observed working-tree fingerprint is not proof of the code already loaded by a running process. Inspect the timeline for later recovery events, then label the actual result. Neither `carried` nor a gripper release proves delivery. Reviews and generated overlays stay in `logs/robotrail/`; keep the original recordings for playback.
+Add `--model qwen3-vl:2b-instruct` for local AI review using Thor's display-reader Ollama service. A separate thread waits at least 10 seconds after the run and checks that `task.json` says `done` or `failed` before each request. A new task can overlap an already running request. The model selects a recorded fact and an offline check from a bounded list; it cannot generate commands or change outcomes or reviews. Results are cached in `logs/robotrail/analysis/`. Without Ollama the evidence view still works.
+
+**Run diagnosis** shows the termination reason separately from planner results. Expand the tables for retries, collisions, placement yaw checks, operator events, and arm endpoints. The log close time is an estimate, not proof of dispatch. Plan versus measured joints use the nearest sample within 300 ms of a recorded phase boundary, not continuous tracking error. The existing recordings do not contain a gripper command stream.
+
+Each `tasks/*/rec.jsonl` becomes one run. New planner records link retries to their attempt folders. For older recordings, the observer matches explicit planner starts in the task's service log to `plan_out` logs and their attempt paths. Without these logs only the render folder may be available via `video.txt`. Images and video appear when available. An observed working-tree fingerprint is not proof of the code already loaded by a running process. Inspect the timeline for later recovery events, then label the actual result. Neither `carried` nor a gripper release proves delivery. Reviews and generated overlays stay in `logs/robotrail/`; keep the original recordings for playback.
 
 ## Carry with a walk
 

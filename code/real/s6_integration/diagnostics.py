@@ -135,7 +135,7 @@ def diagnose(run, data, logs, service):
             facts.append(f'Plan {number} log closed ~{finished - run["ended"]:.0f} s after the task ended.')
         if finish_clock and log.get('result') == 'planned':
             facts.append(f'Plan {number} result available around {finish_clock} (last log write).')
-        plans.append([number, f'{key[9:11]}:{key[11:13]}:{key[13:15]}', duration, log.get('result', attempt['status']),
+        plans.append([number, f'{key[9:11]}:{key[11:13]}:{key[13:15]}' if log else None, duration, log.get('result', attempt['status']),
                       counts.get('masks'), counts.get('grasps_raw'), counts.get('ik_ok'), counts.get('chosen'),
                       'Yes' if log.get('budget_hit') else '—', finish_clock])
         for tr in log.get('tries', []):
@@ -177,7 +177,12 @@ def diagnose(run, data, logs, service):
     if outcomes and len(outcomes) == 1 and 'no IK above the point' in outcomes:
         facts.insert(0, 'Placement blocked: no inverse kinematics solution above the box at any tested yaw.')
     elif any(r[3] == 'planned' for r in plans) and 'pick' not in stages and run['ended']:
-        facts.insert(0, 'A plan was found, but no pickup stage was recorded.')
+        release = next((clock for clock, msg in service if msg == 'Operator: Release'), None)
+        ready = next((row[-1] for row in plans if row[3] == 'planned' and row[-1]), None)
+        if release and ready and release < ready:
+            facts.insert(0, f'Operator Release at {release} preceded the successful plan log closing around {ready}. No pickup stage recorded.')
+        else:
+            facts.insert(0, 'A plan was found, but no pickup stage was recorded.')
     if config.get('link') and not service:
         facts.append(config['link'])
     tables = [table('Planning attempts · saved snapshot counts', '#|Log start|Server s|Result|Masks|Grasps|IK valid|Chosen|Budget hit|Log closed ~', plans),

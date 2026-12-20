@@ -238,7 +238,7 @@ function renderDebug(run) {
   root.replaceChildren(node('h2','Run diagnosis'),node('p',d.headline));
   const facts=node('ul'); for (const line of d.facts) facts.append(node('li',line)); root.append(facts);
   if (run.analysis) {
-    const ai=node('div','','advice'); ai.append(node('b','AI review · '+run.analysis.model),node('p',run.analysis.text),node('small','Suggestion only. Verify against the recorded evidence.')); root.append(ai);
+    const ai=node('div','','advice'); ai.append(node('b','AI-selected finding and next check · '+run.analysis.model),node('p',run.analysis.text),node('small','Suggestion only. Verify against the recorded evidence.')); root.insertBefore(ai,facts);
   }
   for (const [i,section] of d.tables.entries()) {
     const box=node('details'), label=section.title+' ('+section.rows.length+')';

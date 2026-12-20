@@ -14,6 +14,7 @@ sys.path.insert(0, str(REPO / 'packages/robotrail/src'))
 from robotrail import Store
 from robotrail.server import dashboards
 from diagnostics import diagnose, planner_logs, service_events
+from post_run import Analyst
 
 
 def fingerprint(repo):
@@ -199,8 +200,9 @@ def modified(path):
 
 class Recorder:
     """Refresh changed source files only. Existing reviews survive updates and restarts."""
-    def __init__(self, data, store):
+    def __init__(self, data, store, analyst=None):
         self.data, self.store = data.resolve(), store
+        self.analyst = analyst
         self.seen = {}
 
     def scan(self):
@@ -221,6 +223,8 @@ class Recorder:
                             environment = fingerprint(self.data.parents[1])
                 run, linked = read_task(folder, self.store, environment)
                 if run:
+                    if self.analyst:
+                        self.analyst.attach(run, linked)
                     self.store.save(run)
                     # Read again when an attempt becomes linked or the recorder stops without a terminal event.
                     if linked == sources and run['outcome'] != 'running':
@@ -241,11 +245,15 @@ def main():
     parser.add_argument('--data', type=Path, default=REPO / 'logs/g1replay')
     parser.add_argument('--port', type=int, default=8078)
     parser.add_argument('--share', metavar='IP', help='Also serve read-only on this LAN IPv4 address')
+    parser.add_argument('--model', help='Optional local Ollama model for post-run review')
     args = parser.parse_args()
     data = args.data.resolve()
     store = Store(data.parent / 'robotrail')
     with dashboards(store, args.port, [data / 'tasks', data / 'attempts'], share=args.share) as server:
-        threading.Thread(target=Recorder(data, store).watch, daemon=True).start()
+        analyst = Analyst(args.model, data, store.root) if args.model else None
+        if analyst:
+            threading.Thread(target=analyst.watch, daemon=True).start()
+        threading.Thread(target=Recorder(data, store, analyst).watch, daemon=True).start()
         server.serve_forever()
 
 
