@@ -34,6 +34,8 @@ FINGER_T = 0.014        # finger thickness outside the pad [m]  [guess from the 
 SLAB_Y = PAD_HALF_Y + 0.006
 E_MIN = 0.012           # least engagement that counts as a pinch [m]
 E_MAX = 0.052           # deepest: the palm stays >= 1 cm above the item's top
+BAG_PINCH_DEEP = 0.025  # pinches on a bag that go less deep than this come after the deeper ones (on the robot 17 and 18 mm came up empty, 28 mm held) [m]
+BOX_DEPTH = 0.030       # the fingertips go at most this far past the top of a small box (the caramel box is 22 to 45 mm thick) [m]
 EDGE_LEAN = 25.0        # a film counts as raised when its normal is at least this far from straight up [deg]
 EDGE_OFF = 25.0         # ... and a reachable approach direction lies within this of the film [deg]
 EDGE_NEAR = 0.035        # ... and its upper edge is within this of the place, along the approach [m]
@@ -334,6 +336,8 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
                             m = _measure(s, R, pcs, rest, sink_)
                             if m is None:
                                 continue
+                        if D["kind"] == "box":           # only the top of a small box is seen: the fingers stop at its thickness, not deep in the pile
+                            m["e"] = min(m["e"], BOX_DEPTH)
                         if m["e"] < e_min or m["w"] < 0.004 or m["w"] > GAP_REAL - 2 * SIDE_MARGIN or abs(m["off"]) > 0.012:
                             continue
                         p = s + (m["zt"] + m["e"] - PAD_HALF) * R[:, 2]     # fingertips end `e` past the item's top
@@ -355,6 +359,8 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
                         s_flat = 1.0 - abs(R[2, 0])        # closing axis horizontal: both pads at the same height
                         sc = 0.40 * s_dep + 0.15 * s_w + 0.10 * s_cen + 0.10 * s_wall + 0.10 * s_flat + 0.15 * _arm_prior(tilt, az)
                         sc *= weight * 0.9 ** m["unknown"]
+                        if D["kind"] == "bag" and m["e"] < BAG_PINCH_DEEP:   # a shallow pinch holds only the skin of a bag
+                            sc *= 0.5
                         rows.append({"score": float(sc), "tilt": tilt, "az": az, "roll": roll, "e": m["e"], "w": m["w"], "tcp": p, "R": R,
                                      "soft": False, "unknown": m["unknown"], "tier": 1 if weight == 1.0 else 2})
         return rows
