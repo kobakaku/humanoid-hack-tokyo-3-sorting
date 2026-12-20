@@ -35,6 +35,7 @@ SLAB_Y = PAD_HALF_Y + 0.006
 E_MIN = 0.012           # least engagement that counts as a pinch [m]
 E_MAX = 0.052           # deepest: the palm stays >= 1 cm above the item's top
 BAG_LONG_SEEN = 0.172   # a bag seen longer than this along one side shows its long (21 cm) side there; its short side is 16 cm [m]
+BAG_TILT_MIN = 30.0     # pinches on a bag that come in steeper than this come later (on the robot 0 of 3 held at 25 deg, 3 of 6 at 35 and more) [deg]
 BAG_PINCH_DEEP = 0.025  # pinches on a bag that go less deep than this come after the deeper ones (on the robot 17 and 18 mm came up empty, 28 mm held) [m]
 BOX_DEPTH = 0.030       # the fingertips go at most this far past the top of a small box (the caramel box is 22 to 45 mm thick) [m]
 EDGE_LEAN = 25.0        # a film counts as raised when its normal is at least this far from straight up [deg]
@@ -417,6 +418,8 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
                         sc *= weight * 0.9 ** m["unknown"]
                         if D["kind"] == "bag" and m["e"] < BAG_PINCH_DEEP:   # a shallow pinch holds only the skin of a bag
                             sc *= 0.5
+                        if D["kind"] == "bag" and tilt < BAG_TILT_MIN:       # nearly straight down the pads slide off the bag's face
+                            sc *= 0.6
                         rows.append({"score": float(sc), "tilt": tilt, "az": az, "roll": roll, "e": m["e"], "w": m["w"], "tcp": p, "R": R,
                                      "soft": False, "unknown": m["unknown"], "tier": 1 if weight == 1.0 else 2})
         return rows
