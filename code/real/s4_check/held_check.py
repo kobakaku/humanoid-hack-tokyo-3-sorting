@@ -11,8 +11,9 @@ Three signals, each of which may have no answer:
   spot    the pile where the fingers closed, now against the picture the plan was made from (the attempt's obs.npz):
           if the item went up with the hand, the surface there is lower than before; if the fingers closed on nothing it
           is where it was. Needs that place free of the hand in the picture. Works at any lift height.
-  finger  the Dex1-1 angle: closed on nothing it runs to about 0 rad.
-held: true  if the column says held, or the spot went down and the fingers did not close to nothing;
+  finger  the Dex1-1 angle: closed on nothing it runs to about 0 rad. Used for cans and boxes only (--rigid): a chips bag
+          held by its film reads 0.06 rad on the robot, as an empty hand does.
+held: true  if the column says held, or the spot went down (and, for a can or a box, the fingers did not close to nothing);
       false if the column says empty, or the spot is seen unchanged, or the fingers closed to nothing on a rigid item;
       null  otherwise (the caller decides).
 The JSON carries held, n, thr, visible (as hand_check.py) and "signals": what each one said and why.
@@ -69,7 +70,7 @@ def decide(column, spot, finger, rigid):
         return False, "the fingers closed to nothing"
     if column is False:
         return False, "column"
-    if spot is True and not closed_on_nothing:
+    if spot is True:                    # a held bag lets the fingers close to 0.06 rad: for a bag they say nothing
         return True, "the place where the fingers closed went down"
     if spot is False:
         return False, "the place where the fingers closed is as before"
