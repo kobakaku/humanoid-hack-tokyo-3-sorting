@@ -37,7 +37,8 @@ ARM_NAMES = ["shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist_
 PRODUCT_MODEL = Path(os.environ.get("PRODUCT_MODEL", HERE.parents[2] / "records" / "products" / "model.npz"))
 LOOK_SURE = 0.9
 LOOK_MIN_PX = 1000        # smaller masks are slivers between products: the classifier reads them wrongly too often
-STRIP_LOW, STRIP_LONG, STRIP_SHORT = 0.06, 0.15, 0.08   # a strip: its middle this near the basket floor, at least this long, at most this wide [m]
+STRIP_LOW, STRIP_LONG, STRIP_SHORT = 0.06, 0.11, 0.035   # a strip: its middle this near the basket floor, at least this long, at most this wide [m]
+#   (measured on the robot's frames: the wall strips are 12-13 cm x 2-3 cm, 1 cm over the floor; a caramel box is 8.7 x 4.5 or 8.7 x 2.2 cm)
 LOOK_ITEM = {"can": "pringles", "bag": "chips", "caramel": "caramel"}
 _LOOK = {}
 
