@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RoboTrail · Run review</title>
+<style>
+* { box-sizing:border-box }
+:root { font:15px/1.5 system-ui,sans-serif; color:#17283d; background:#f3f6f9; --ink:#17283d; --muted:#51667b; --line:#d9e1e9; --sea:#006b62 }
+body,h1,h2,p,figure { margin:0 }
+body { font-variant-numeric:tabular-nums }
+header { background:white; border-bottom:1px solid var(--line) }
+.wrap { max-width:1500px; margin:auto; padding:20px clamp(12px,3vw,44px) }
+.row,nav { display:flex; align-items:center; flex-wrap:wrap; gap:10px }
+.between { justify-content:space-between }
+.brand { font-size:22px; font-weight:800; letter-spacing:-.8px }
+.brand svg { background:var(--sea); border-radius:10px }
+small,.sub,time { color:var(--muted); font-size:13px; font-weight:450 }
+h1 { font-size:24px; letter-spacing:-.6px }
+h2,summary { font-size:16px; font-weight:700 }
+button,input,select,textarea { font:inherit; color:inherit; border:1px solid #b8c7d4; border-radius:8px; background:white; padding:9px 11px; min-width:0 }
+button,summary,select { cursor:pointer }
+button { font-weight:600 }
+button:hover,summary:hover { color:var(--sea); background:#eff9f7 }
+:focus-visible { outline:3px solid #2886ca; outline-offset:2px }
+button:disabled { opacity:.6; cursor:default }
+.primary { background:var(--sea); border-color:transparent; color:white; padding-inline:24px }
+.primary:hover { background:#00544e; color:white }
+.stats,main,.pair,.filters,.gallery { display:grid; gap:16px }
+.stats { grid-template-columns:repeat(4,1fr); margin-bottom:20px }
+.card,.stat { background:white; border:1px solid var(--line); border-radius:14px; padding:18px; min-width:0; overflow-wrap:anywhere; box-shadow:0 2px 5px #14294504 }
+.stat { padding:14px 18px; color:var(--muted); font-size:13px }
+.stat strong { display:block; font-size:26px; color:var(--ink) }
+.stat:last-child { background:#e3f5ef; border-color:#bde3d8 }
+.stat:last-child strong,.success { color:var(--sea) }
+main { grid-template-columns:clamp(300px,27vw,380px) minmax(0,1fr); align-items:start }
+aside.card { position:sticky; top:12px; padding:14px }
+.filters,.pair { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+.filters { margin:14px 0 }
+#search,.wide { grid-column:1/-1 }
+nav { max-height:calc(100vh - 215px); overflow:auto; padding:5px; display:block }
+.run { display:block; width:100%; text-align:left; border-color:transparent; border-top-color:var(--line); overflow-wrap:anywhere; padding:13px 10px }
+.run[aria-current=true] { background:#eaf7f4; border-color:#70b8ab; box-shadow:inset 3px 0 var(--sea) }
+.run .row { margin-top:5px; gap:5px }
+.run img { float:right; width:64px; margin:0 0 4px 6px; border-radius:6px; object-fit:cover }
+.run time { display:block; clear:both }
+.badge { border-radius:6px; background:#edf1f6; padding:3px 8px; font-size:12px; font-weight:650; text-transform:capitalize }
+.success { background:#d9f5e9 }
+.partial { color:#824900; background:#fff0cd }
+.failure { color:#a12d36; background:#ffe5e7 }
+article { min-width:0; display:grid; gap:14px }
+article .card>h2,.space { margin-bottom:12px }
+label { font-size:13px; font-weight:600 }
+label>* { display:block; width:100%; margin-top:5px; font-size:15px; font-weight:400 }
+textarea { resize:vertical }
+.gallery { grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr)); gap:12px }
+figure { min-width:0 }
+figure a,video { display:block; background:#132334; border-radius:9px; overflow:hidden; color:white; text-align:center }
+img,video { width:100%; max-height:480px; object-fit:contain; display:block }
+img { aspect-ratio:4/3 }
+figcaption { font-size:13px; margin-top:5px; font-weight:600 }
+#events { max-height:360px; overflow:auto }
+.event { display:grid; grid-template-columns:76px 1fr; padding:10px 0; border-top:1px solid var(--line) }
+.event time { color:var(--sea); padding-top:2px }
+.event>div { border-left:2px solid #c0ded9; padding-left:14px; min-width:0 }
+pre { background:#f3f6f9; padding:12px; overflow:auto; max-height:320px; font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere }
+canvas { display:block; width:100%; height:180px }
+.error { color:#aa2837 }
+[hidden],#status:empty { display:none!important }
+@media(max-width:800px) {
+  main,.stats { grid-template-columns:1fr 1fr; gap:10px }
+  main { display:block }
+  aside.card { position:static; margin-bottom:16px }
+  nav { max-height:235px }
+  .card,.stat { padding:12px }
+  .wrap { padding-block:14px }
+  .stat strong { font-size:22px }
+}
+@media(max-width:500px) { .pair { grid-template-columns:1fr } .brand small { display:none } }
+</style>
+</head>
+<body>
+<header><div class="wrap row between">
+  <div class="brand row"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><path d="M9 26h13a5 5 0 0 0 0-10h-8a4 4 0 0 1 0-8h12" stroke="white" stroke-width="3" fill="none"/><circle cx="9" cy="26" r="4" fill="#96f5ce"/></svg>RoboTrail <small>Run review</small></div>
+  <div class="row"><small id="sync" role="status"></small><button id="refresh">Refresh</button></div>
+</div></header>
+<div class="wrap">
+  <section class="stats" aria-label="All runs">
+    <div class="stat"><span id="scope">All runs</span><strong id="total">—</strong></div>
+    <div class="stat">Reviewed<strong id="reviewed">—</strong></div>
+    <div class="stat">Unreviewed<strong id="pending">—</strong></div>
+    <div class="stat">Manual success rate<strong id="rate">—</strong>Successes / all reviewed, including partial</div>
+  </section>
+  <main>
+    <aside class="card">
+      <div class="row between"><h2>Runs</h2><small id="count"></small></div>
+      <div class="filters">
+        <input id="search" type="search" placeholder="Search task, robot or ID" aria-label="Search runs">
+        <select id="mode" aria-label="Mode"><option value="">All modes</option><option>Real</option><option>Sim</option><option>Unknown</option></select>
+        <select id="filter" aria-label="Manual label"><option value="">All labels</option></select>
+      </div>
+      <nav id="runs" aria-label="Select a run"></nav>
+    </aside>
+    <article>
+      <p id="status" role="status">Loading runs…</p>
+      <div id="detail" hidden style="display:contents">
+        <section class="card">
+          <div class="row between"><h1 id="title"></h1><span id="badge"></span></div>
+          <p id="identity" class="sub"></p><p id="timing" class="sub space"></p>
+          <p id="outcome"></p>
+        </section>
+        <form id="review" class="card pair">
+          <div class="wide row between"><h2>Manual review</h2><small id="updated"></small></div>
+          <label>Verdict<select id="verdict"></select></label>
+          <label>Failure category (optional)<input id="category" maxlength="64" placeholder="e.g. Missed grasp"></label>
+          <label class="wide">Notes<textarea id="notes" maxlength="2000" rows="2" placeholder="What did you observe?"></textarea></label>
+          <div class="wide row between"><small id="feedback" role="status"></small><div class="row"><button type="button" id="discard" hidden>Discard edits</button><button class="primary" id="save">Save</button></div></div>
+        </form>
+        <section class="card"><h2>Recordings &amp; debug images</h2><div class="gallery" id="media"></div></section>
+        <section class="card" id="plot" hidden><div class="row between"><h2>Gripper angle (rad)</h2><small id="range"></small></div><canvas id="chart" aria-label="Gripper angle versus seconds from start"></canvas></section>
+        <section class="card"><div class="row between space"><h2>Event timeline</h2><small>Seconds from start</small></div><div id="events"></div></section>
+        <details class="card"><summary>Run metadata &amp; configuration</summary><pre id="metadata"></pre></details>
+      </div>
+    </article>
+  </main>
+</div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const node = (tag, text='', cls='') => Object.assign(document.createElement(tag), {textContent:text, className:cls});
+const date = t => new Date(t*1000).toLocaleString();
+const pretty = data => JSON.stringify(data,null,2);
+const endpoint = id => '/api/runs/'+encodeURIComponent(id);
+const drafts = new Map(), saving = new Set();
+let runs=[], selected=null, current=null, listToken=0, detailToken=0, polling=false;
+for (const value of ['unreviewed','success','partial','failure']) {
+  for (const id of ['filter','verdict']) $(id).add(new Option(value[0].toUpperCase()+value.slice(1),value));
+}
+async function request(url, options={}) {
+  const response=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(15000),...options});
+  const body=await response.json();
+  if (!response.ok) throw Object.assign(new Error(body.error || 'Request failed'),{status:response.status});
+  return body;
+}
+function renderList() {
+  const query=$('search').value.trim().toLowerCase(), mode=$('mode').value.toLowerCase(), label=$('filter').value;
+  const scope=runs.filter(r=>(!mode || r.mode===mode) &&
+    [r.id,r.task,r.robot,r.outcome,r.label.category,r.label.notes].join(' ').toLowerCase().includes(query));
+  const reviewed=scope.filter(r=>r.label.verdict!=='unreviewed').length;
+  const successes=scope.filter(r=>r.label.verdict==='success').length;
+  $('scope').textContent=(mode || query) ? 'Matching runs' : 'All runs';
+  $('total').textContent=scope.length; $('reviewed').textContent=reviewed; $('pending').textContent=scope.length-reviewed;
+  $('rate').textContent=reviewed ? (100*successes/reviewed).toFixed(1)+'%' : '—';
+  const visible=scope.filter(r=>!label || r.label.verdict===label);
+  $('count').textContent=`${visible.length} of ${runs.length}`;
+  const focused=document.activeElement.dataset.run;
+  const buttons=visible.map(r=>{
+    const button=node('button',r.task || r.id,'run'), line=node('div','','row between');
+    button.dataset.run=r.id; button.setAttribute('aria-current',String(selected===r.id));
+    if (r.preview!=null) {
+      const img=node('img'); img.alt=''; img.loading='lazy'; img.onerror=()=>img.remove();
+      img.src=endpoint(r.id)+'/media/'+r.preview; button.prepend(img);
+    }
+    line.append(node('small',`${r.mode.toUpperCase()} · ${r.robot}`),node('span',r.label.verdict,'badge '+r.label.verdict));
+    button.append(line,node('time',date(r.started)+(drafts.has(r.id)?' · Unsaved':'')),node('small',r.outcome));
+    button.onclick=()=>select(r.id); return button;
+  });
+  $('runs').replaceChildren(...(buttons.length?buttons:[node('p',runs.length?'No matching runs':'No runs yet','sub')]));
+  buttons.find(b=>b.dataset.run===focused)?.focus({preventScroll:true});
+}
+function select(id) {
+  if (selected!==id) {
+    selected=id; current=null; detailToken++; $('detail').hidden=true; $('media').replaceChildren(); renderList();
+  }
+  if (id) return load(id);
+  $('status').textContent='Waiting for runs…';
+}
+async function refresh(force=false) {
+  if (polling && !force) return;
+  polling=true; const token=++listToken;
+  try {
+    const data=await request('/api/runs');
+    if (token!==listToken) return;
+    const changed=JSON.stringify(runs)!==JSON.stringify(data.runs);
+    runs=data.runs; if (changed || force) renderList();
+    $('sync').textContent='Synced '+new Date().toLocaleTimeString();
+    const row=runs.find(r=>r.id===selected);
+    if (!row) await select(runs[0]?.id ?? null);
+    else if (force || current?.revision!==row.revision) await load(selected);
+  } catch (e) {
+    if (token===listToken) { $('sync').textContent='Sync failed · retrying'; if (!current) $('status').textContent=e.message; }
+  } finally { if (token===listToken) polling=false; }
+}
+async function load(id) {
+  const token=++detailToken;
+  if (!current) $('status').textContent='Loading run…';
+  try {
+    const r=await request(endpoint(id));
+    if (token!==detailToken || selected!==id) return;
+    const previous=current; current=r; $('status').textContent=''; $('detail').hidden=false;
+    $('title').textContent=r.task || r.id; $('badge').replaceChildren(node('span',r.label.verdict,'badge '+r.label.verdict));
+    $('identity').textContent=`${r.mode.toUpperCase()} · ${r.robot} · ${id}`;
+    $('timing').textContent=date(r.started)+' · '+(r.ended==null?(r.outcome==='running'?'In progress':'End not observed'):(r.ended-r.started).toFixed(1)+' s');
+    $('outcome').textContent='Machine outcome: '+(r.outcome || 'Not reported');
+    if (!previous || !drafts.has(id)) fillReview(); else reviewState();
+    renderMedia(r.media); draw();
+    $('events').replaceChildren(...r.events.map(event=>{
+      const row=node('div','','event'), body=node('div');
+      body.append(node('b',event.stage),node('p',event.message));
+      if (Object.keys(event.data).length) {
+        const details=node('details'); details.append(node('summary','Data','sub'),node('pre',pretty(event.data))); body.append(details);
+      }
+      row.append(node('time',(event.t-r.started).toFixed(2)+' s'),body); return row;
+    }));
+    if (!r.events.length) $('events').textContent='No events recorded.';
+    const {events,samples,media,...metadata}=r;
+    $('metadata').textContent=pretty({...metadata,sampleCount:samples.length});
+  } catch(e) { if (token===detailToken) $('status').textContent='Could not refresh run: '+e.message; }
+}
+function renderMedia(items) {
+  const box=$('media'), keep=new Set();
+  for (const item of items) {
+    let url; try { url=new URL(item.url,location.href); } catch { continue; }
+    if (!item.url || url.origin!==location.origin || !/^https?:$/.test(url.protocol)) continue;
+    let fig=Array.from(box.children).find(f=>!keep.has(f) && f.dataset.key===item.kind+url.href);
+    if (!fig) {
+      fig=node('figure', '',item.kind==='video'?'wide':''); fig.dataset.key=item.kind+url.href;
+      const asset=node(item.kind==='video'?'video':'img');
+      asset.onerror=()=>fig.firstChild.replaceWith(node('small','Media unavailable','error'));
+      if (item.kind==='video') { asset.controls=true; asset.preload='metadata'; asset.playsInline=true; fig.append(asset); }
+      else {
+        const link=node('a'); link.href=url.href; link.target='_blank'; link.rel='noopener'; link.title='Open full size';
+        asset.alt=item.title; asset.loading='lazy'; link.append(asset); fig.append(link);
+      }
+      asset.src=url.href; fig.append(node('figcaption')); box.append(fig);
+    }
+    fig.lastChild.textContent=item.title; keep.add(fig);
+  }
+  for (const child of Array.from(box.children)) if (!keep.has(child)) child.remove();
+  if (!keep.size) box.append(node('p','No media available.','sub'));
+}
+function draw() {
+  if (!current) return;
+  const points=current.samples.filter(s=>Number.isFinite(s.hand));
+  $('plot').hidden=!points.length; if (!points.length) return;
+  let lo=Infinity, hi=-Infinity, end=0;
+  for (const s of points) { lo=Math.min(lo,s.hand); hi=Math.max(hi,s.hand); end=Math.max(end,s.t-current.started); }
+  $('range').textContent=`${lo.toFixed(2)} to ${hi.toFixed(2)} · ${points.length} samples`;
+  const c=$('chart'), w=c.clientWidth, d=devicePixelRatio, ctx=c.getContext('2d');
+  c.width=w*d; c.height=180*d; ctx.scale(d,d); ctx.font='12px system-ui'; ctx.fillStyle='#51667b';
+  if (lo===hi) { lo-=0.5; hi+=0.5; }
+  for (let i=0;i<=4;i++) {
+    const y=16+i*33, x=60+(w-80)*i/4;
+    ctx.strokeStyle='#d9e1e9'; ctx.beginPath(); ctx.moveTo(60,y); ctx.lineTo(w-20,y); ctx.stroke();
+    ctx.fillText((hi-(hi-lo)*i/4).toFixed(2),2,y+4);
+    if (end || !i) ctx.fillText((end*i/4).toFixed(1)+'s',x-16,170);
+  }
+  ctx.strokeStyle='#006b62'; ctx.lineWidth=2; ctx.beginPath();
+  for (const s of points) {
+    const x=60+(w-80)*(s.t-current.started)/(end||1), y=16+132*(hi-s.hand)/(hi-lo);
+    ctx.lineTo(x,y); if (points.length===1) ctx.arc(x,y,3,0,2*Math.PI);
+  }
+  ctx.stroke();
+}
+function fillReview() {
+  const value=drafts.get(selected) || current.label;
+  for (const field of ['verdict','category','notes']) $(field).value=value[field];
+  reviewState();
+}
+function reviewState() {
+  const draft=drafts.get(selected), busy=saving.has(selected), stamp=current.label.updated;
+  const stale=draft && (draft.updated!==stamp || draft.conflict);
+  $('updated').textContent=stamp==null?'No review saved':'Updated '+date(stamp);
+  $('save').disabled=busy || !!stale; $('discard').hidden=!draft || busy;
+  $('feedback').className=stale || draft?.error?'error':'';
+  $('feedback').textContent=busy?'Saving…':stale?'Review changed elsewhere. Copy your edits before discarding to reload.':draft?.error || (draft?'Unsaved changes':'');
+}
+function capture() {
+  const old=drafts.get(selected), {updated}=old || current.label;
+  const draft={verdict:$('verdict').value,category:$('category').value,notes:$('notes').value,updated,conflict:old?.conflict};
+  drafts.set(selected,draft); reviewState(); if (!old) renderList(); return draft;
+}
+$('review').oninput=capture;
+$('discard').onclick=()=>{ drafts.delete(selected); fillReview(); renderList(); load(selected); };
+$('review').onsubmit=async e=>{
+  e.preventDefault(); if ($('save').disabled) return;
+  const id=selected, sent=capture(), {verdict,category,notes,updated}=sent;
+  saving.add(id); reviewState();
+  try {
+    const label=await request(endpoint(id)+'/label',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({verdict,category,notes,updated})});
+    if (drafts.get(id)===sent) drafts.delete(id); else drafts.get(id).updated=label.updated;
+    if (selected===id) {
+      detailToken++;
+      if (current) { current.label=label; fillReview(); $('badge').replaceChildren(node('span',label.verdict,'badge '+label.verdict)); }
+      else load(id);
+    }
+  } catch(error) {
+    const draft=drafts.get(id); draft.error=error.message; draft.conflict=error.status===409;
+  } finally {
+    saving.delete(id); if (id===selected && current) reviewState(); renderList(); refresh(true);
+  }
+};
+for (const id of ['mode','filter','search']) $(id).oninput=renderList;
+$('refresh').onclick=()=>refresh(true);
+window.addEventListener('resize',draw);
+refresh(true); setInterval(()=>refresh(),5000);
+</script>
+</body>
+</html>
