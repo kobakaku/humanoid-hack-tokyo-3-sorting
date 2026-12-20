@@ -76,6 +76,31 @@ def reach_score(pc):
     return float(-REACH_FALL[0] * max(-dx, 0) - REACH_FALL[1] * max(dx, 0) - REACH_FALL[2] * max(-dy, 0) - REACH_FALL[3] * max(dy, 0))
 
 
+# How far the held item reaches below the fingertips while it is carried: the carry and the place are made that much higher
+# (plus CARRY_OVER / PLACE_OVER), so that it clears the basket rim and the rim of the box. A bag hangs straight down from
+# where it is gripped; a can or a box keeps its place between the pads. Only part of an item may have been seen, so the
+# reach is never taken shorter than HANG[key][0], nor longer than the product is (HANG[key][1]).
+HANG = {"chips": (0.15, 0.21), "pringles": (0.08, 0.12), "caramel": (0.06, 0.09)}   # least, most [m]
+CARRY_OVER, PLACE_OVER = 0.08, 0.05     # free height over the basket rim / the box rim, under the hanging item [m]
+TCP_X, TIP_X = 0.111, 0.143             # gripper root -> point between the pads / end of the pads, along the approach [m]
+
+
+def hang_below(pc, T_root, key):
+    """How far the item with points `pc` [N, 3] reaches from the fingertips when gripped at T_root (4x4 root pose, z the
+    approach) and lifted [m]: the distance from the point between the pads to the item's farthest point, less the part of
+    the pads past that point."""
+    lo, hi = HANG.get(key, (0.15, 0.21))
+    tcp = T_root[:3, 3] + TCP_X * T_root[:3, 2]
+    far = float(np.percentile(np.linalg.norm(np.asarray(pc, float) - tcp, axis=1), 98)) if len(pc) else hi
+    return float(np.clip(far - (TIP_X - TCP_X), lo, hi))
+
+
+def clearances(hang):
+    """(carry_clear, place_clear): how high over the basket rim / over the box rim the fingertips go for an item that hangs
+    `hang` below them. 0.15 m gives the 0.23 / 0.20 used before; a can or a caramel box needs less, a bag held by its end more."""
+    return float(hang + CARRY_OVER), float(hang + PLACE_OVER)
+
+
 def product_key(name):
     for k, v in PRODUCTS.items():
         if name == k or name in v["names"]:

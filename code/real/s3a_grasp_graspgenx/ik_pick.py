@@ -462,8 +462,13 @@ def run(a, cache=CACHE):
             else:
                 log["n_grasps"] = 0
             place = carry = None
+            carry_clear, place_clear = a.carry_clear, a.place_clear
+            if pick is not None:   # how far this item reaches below the fingertips at this grasp: carry and place that much higher
+                hang = PT.hang_below(pc_t, np.array(g[pick["grasp"]], float), key)
+                carry_clear, place_clear = PT.clearances(hang)
+                log["hang"] = {"m": round(hang, 3), "carry_clear": round(carry_clear, 3), "place_clear": round(place_clear, 3)}
             if pick is not None and basket and a.carry_clear > 0:
-                carry = plan_carry(Bik, pick["lift"][0][-1], np.array(g[pick["grasp"]][:3, :3], float), float(basket["rim"]), a.carry_clear, world_t)
+                carry = plan_carry(Bik, pick["lift"][0][-1], np.array(g[pick["grasp"]][:3, :3], float), float(basket["rim"]), carry_clear, world_t)
                 log["carry"] = {k: v for k, v in carry.items() if k not in ("path", "R")} | {"ok": carry["path"] is not None,
                                                                                          "above_rim": round(carry["tcp_z"] - float(basket["rim"]), 3)}
                 if carry["path"] is None:   # cannot raise it enough: keep the lift's end (the margin is in the log)
@@ -473,7 +478,10 @@ def run(a, cache=CACHE):
             if pick is not None and a.place.strip():
                 t_pl = time.time()
                 place = plan_place(Bik, q_carry, R_carry, [float(v) for v in a.place.split(",")], yaw,
-                                   basket, [float(v) for v in a.place_up.split(",")], a.place_clear)
+                                   basket, [float(v) for v in a.place_up.split(",")], place_clear)
+                if place["path"] is None and place_clear > a.place_clear:   # the arm does not reach that high over the box: as high as before
+                    place = plan_place(Bik, q_carry, R_carry, [float(v) for v in a.place.split(",")], yaw,
+                                       basket, [float(v) for v in a.place_up.split(",")], a.place_clear)
                 Bik.set_world(world_t)
                 log["place"] = {k: v for k, v in place.items() if k != "path"} | {"s": round(time.time() - t_pl, 2), "ok": place["path"] is not None}
                 if place["path"] is None:   # a pick that cannot be put in the box is no use: try the next item / yaw
