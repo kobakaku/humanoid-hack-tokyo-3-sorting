@@ -1,5 +1,5 @@
-"""Standalone drop test: the G1 faces the boxes with an item in the LEFT Dex1-1. Read the box markers, walk so the
-gripper is over the target box opening, open, walk back.
+"""Standalone drop test: the G1 faces the boxes with an item in the LEFT Dex1-1. Read the box markers, side-step (and
+step forward/back) in rounds until the gripper is over the target box opening, open, walk back.
 
   python code/real/s5_place/detect_move_drop.py --box 4         # dry run: camera + joints -> plan; sends nothing
   python code/real/s5_place/detect_move_drop.py --box 4 --go    # sends (gantry, a person at the e-stop, FSM 501)
@@ -7,10 +7,12 @@ gripper is over the target box opening, open, walk back.
 --go sequence (Enter at each prompt goes on; "q" + Enter or Ctrl-C stops):
   1. weight 0 -> 1 holding the measured arms; arms down -> init along --pre-path (skipped if already at init)
   2. load: gripper opens to --open-to; Enter closes it on the item (--no-load: keep the gripper as it is)
-  3. markers in --frames head frames -> target opening (pelvis frame); hand position from the measured joints
-  4. side step + forward step (LocoClient) so the point between the pads is over the opening; arm and waist held
-  5. markers again (logged only), gripper opens, wait
-  6. walk back the same steps (--no-return: stay), then init -> arms down along --pre-path, weight 1 -> 0
+  3. each round: markers in --frames head frames -> target opening (pelvis frame); pads centre from the measured
+     joints; walk GAIN of the error, sideways and forward at once (as approach_basket.py), settle, look again.
+     Ends within --tol, or after --rounds. Enter before the first walk (--confirm-each: before every walk)
+  4. gripper opens if the pads are within --drop-tol of the opening (else Enter drops anyway), wait
+  5. walk back what was walked (--no-return: stay), then init -> arms down along --pre-path, weight 1 -> 0
+Needs the walking service in FSM 501 (real/walk.py), as check_walk.py and approach_basket.py.
 Ctrl-C: walking stops, weight 1 -> 0 where the arm is.
 """
 import argparse
@@ -34,8 +36,58 @@ SAVED = HERE.parent / "s0b_teleop" / "poses" / "saved"
 LEFT = slice(0, 7)
 HAND_CLOSED, HAND_MAX = 0.0, 5.4
 PERIOD = 0.02
-SIDE_SPEED_MAX, FWD_SPEED_MAX = 0.20, 0.20
-SENDERS = "web_teleop.py|teleop_hand_and_arm|hand.py|goto_pose.py|exec_pick.py.*--go"
+GAIN = 0.7                        # walk this share of the error each round
+STEP_MAX = 0.15                   # at most this far per round, near [m]
+STEP_FAR, FAR_ERR = 0.30, 0.25    # while the error is over FAR_ERR, at most STEP_FAR per round [m]
+ROUNDS_MAX = 8
+SPEED_MAX = 0.10                  # [m/s]
+SENDERS = r"python[0-9.]* (-u )?(\S*/)?(web_teleop|goto_pose|exec_pick|hand|sweep_check_pose|check_walk|approach_basket)\.py( |$)|teleop_hand_and_arm"
+PAGE = "http://127.0.0.1:8070/api/task"
+
+
+def page_busy():
+    """The page's task state if it is running one, else None (also when unreachable)."""
+    import urllib.request
+    req = urllib.request.Request(PAGE, headers={"Origin": "http://127.0.0.1:8070", "Referer": "http://127.0.0.1:8070/"})
+    try:
+        t = json.load(urllib.request.urlopen(req, timeout=2))
+    except Exception:
+        return None
+    return f"task {t.get('id')} {t.get('state')} (stage {t.get('stage')})" if t.get("state") == "running" else None
+
+
+def walk_xy(loco, dx, dy, speed, tick):
+    """Walk dx forward and dy left [m] at once, both ending together, by time. Same as approach_basket.walk_xy."""
+    T = max(abs(dx), abs(dy)) / speed
+    vx, vy = dx / T, dy / T
+    t0, t_cmd = time.monotonic(), None
+    try:
+        while (t := time.monotonic() - t0) < T:
+            if t_cmd is None or t - t_cmd >= real_walk.CMD_EVERY:
+                code = loco.SetVelocity(vx, vy, 0.0, real_walk.CMD_LASTS)
+                t_cmd = t
+                if code != 0:
+                    raise real_walk.Refused(f"the walking service refused the step (code {code})")
+            tick()
+    finally:
+        loco.StopMove()
+    return T
+
+
+def plan_step(err, walked, max_fwd, max_side, gain=GAIN):
+    """err: opening minus pads centre (x fwd, y left) [m]; walked: commanded so far. -> (dx, dy, what limited it)."""
+    dx, dy = gain * err[0], gain * err[1]
+    why = []
+    n, cap = np.hypot(dx, dy), STEP_FAR if np.hypot(*err) > FAR_ERR else STEP_MAX
+    if n > cap:
+        dx, dy = dx * cap / n, dy * cap / n
+        why.append(f"capped to {cap} m")
+    nx, ny = np.clip(walked[0] + dx, -max_fwd, max_fwd), np.clip(walked[1] + dy, -max_side, max_side)
+    if nx != walked[0] + dx:
+        why.append(f"forward/back kept within {max_fwd} m in all")
+    if ny != walked[1] + dy:
+        why.append(f"side kept within {max_side} m in all")
+    return float(nx - walked[0]), float(ny - walked[1]), "; ".join(why)
 
 
 class Quit(Exception):
@@ -52,12 +104,15 @@ def main():
     ap.add_argument("--open-to", type=float, default=4.6, help="gripper angle for loading the item [rad]")
     ap.add_argument("--no-load", action="store_true", help="skip the load step")
     ap.add_argument("--frames", type=int, default=3, help="head frames to read markers from")
-    ap.add_argument("--side-speed", type=float, default=0.10, help="[m/s]")
-    ap.add_argument("--fwd-speed", type=float, default=0.10, help="[m/s]")
-    ap.add_argument("--settle", type=float, default=1.5, help="hold still after each walk [s]")
+    ap.add_argument("--speed", type=float, default=0.10, help=f"walk speed, at most {SPEED_MAX} [m/s]")
+    ap.add_argument("--rounds", type=int, default=4, help=f"look-and-walk rounds, at most {ROUNDS_MAX}")
+    ap.add_argument("--tol", type=float, default=0.03, help="aligned when the pads are this close to the opening [m]")
+    ap.add_argument("--drop-tol", type=float, default=0.05, help="open without asking within this [m]")
+    ap.add_argument("--confirm-each", action="store_true", help="Enter before every walk, not only the first")
+    ap.add_argument("--settle", type=float, default=1.0, help="hold still after each walk [s]")
     ap.add_argument("--drop-clear", type=float, default=0.12, help="pads centre must be this far above the rim [m]")
-    ap.add_argument("--max-side", type=float, default=0.45, help="[m]")
-    ap.add_argument("--max-fwd", type=float, default=0.15, help="[m]")
+    ap.add_argument("--max-side", type=float, default=0.45, help="sideways in all [m]")
+    ap.add_argument("--max-fwd", type=float, default=0.15, help="forward or back in all [m]")
     ap.add_argument("--box-offset", default="0,0,-0.08", help="opening from the marker centre, marker frame x,y,z [m]")
     ap.add_argument("--rim-dz", type=float, default=-0.0415, help="rim height from the offset point, pelvis z [m]")
     ap.add_argument("--no-return", action="store_true", help="do not walk back after the drop")
@@ -66,8 +121,8 @@ def main():
     a = ap.parse_args()
     if not 1 <= a.box <= BV.BOX_COUNT:
         sys.exit(f"--box is 1..{BV.BOX_COUNT}")
-    if not (0 < a.side_speed <= SIDE_SPEED_MAX and 0 < a.fwd_speed <= FWD_SPEED_MAX):
-        sys.exit(f"--side-speed and --fwd-speed are 0..{SIDE_SPEED_MAX} m/s")
+    if not (0 < a.speed <= SPEED_MAX and 1 <= a.rounds <= ROUNDS_MAX):
+        sys.exit(f"--speed 0..{SPEED_MAX} m/s, --rounds 1..{ROUNDS_MAX}")
     out = Path(a.out) / time.strftime("%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=True)
     log_f = open(out / "log.txt", "a")
@@ -77,9 +132,14 @@ def main():
         print(line, flush=True)
         log_f.write(time.strftime("%H:%M:%S ") + line + "\n"); log_f.flush()
 
-    busy = subprocess.run(["pgrep", "-af", SENDERS], capture_output=True, text=True).stdout.strip()
-    if a.go and busy:
-        sys.exit("other senders are running:\n  " + busy.replace("\n", "\n  ") + "\nnot sending")
+    if a.go:
+        why = page_busy()
+        if why:
+            sys.exit(f"the page is running {why}: nothing sent")
+        busy = subprocess.run(["pgrep", "-af", SENDERS], capture_output=True, text=True).stdout.strip()
+        busy = "\n".join(ln for ln in busy.splitlines() if " --go" in ln or "teleop" in ln or "goto_pose" in ln or " hand.py" in ln)
+        if busy:
+            sys.exit("other senders are running on rt/arm_sdk; stop them first:\n  " + busy.replace("\n", "\n  "))
 
     from real.arm_sdk import ARM_IDS, ArmSdkSender
     from real.camera import Camera
@@ -129,15 +189,13 @@ def main():
         xyz, why = BV.predict(best, a.box)
         return best, (None if xyz is None else np.asarray(xyz, float)), f"box {a.box} not seen: {why}"
 
-    def plan_step(xyz):
+    def error(xyz):
+        """-> (opening minus pads centre [x, y], pads height above the rim)."""
         tcp = hand_tcp()
-        dx, dy, above = float(xyz[0] - tcp[0]), float(xyz[1] - tcp[1]), float(tcp[2] - xyz[2])
-        say(f"plan: opening {np.round(xyz, 3).tolist()}, pads centre {np.round(tcp, 3).tolist()} -> "
-            f"side {dy:+.3f} m, forward {dx:+.3f} m, pads {above:.3f} m above the rim")
-        why = (f"pads only {above:.2f} m above the rim (needs {a.drop_clear:.2f})" if above < a.drop_clear else
-               f"side {dy:+.2f} m is past {a.max_side:.2f}" if abs(dy) > a.max_side else
-               f"forward {dx:+.2f} m is past {a.max_fwd:.2f}" if abs(dx) > a.max_fwd else None)
-        return dx, dy, why
+        err, above = np.array([xyz[0] - tcp[0], xyz[1] - tcp[1]]), float(tcp[2] - xyz[2])
+        say(f"opening {np.round(xyz, 3).tolist()}, pads centre {np.round(tcp, 3).tolist()}: error {err[0]:+.3f} forward, "
+            f"{err[1]:+.3f} left; pads {above:.3f} m above the rim")
+        return err, above
 
     if not a.go:
         q = q29()
@@ -146,8 +204,15 @@ def main():
         _, xyz, why = look("dry")
         say(why)
         if xyz is not None:
-            _, _, bad = plan_step(xyz)
-            say("would refuse: " + bad if bad else "would walk and drop")
+            err, above = error(xyz)
+            if above < a.drop_clear:
+                say(f"would refuse: pads only {above:.2f} m above the rim (needs {a.drop_clear:.2f})")
+            elif np.hypot(*err) <= a.tol:
+                say(f"within {a.tol} m: would not walk, would open")
+            else:
+                dx, dy, lim = plan_step(err, np.zeros(2), a.max_fwd, a.max_side)
+                say(f"first step would be: {dx:+.3f} m forward, {dy:+.3f} m left at {a.speed:g} m/s"
+                    f"{'; ' + lim if lim else ''}")
         say(f"pictures: {out}")
         return
 
@@ -170,7 +235,7 @@ def main():
     say(f"walking service in FSM {loco.fsm_id}")
 
     last = {"q": cur.copy(), "h": s.measured_hand(), "t": 0.0}
-    walked = []
+    walked = np.zeros(2)   # commanded forward, left [m]
     stop = {"now": False}
     lock = threading.Lock()
 
@@ -236,42 +301,23 @@ def main():
                 return True
             send(last["q"]); time.sleep(PERIOD)
 
-    def imu_yaw():
-        msg = getattr(s, "_state_msg", None)
-        return None if msg is None else float(msg.imu_state.rpy[2])
-
-    def walk(kind, amount, speed):
-        if abs(amount) < 0.01:
-            return
-        say(f"walk: {kind} {amount:+.3f} m at {speed} m/s")
-        tick = lambda: (send(last["q"]), time.sleep(PERIOD))  # noqa: E731
+    def walk(dx, dy):
+        say(f"  walk {dx:+.3f} m forward, {dy:+.3f} m left at {a.speed:g} m/s")
+        t0 = time.monotonic()
         try:
-            done = (walk_side(amount, speed, tick) if kind == "side" else
-                    real_walk.move(loco, kind, amount, speed, tick, imu_yaw, log=say))
-        except BaseException as e:
-            walked.append((kind, getattr(e, "done", 0.0), speed))
-            raise
-        walked.append((kind, done, speed))
+            walk_xy(loco, dx, dy, a.speed, lambda: (send(last["q"]), time.sleep(PERIOD)))
+        finally:
+            T = max(abs(dx), abs(dy)) / a.speed
+            walked[:] += np.array([dx, dy]) * min(1.0, (time.monotonic() - t0) / T)
         hold(a.settle)
 
-    def walk_side(amount, speed, tick):
-        """Sideways by time: + left. As real_walk.move with vy."""
-        T, v, t0, t_cmd = abs(amount) / speed, float(np.sign(amount)) * speed, time.monotonic(), None
-        try:
-            while (t := time.monotonic() - t0) < T:
-                if t_cmd is None or t - t_cmd >= real_walk.CMD_EVERY:
-                    code = loco.SetVelocity(0.0, v, 0.0, real_walk.CMD_LASTS)
-                    t_cmd = t
-                    if code != 0:
-                        raise real_walk.Refused(f"the walking service refused the side step (code {code})")
-                tick()
-        except BaseException as e:
-            e.done = amount * min(1.0, (time.monotonic() - t0) / T)
-            raise
-        finally:
-            loco.StopMove()
-        say(f"side: ended after {time.monotonic() - t0:.1f} s")
-        return amount
+    def walk_back():
+        while np.hypot(*walked) > 0.005:
+            v = -walked.copy()
+            n = np.hypot(*v)
+            if n > STEP_FAR:
+                v *= STEP_FAR / n
+            walk(*v)
 
     def on_sigint(sig, frame):
         stop["now"] = True
@@ -287,30 +333,42 @@ def main():
             ask("load: put the item between the pads, Enter closes the gripper (q quits)")
             hand_to(HAND_CLOSED, 1.0); hold(1.0)
             say(f"gripper at {s.measured_hand()}")
-        say("looking at the markers")
-        _, xyz, why = look("before", tick=lambda: send(last["q"]))
-        say(why)
-        if xyz is None:
-            raise Quit()
-        dx, dy, bad = plan_step(xyz)
-        if bad:
-            say("refused: " + bad)
-            raise Quit()
-        ask(f"Enter: side {dy:+.2f} m, forward {dx:+.2f} m, then open (q quits)")
-        walk("side", dy, a.side_speed)
-        walk("step", dx, a.fwd_speed)
-        say("after the walk:")
-        _, xyz2, why2 = look("after", tick=lambda: send(last["q"]))
-        if xyz2 is not None:
-            tcp = hand_tcp()
-            say(f"{why2}; pads centre is {xyz2[0] - tcp[0]:+.3f} m forward, {xyz2[1] - tcp[1]:+.3f} m side of the opening")
+        err = None
+        for r in range(1, a.rounds + 1):
+            say(f"round {r}: looking at the markers")
+            _, xyz, why = look(f"round{r}", tick=lambda: send(last["q"]))
+            say("  " + why)
+            if xyz is None:
+                raise Quit()
+            err, above = error(xyz)
+            if above < a.drop_clear:
+                say(f"  refused: pads only {above:.2f} m above the rim (needs {a.drop_clear:.2f})")
+                raise Quit()
+            if np.hypot(*err) <= a.tol:
+                say(f"  within {a.tol} m: aligned")
+                break
+            dx, dy, lim = plan_step(err, walked, a.max_fwd, a.max_side)
+            if max(abs(dx), abs(dy)) < 0.005:
+                say(f"  nothing left to walk within the limits ({lim})")
+                break
+            if r == 1 or a.confirm_each:
+                ask(f"Enter: walk {dx:+.3f} m forward, {dy:+.3f} m left{'  (' + lim + ')' if lim else ''} (q quits)")
+            elif lim:
+                say("  " + lim)
+            walk(dx, dy)
+        else:
+            _, xyz, why = look("final", tick=lambda: send(last["q"]))
+            say("  " + why)
+            err = None if xyz is None else error(xyz)[0]
+        say(f"walked in all (commanded): {walked[0]:+.3f} m forward, {walked[1]:+.3f} m left")
+        if err is None or np.hypot(*err) > a.drop_tol:
+            ask(f"pads {'?' if err is None else f'{np.hypot(*err):.3f}'} m from the opening (over {a.drop_tol}): "
+                "Enter opens anyway, q quits holding the item")
         hand_to(HAND_MAX, 1.0); hold(1.0)
         say(f"released, gripper at {s.measured_hand()}")
         if not a.no_return:
             ask("Enter walks back (q quits here)")
-            for kind, done, speed in walked[::-1]:
-                walk(kind, -done, speed)
-            walked.clear()
+            walk_back()
         ask("Enter: arm back down, weight 0")
         along(pre[::-1])
     except (KeyboardInterrupt, Quit) as e:
@@ -322,14 +380,14 @@ def main():
             say("Ctrl-C: weight 1 -> 0 here")
         else:
             stop["now"] = False
-            say("quit: holding; Enter: arm back down along the path, weight 0; Ctrl-C: weight 0 here")
+            say("quit: holding; Enter: arm back down along the path (no walk back), weight 0; Ctrl-C: weight 0 here")
             try:
                 import select
                 while not select.select([sys.stdin], [], [], 0)[0]:
                     send(last["q"]); time.sleep(PERIOD)
                 sys.stdin.readline()
-                if walked:
-                    say("not walked back: " + ", ".join(f"{k} {v:+.2f}" for k, v, _ in walked))
+                if np.hypot(*walked) > 0.005:
+                    say(f"not walked back: {walked[0]:+.3f} m forward, {walked[1]:+.3f} m left")
                 along(pre[::-1])
             except KeyboardInterrupt:
                 say("Ctrl-C: weight 1 -> 0 here")
