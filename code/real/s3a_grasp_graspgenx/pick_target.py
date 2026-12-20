@@ -37,26 +37,48 @@ ARM_NAMES = ["shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist_
 PRODUCT_MODEL = Path(os.environ.get("PRODUCT_MODEL", HERE.parents[2] / "records" / "products" / "model.npz"))
 LOOK_SURE = 0.9
 LOOK_MIN_PX = 1000        # smaller masks are slivers between products: the classifier reads them wrongly too often
+STRIP_LOW, STRIP_LONG, STRIP_SHORT = 0.06, 0.11, 0.035   # a strip: its middle this near the basket floor, at least this long, at most this wide [m]
+#   (measured on the robot's frames: the wall strips are 12-13 cm x 2-3 cm, 1 cm over the floor; a caramel box is 8.7 x 4.5 or 8.7 x 2.2 cm)
 LOOK_ITEM = {"can": "pringles", "bag": "chips", "caramel": "caramel"}
 _LOOK = {}
 
 
-def name_by_look(rgb, obs, found, points):
+def name_by_look(rgb, obs, found, points, basket=None):
     """Rename the masks in `found` (dicts with mask, item, prompt) whose product the classifier reads otherwise with
-    LOOK_SURE or more, slivers left as they are; `points(mask, obs)` gives a mask's points. Returns how many were renamed."""
+    LOOK_SURE or more, slivers left as they are; `points(mask, obs)` gives a mask's points. Returns how many were renamed.
+    A mask SAM3 called a caramel box keeps that name (the classifier has seen too few of them, and none from the white
+    back). With `basket`: a long thin strip low in the basket is the far wall seen through the near one, not a product;
+    it gets the item "other" and is no target."""
     if "model" not in _LOOK:
         _LOOK["model"] = None
         if PRODUCT_MODEL.exists():
             from core.product_classifier import ProductModel
             m = ProductModel.load(PRODUCT_MODEL)
             _LOOK["model"] = m if m.head else None     # only a model that learned from head-camera pieces
-    if _LOOK["model"] is None or not found:
+    if not found:
         return 0
     pieces = [SimpleNamespace(mask=f["mask"], points=points(f["mask"], obs)) for f in found]
     renamed = 0
+    if basket is not None:
+        for f, pc in zip(found, pieces):
+            P = np.asarray(pc.points, float)
+            if len(P) < 50 or float(np.median(P[:, 2])) > float(basket["floor"]) + STRIP_LOW:
+                continue
+            xy = P[:, :2] - np.median(P[:, :2], 0)
+            _, V = np.linalg.eigh(np.cov(xy.T))
+            ext = [float(np.percentile(xy @ V[:, k], 98) - np.percentile(xy @ V[:, k], 2)) for k in (1, 0)]   # long, short
+            if ext[0] >= STRIP_LONG and ext[1] <= STRIP_SHORT:
+                f.update(item="other", prompt=f"{f['prompt']} > not a product (a low strip)")
+                renamed += 1
+    if _LOOK["model"] is None:
+        return renamed
     for f, (kind, p) in zip(found, _LOOK["model"].predict(rgb, pieces)):
+        if kind == "other" and p >= LOOK_SURE and f["item"] != "other" and f["mask"].sum() >= LOOK_MIN_PX:
+            f.update(item="other", prompt=f"{f['prompt']} > not a product")     # the basket's lattice, a carton, a glove: no target
+            renamed += 1
+            continue
         item = LOOK_ITEM.get(kind)
-        if item is not None and p >= LOOK_SURE and item != f["item"] and f["mask"].sum() >= LOOK_MIN_PX:
+        if item is not None and p >= LOOK_SURE and item != f["item"] and f["item"] not in ("caramel", "other") and f["mask"].sum() >= LOOK_MIN_PX:
             f.update(item=item, prompt=f"{f['prompt']} > {item}")
             renamed += 1
     return renamed
@@ -81,6 +103,7 @@ def reach_score(pc):
 # where it is gripped; a can or a box keeps its place between the pads. Only part of an item may have been seen, so the
 # reach is never taken shorter than HANG[key][0], nor longer than the product is (HANG[key][1]).
 HANG = {"chips": (0.15, 0.21), "pringles": (0.08, 0.12), "caramel": (0.06, 0.09)}   # least, most [m]
+HANG_HIDDEN = 0.06                      # a bag reaches this much further than its seen part (measured on the robot: seen 0.095, hanging 0.14) [m]
 CARRY_OVER, PLACE_OVER = 0.08, 0.05     # free height over the basket rim / the box rim, under the hanging item [m]
 TCP_X, TIP_X = 0.111, 0.143             # gripper root -> point between the pads / end of the pads, along the approach [m]
 
@@ -92,7 +115,8 @@ def hang_below(pc, T_root, key):
     lo, hi = HANG.get(key, (0.15, 0.21))
     tcp = T_root[:3, 3] + TCP_X * T_root[:3, 2]
     far = float(np.percentile(np.linalg.norm(np.asarray(pc, float) - tcp, axis=1), 98)) if len(pc) else hi
-    return float(np.clip(far - (TIP_X - TCP_X), lo, hi))
+    hidden = HANG_HIDDEN if key == "chips" else 0.0     # only the top of a bag in the pile is seen: it goes on under its neighbours
+    return float(np.clip(far - (TIP_X - TCP_X) + hidden, lo, hi))
 
 
 def clearances(hang):

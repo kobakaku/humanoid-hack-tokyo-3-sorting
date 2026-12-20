@@ -1,0 +1,312 @@
+"""Walk the G1 up to the basket in small steps, looking at the basket markers with the head camera
+(ID 1 on the far wall of the basket, ID 2 on the near wall; both 50 mm and move with the basket), and stop when the basket is in reach. Only the marker position is used (its R and yaw are ambiguous).
+
+  python code/real/s0a_connect/approach_basket.py                       # dry run: reads the camera, sends nothing
+  python code/real/s0a_connect/approach_basket.py --frames ~/basket_cal/cal_111940.npz,...   # saved frames only: the table
+  python code/real/s0a_connect/approach_basket.py --go                  # walks: FSM 501, gantry, a person at the e-stop
+
+Each round: 3 frames -> the median ID 1 xyz in the pelvis frame (real.s2b_find_boxes.marker_pose.basket_pose, all_ids);
+in a frame without ID 1, ID 2 + ID2_TO_ID1 stands for it. The error to --target (default 0.55, 0.0: ID 1 0.55 m ahead,
+centered; the hand reached with ID 1 at 0.519..0.591 m); within --tol
+(2 cm) it ends; else it walks GAIN (70 %) of the error, at most STEP_FAR (0.30 m) per round while the error is over
+FAR_ERR (0.25 m), else at most STEP_MAX (0.15 m), at --speed (0.10 m/s at most),
+forward/back and sideways at once (Unitree's gait, LocoClient.SetVelocity), stops, waits --settle, and looks again.
+At most --rounds rounds (6; up to ROUNDS_MAX). Never forward once the marker is nearer than NEAR_MIN, nor so that it would come nearer; at most
+BACK_MAX back in all. The arms and the waist are held where they are over rt/arm_sdk the whole time (as check_walk.py).
+--go refuses while the page (8070) runs a task, or while another program sends on rt/arm_sdk.
+"""
+import argparse
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # code/: real.*
+from real import walk as real_walk
+from real.s2b_find_boxes.marker_pose import MarkerPoser, basket_pose
+
+PERIOD = 0.02                 # arm hold period [s]
+GAIN = 0.7                    # walk this share of the error each round
+STEP_MAX = 0.15               # at most this far per round, near [m]
+STEP_FAR, FAR_ERR = 0.30, 0.25   # while the error is over FAR_ERR, at most STEP_FAR per round (the farthest basket: ID 1 at 1.20 m) [m]
+ROUNDS_MAX = 8
+SPEED_MAX = 0.10              # [m/s]
+NEAR_MIN = 0.45               # ID 1 nearer than this: no step forward [m]
+BACK_MAX = 0.10               # at most this far back in all [m]
+REACH = (0.50, 0.59)          # ID 1 x at which the hand reaches the basket (measured 0.519 and 0.591 reach, 0.669 not; ~/basket_cal2) [m]
+ID_FAR, ID_NEAR = 1, 2        # basket markers: far wall, near wall
+ID2_TO_ID1 = np.array([0.30, 0.0, 0.0])   # ID 1 = ID 2 + this, in the pelvis frame (measured: 0.30 m apart front-back) [m]
+X_SANE, Y_SANE = (0.3, 1.6), 0.4   # a marker outside this is not trusted: stop [m]
+N_FRAMES = 3
+SENDERS = r"python[0-9.]* (-u )?(\S*/)?(web_teleop|goto_pose|exec_pick|hand|sweep_check_pose|check_walk)\.py( |$)|teleop_hand_and_arm"
+PAGE = "http://127.0.0.1:8070/api/task"
+
+
+def plan_step(xy, target, backed, gain=GAIN):
+    """xy: marker (x fwd, y left) in the pelvis frame. -> (dx, dy, why): the walk this round [m] (+x forward, +y left),
+    after the limits, and what limited it ("" if nothing)."""
+    ex, ey = xy[0] - target[0], xy[1] - target[1]   # marker farther than target -> walk forward; left -> walk left
+    dx, dy = gain * ex, gain * ey
+    why = []
+    n, cap = np.hypot(dx, dy), STEP_FAR if np.hypot(ex, ey) > FAR_ERR else STEP_MAX
+    if n > cap:
+        dx, dy = dx * cap / n, dy * cap / n
+        why.append(f"capped to {cap} m")
+    if dx > 0 and xy[0] < NEAR_MIN:
+        dx = 0.0
+        why.append(f"marker nearer than {NEAR_MIN} m: no forward")
+    elif dx > 0 and xy[0] - dx < NEAR_MIN:
+        dx = max(0.0, xy[0] - NEAR_MIN)
+        why.append(f"forward cut to keep the marker at {NEAR_MIN} m")
+    if dx < 0 and backed - dx > BACK_MAX:
+        dx = -max(0.0, BACK_MAX - backed)
+        why.append(f"back cut ({BACK_MAX} m in all)")
+    return dx, dy, "; ".join(why)
+
+
+def far_marker(found):
+    """found: basket_pose(..., all_ids=True) ({id: dict} or None). -> (ID 1 xyz, "id1" | "id2+0.30" | None)."""
+    if not found:
+        return None, None
+    if ID_FAR in found:
+        return np.array(found[ID_FAR]["xyz"]), "id1"
+    if ID_NEAR in found:
+        return np.array(found[ID_NEAR]["xyz"]) + ID2_TO_ID1, "id2+0.30"
+    return None, None
+
+
+def median_xyz(views):
+    """views: [(xyz or None, source)] -> (median xyz or None, frames seen, sources)."""
+    seen = [v for v, _ in views if v is not None]
+    src = sorted({s for _, s in views if s})
+    return (np.median(np.array(seen), axis=0), len(seen), src) if seen else (None, 0, src)
+
+
+def sane(xyz):
+    return X_SANE[0] < xyz[0] < X_SANE[1] and abs(xyz[1]) < Y_SANE
+
+
+def in_reach(x):
+    return REACH[0] <= x <= REACH[1]
+
+
+def frames_table(paths, target, tol):
+    """Saved frames: what the first round would walk, and where the marker would be after it (if the gait walked it
+    exactly), then the ideal rounds to within tol."""
+    poser = MarkerPoser()
+    print(f"target {target[0]:.3f}, {target[1]:+.3f} m; reach x {REACH[0]}..{REACH[1]} m; gain {GAIN}, step <= {STEP_FAR} m "
+          f"while the error > {FAR_ERR} m, else <= {STEP_MAX} m")
+    print(f"{'frame':<16}{'x':>7}{'y':>8}{'walk dx':>9}{'dy':>8}{'-> x':>8}{'y':>8}  reach  rounds(ideal)  limit")
+    for p in paths:
+        o = np.load(p)
+        found = basket_pose(o["rgb"], o["K"], o["depth"], o["q"], poser, all_ids=True)
+        xyz, src = far_marker(found)
+        name = Path(p).stem
+        seen = ", ".join(f"ID{i} {v['xyz'][0]:.3f},{v['xyz'][1]:+.3f}" for i, v in sorted((found or {}).items()))
+        if xyz is None:
+            print(f"{name:<16}  no basket marker seen: would stop")
+            continue
+        x, y = xyz[:2]
+        print(f"{name:<16}  seen: {seen}  -> ID 1 from {src}")
+        if np.hypot(x - target[0], y - target[1]) <= tol:
+            print(f"{name:<16}{x:7.3f}{y:+8.3f}{0:+9.3f}{0:+8.3f}{x:8.3f}{y:+8.3f}  {'yes' if in_reach(x) else 'NO ':<5}  0              within tol")
+            continue
+        dx, dy, why = plan_step((x, y), target, 0.0)
+        nx, ny = x - dx, y - dy
+        # ideal rounds: the gait walks exactly what is asked
+        cx, cy, backed, r = x, y, 0.0, 0
+        while np.hypot(cx - target[0], cy - target[1]) > tol and r < 20:
+            sx, sy, _ = plan_step((cx, cy), target, backed)
+            if abs(sx) < 1e-4 and abs(sy) < 1e-4:
+                break
+            backed += max(0.0, -sx)
+            cx, cy, r = cx - sx, cy - sy, r + 1
+        print(f"{name:<16}{x:7.3f}{y:+8.3f}{dx:+9.3f}{dy:+8.3f}{nx:8.3f}{ny:+8.3f}  {'yes' if in_reach(nx) else 'NO ':<5}  "
+              f"{r:<13}  {why}")
+
+
+def page_busy():
+    """The page's task state, if it is running one (else None). Unreachable page: None."""
+    import json
+    import urllib.request
+    req = urllib.request.Request(PAGE, headers={"Origin": "http://127.0.0.1:8070", "Referer": "http://127.0.0.1:8070/"})
+    try:
+        t = json.load(urllib.request.urlopen(req, timeout=2))
+    except Exception:
+        return None
+    return f"task {t.get('id')} {t.get('state')} (stage {t.get('stage')})" if t.get("state") == "running" else None
+
+
+def walk_xy(loco, dx, dy, speed, tick):
+    """Walk dx forward and dy left [m] at once, the larger at speed, both ending together (by time: open loop).
+    StopMove() is always sent at the end."""
+    T = max(abs(dx), abs(dy)) / speed
+    vx, vy = dx / T, dy / T
+    t0, t_cmd = time.monotonic(), None
+    try:
+        while (t := time.monotonic() - t0) < T:
+            if t_cmd is None or t - t_cmd >= real_walk.CMD_EVERY:
+                code = loco.SetVelocity(vx, vy, 0.0, real_walk.CMD_LASTS)
+                t_cmd = t
+                if code != 0:
+                    raise real_walk.Refused(f"the walking service refused the step (code {code})")
+            tick()
+    finally:
+        loco.StopMove()
+    return T
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--go", action="store_true", help="really walk")
+    ap.add_argument("--frames", help="comma-separated saved frames (rgb, depth, K, q): print the table, send nothing")
+    ap.add_argument("--target", default="0.55,0.0", help="ID 1 x,y in the pelvis frame to stop at [m]")
+    ap.add_argument("--tol", type=float, default=0.02, help="done within this [m]")
+    ap.add_argument("--speed", type=float, default=0.10, help=f"[m/s], at most {SPEED_MAX}")
+    ap.add_argument("--rounds", type=int, default=6, help=f"at most {ROUNDS_MAX}")
+    ap.add_argument("--settle", type=float, default=1.0, help="stand still this long after each step [s]")
+    ap.add_argument("--iface", default="enP2p1s0")
+    a = ap.parse_args()
+    target = tuple(float(v) for v in a.target.split(","))
+    if len(target) != 2 or not in_reach(target[0]):
+        sys.exit(f"--target x,y with x in the measured reach {REACH[0]}..{REACH[1]} m")
+    if not 0 < a.speed <= SPEED_MAX or not 1 <= a.rounds <= ROUNDS_MAX:
+        sys.exit(f"--speed 0..{SPEED_MAX} m/s, --rounds 1..{ROUNDS_MAX}")
+
+    if a.frames:
+        frames_table([str(Path(p).expanduser()) for p in a.frames.split(",")], target, a.tol)
+        return
+
+    from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelSubscriber
+    from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowState_
+    from real.camera import Camera
+
+    s = None
+    if a.go:
+        why = page_busy()
+        if why:
+            sys.exit(f"the page is running {why}: nothing sent")
+        busy = subprocess.run(["pgrep", "-af", SENDERS], capture_output=True, text=True).stdout.strip()
+        busy = "\n".join(ln for ln in busy.splitlines() if " --go" in ln or "teleop" in ln or "goto_pose" in ln or " hand.py" in ln)
+        if busy:
+            sys.exit("other senders are running on rt/arm_sdk; stop them first:\n  " + busy.replace("\n", "\n  "))
+        from real.arm_sdk import ArmSdkSender
+        s = ArmSdkSender(iface=a.iface, ramp_time=2.0, hand_side="left")
+        if not s.wait_state(3.0):
+            sys.exit("no rt/lowstate")
+        q_now = lambda: s.measured_q(range(29))
+    else:
+        try:
+            ChannelFactoryInitialize(0, a.iface)
+        except Exception:
+            sys.exit(f"cannot open {a.iface}. Is the LAN cable to the G1 plugged in?")
+        state = []
+        sub = ChannelSubscriber("rt/lowstate", LowState_)
+        sub.Init(lambda m: state.append(m) or (len(state) > 50 and state.pop(0)), 10)
+        t0 = time.monotonic()
+        while not state and time.monotonic() - t0 < 3:
+            time.sleep(0.01)
+        if not state:
+            sys.exit("no rt/lowstate")
+        q_now = lambda: np.array([state[-1].motor_state[i].q for i in range(29)])
+
+    try:
+        loco = real_walk.connect()
+        print(f"walking service answers (fsm id {loco.fsm_id})")
+        why = real_walk.not_walking(loco)
+    except RuntimeError as e:
+        loco, why = None, str(e)
+    if why:
+        print(why)
+        if a.go:
+            sys.exit("nothing sent")
+    cam, poser = Camera(), MarkerPoser()
+
+    def look():
+        views = []
+        for _ in range(N_FRAMES):
+            rgb, depth, K, _ = cam.read()
+            views.append(far_marker(basket_pose(rgb, K, depth, q_now(), poser, all_ids=True)))
+        return median_xyz(views)
+
+    if not a.go:
+        xyz, n, src = look()
+        if xyz is None:
+            print(f"no basket marker seen in {N_FRAMES} frames: would stop")
+        else:
+            x, y = xyz[:2]
+            print(f"marker at x {x:.3f}, y {y:+.3f}, z {xyz[2]:+.3f} m (median of {n}/{N_FRAMES}, from {'+'.join(src)}); "
+                  f"error {x - target[0]:+.3f}, {y - target[1]:+.3f} m; {'in' if in_reach(x) else 'out of'} reach")
+            if not sane(xyz):
+                print("outside the trusted range: would stop")
+            elif np.hypot(x - target[0], y - target[1]) <= a.tol:
+                print(f"within {a.tol} m: would not walk")
+            else:
+                dx, dy, lim = plan_step((x, y), target, 0.0)
+                print(f"first step would be: {dx:+.3f} m forward, {dy:+.3f} m left at {a.speed:g} m/s "
+                      f"({max(abs(dx), abs(dy)) / a.speed:.1f} s){'; ' + lim if lim else ''}")
+        print("nothing sent (add --go to walk)")
+        return
+
+    # --go: hold the arms and the waist where they are, from a thread, the whole time
+    from real.arm_sdk import ARM_IDS
+    arm = s.measured_q(ARM_IDS)
+    stop = threading.Event()
+
+    def hold():
+        while not stop.is_set():
+            s.update(arm)
+            time.sleep(PERIOD)
+    holder = threading.Thread(target=hold, daemon=True)
+    backed, walked = 0.0, np.zeros(2)
+    try:
+        s.engage()
+        holder.start()
+        while not s.arm_may_move():
+            time.sleep(PERIOD)
+        print("arms and waist held")
+        for r in range(1, a.rounds + 1):
+            xyz, n, src = look()
+            if xyz is None:
+                print(f"round {r}: no basket marker seen in {N_FRAMES} frames: stop")
+                break
+            x, y = xyz[:2]
+            print(f"round {r}: marker x {x:.3f}, y {y:+.3f} m ({n}/{N_FRAMES}, {'+'.join(src)}); error {x - target[0]:+.3f}, {y - target[1]:+.3f}")
+            if not sane(xyz):
+                print("  outside the trusted range: stop")
+                break
+            if np.hypot(x - target[0], y - target[1]) <= a.tol:
+                print(f"  within {a.tol} m: done")
+                break
+            dx, dy, lim = plan_step((x, y), target, backed)
+            if max(abs(dx), abs(dy)) < 0.005:
+                print(f"  nothing left to walk within the limits ({lim}): stop")
+                break
+            print(f"  walk {dx:+.3f} m forward, {dy:+.3f} m left{'  (' + lim + ')' if lim else ''}", flush=True)
+            walk_xy(loco, dx, dy, a.speed, lambda: time.sleep(PERIOD))
+            backed += max(0.0, -dx)
+            walked += (dx, dy)
+            time.sleep(a.settle)
+        else:
+            xyz, n, _ = look()
+            print(f"after {a.rounds} rounds: marker {'not seen' if xyz is None else f'x {xyz[0]:.3f}, y {xyz[1]:+.3f} m'}")
+        print(f"walked in all (commanded): {walked[0]:+.3f} m forward, {walked[1]:+.3f} m left")
+    except real_walk.Refused as e:
+        print(f"{e}: the robot stands where it is")
+    except KeyboardInterrupt:
+        print("Ctrl-C: the gait is stopped")
+    finally:
+        if loco is not None:
+            loco.StopMove()
+        s.release()
+        while s.busy():
+            time.sleep(PERIOD)
+        stop.set()
+        print("arms given back (weight 0)")
+
+
+if __name__ == "__main__":
+    main()

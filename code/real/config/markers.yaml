@@ -14,8 +14,9 @@ boxes:            # marker ID: {box: box number, size: m}
   5: {box: 5, size: 0.075}
   6: {box: 6, size: 0.075}
 
-basket:           # marker ID: {size: m}; the tag on the chair behind the basket (ID 1 is also box 1's, 0.075 m)
-  1: {size: 0.05}
+basket:           # marker ID: {size: m}; tags on the basket walls (same IDs as boxes 1 and 2, which are 0.075 m)
+  1: {size: 0.05}   # far wall (inside, facing the robot)
+  2: {size: 0.05}   # near wall (outside, facing the robot)
 
 calibration: {}   # marker ID: {size: m}, for the calibration sheet; no ID shared with boxes
 

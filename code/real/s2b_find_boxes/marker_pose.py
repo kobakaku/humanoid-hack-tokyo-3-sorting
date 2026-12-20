@@ -78,10 +78,22 @@ def _detector(family):
         params = ar.DetectorParameters()
         params.cornerRefinementMethod = ar.CORNER_REFINE_APRILTAG
         det = ar.ArucoDetector(ar.getPredefinedDictionary(getattr(ar, family)), params)
+        params2 = ar.DetectorParameters()
+        params2.cornerRefinementMethod = ar.CORNER_REFINE_SUBPIX   # the AprilTag refinement drops small tags at 2x
+        det2 = ar.ArucoDetector(ar.getPredefinedDictionary(getattr(ar, family)), params2)
 
         def detect(gray):
             corners, ids, _ = det.detectMarkers(gray)
-            return [] if ids is None else [(int(i), c.reshape(4, 2)) for i, c in zip(ids.ravel(), corners)]
+            out = [] if ids is None else [(int(i), c.reshape(4, 2)) for i, c in zip(ids.ravel(), corners)]
+            # small, far tags (the 50 mm basket tags at ~1 m) are often missed at full size: look again at 2x and
+            # add what is new (an ID may be seen twice, e.g. box 1 and the basket tag 1: compare by place)
+            big = cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+            corners2, ids2, _ = det2.detectMarkers(big)
+            for i, c in ([] if ids2 is None else zip(ids2.ravel(), corners2)):
+                c = (c.reshape(4, 2) + 0.5) / 2 - 0.5
+                if all(j != int(i) or np.linalg.norm(c.mean(0) - cj.mean(0)) > 10 for j, cj in out):
+                    out.append((int(i), c))
+            return out
         return detect
 
     import pupil_apriltags
@@ -185,7 +197,7 @@ def draw(img_bgr, poses, K, dist=None):
     return img_bgr
 
 
-def basket_pose(rgb, K, depth, q, poser=None):
+def basket_pose(rgb, K, depth, q, poser=None, all_ids=False):
     """The basket marker in the pelvis frame (waist at 0, as the planner), or None if it is not seen (or its size
     cannot be told from the box marker with the same ID). q: the 29 rt/lowstate joints when the frame was taken.
     Returns {"id", "xyz": [m], "R": 3x3 marker -> pelvis (x right, y up, z out of the face), "normal": z axis,
@@ -198,7 +210,12 @@ def basket_pose(rgb, K, depth, q, poser=None):
     found = [p for p in poser.detect(rgb, K, depth) if p.kind == "basket"]
     if not found:
         return None
-    p = min(found, key=lambda p: p.reproj_err)
+    if all_ids:
+        return {p.id: _basket_dict(Tc, p) for p in found}
+    return _basket_dict(Tc, min(found, key=lambda p: p.reproj_err))
+
+
+def _basket_dict(Tc, p):
     T = Tc @ p.T
     n = T[:3, 2]
     return {"id": p.id, "xyz": [round(float(v), 4) for v in T[:3, 3]], "R": T[:3, :3].round(4).tolist(),

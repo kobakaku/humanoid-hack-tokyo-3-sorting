@@ -565,7 +565,7 @@ def run(a, cache=CACHE):
                     nb = nb[nb[:, 2] < basket["rim"] + 0.02]
                 nb = nb[np.linalg.norm(nb[:, :2] - np.median(pc[:, :2], 0), axis=1) < 0.3]
                 nb = nb[rng.choice(len(nb), min(20000, len(nb)), replace=False)].astype(np.float32)
-                g, gaps, sinfo = shape_grasp.shape_grasps(turn(pc), turn(nb), basket_t, n_max=96, hint={"chips": "bag"}.get(key))   # in the turned frame
+                g, gaps, sinfo = shape_grasp.shape_grasps(turn(pc), turn(nb), basket_t, n_max=96, hint={"chips": "bag", "pringles": "cylinder", "caramel": "box"}.get(key))   # in the turned frame
                 gstats = {"shape": int(len(g)), "kind": sinfo.get("kind"), "n_pinch": sinfo.get("n_pinch"), "why": sinfo.get("why")}
                 direct = bool(sinfo.get("soft"))   # a bag: the item itself is not an obstacle for the hand
             elif direct:   # soft bag: press the open gripper into it and close; no GraspGenX
