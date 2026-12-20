@@ -963,7 +963,7 @@ def start_livecam(host="192.168.123.164"):
                 time.sleep(0.33)
             except Exception as e:
                 print("livecam:", repr(e)[:160], flush=True)
-                cam = None
+                # ZMQ subscribers reconnect automatically. Replacing Camera leaves its receiver threads subscribed.
                 time.sleep(2)
     threading.Thread(target=run, daemon=True).start()
 
