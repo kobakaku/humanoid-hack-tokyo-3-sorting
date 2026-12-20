@@ -98,6 +98,7 @@ def reach_score(pc):
 # where it is gripped; a can or a box keeps its place between the pads. Only part of an item may have been seen, so the
 # reach is never taken shorter than HANG[key][0], nor longer than the product is (HANG[key][1]).
 HANG = {"chips": (0.15, 0.21), "pringles": (0.08, 0.12), "caramel": (0.06, 0.09)}   # least, most [m]
+HANG_HIDDEN = 0.06                      # a bag reaches this much further than its seen part (measured on the robot: seen 0.095, hanging 0.14) [m]
 CARRY_OVER, PLACE_OVER = 0.08, 0.05     # free height over the basket rim / the box rim, under the hanging item [m]
 TCP_X, TIP_X = 0.111, 0.143             # gripper root -> point between the pads / end of the pads, along the approach [m]
 
@@ -109,7 +110,8 @@ def hang_below(pc, T_root, key):
     lo, hi = HANG.get(key, (0.15, 0.21))
     tcp = T_root[:3, 3] + TCP_X * T_root[:3, 2]
     far = float(np.percentile(np.linalg.norm(np.asarray(pc, float) - tcp, axis=1), 98)) if len(pc) else hi
-    return float(np.clip(far - (TIP_X - TCP_X), lo, hi))
+    hidden = HANG_HIDDEN if key == "chips" else 0.0     # only the top of a bag in the pile is seen: it goes on under its neighbours
+    return float(np.clip(far - (TIP_X - TCP_X) + hidden, lo, hi))
 
 
 def clearances(hang):
