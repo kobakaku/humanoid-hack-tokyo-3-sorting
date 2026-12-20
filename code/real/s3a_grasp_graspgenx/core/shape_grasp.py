@@ -308,7 +308,9 @@ def _fitted_rows(kind, R, c, pcs, rest, basket, c_all):
         lo, hi = float(np.percentile(t_seen, 5)), float(np.percentile(t_seen, 95))
         mid = (lo + hi) / 2
         slides = [(u, mid + t) for t in (0.0, -0.013, 0.013, -0.026, 0.026) if lo + FIT_END <= mid + t <= hi - FIT_END or t == 0.0]
-        width, lifts = 2 * CAN_R, (0.0, 0.012, 0.020, 0.028)                    # at 28 mm the pads still reach past the can's widest line
+        # The can's widest line must lie well inside the pads: stopped 28 mm higher the pad tips reach only 4 mm past it,
+        # and on the robot the can slid out of them as they closed (fingers ended at 0.7 and 0.04 rad, twice out of two).
+        width, lifts = 2 * CAN_R, (0.0, 0.012)
     else:
         closings = [R[:, 1], R[:, 2]]
         slides = [(R[:, 0], t) for t in (0.0, -0.025, 0.025)]
@@ -353,7 +355,7 @@ def _fitted_rows(kind, R, c, pcs, rest, basket, c_all):
                     if _wall_margin(_hand_points(p, Rg), basket) < WALL_NEED:
                         continue
                     free = short <= FIT_SINK
-                    sc = (1.5 if free else 1.2) - 3.0 * short - 2.0 * (abs(sl - slides[0][1]) + (lift if kind == "box" else 0.0))
+                    sc = (1.5 if free else 1.2) - 3.0 * short - 2.0 * (abs(sl - slides[0][1]) + lift)
                     if kind == "cylinder" and tilt >= FIT_CAN_TILT:             # held in simulated piles: 30 of 47 at 25-35 deg, 4 of 19 at 45 and more
                         sc -= 0.25 + 0.15 * _arm_prior(tilt, az) + 0.05 * (1.0 - abs(close[2])) + 0.05 * float((a * z).sum())
                     rows.append({"score": float(sc), "tilt": tilt, "az": az, "roll": 0.0, "e": float(PAD_HALF - lift), "w": float(w_), "tcp": p, "R": Rg,
