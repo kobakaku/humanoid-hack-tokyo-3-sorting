@@ -42,7 +42,7 @@ LOOK = [
     ('''                    found.append({"mask": m, "score": float(s), "item": k, "prompt": pr})
         res["time"]["sam3_s"] = round(time.time() - t, 2)''',
      '''                    found.append({"mask": m, "score": float(s), "item": k, "prompt": pr})
-        res["look_renamed"] = PT.name_by_look(rgb, obs, found, segment.points)
+        res["look_renamed"] = PT.name_by_look(rgb, obs, found, segment.points, basket)
         res["time"]["sam3_s"] = round(time.time() - t, 2)'''),
 ]
 BUDGET = [
