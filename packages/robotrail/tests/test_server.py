@@ -9,16 +9,19 @@ from robotrail.server import make_server
 
 
 class DashboardTests(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.store = Store(tmp.name)
-        self.server = make_server(self.store, 0)
+    def start(self, **kwargs):
+        self.server = make_server(self.store, 0, **kwargs)
         self.addCleanup(self.server.server_close)
         worker = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
         worker.start()
         self.addCleanup(self.server.shutdown)
         self.host = f'127.0.0.1:{self.server.server_port}'
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = Store(tmp.name)
+        self.start()
         self.record = dict(id='demo', task='pick', robot='test', started=1, ended=None, mode='real',
                            outcome='running', events=[], config={}, samples=[], media=[])
         self.store.save(self.record)
@@ -54,6 +57,18 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(latest['revision'], 3)
         self.request(url, dict(saved, verdict='success'))
         self.assertEqual(Store(self.store.root).get('demo')['label']['verdict'], 'success')
+
+    def test_shared_listener_cannot_write_even_with_matching_origin(self):
+        self.assertFalse(self.request('/api/runs')['read_only'])
+        with self.assertRaises(ValueError):
+            make_server(self.store, 0, share='0.0.0.0')
+        self.start(share='127.0.0.1')
+        self.assertTrue(self.request('/api/runs')['read_only'])
+        self.request('/api/runs', status=403, Host='other.example')
+        self.assertEqual(self.request('/api/runs/demo')['task'], 'pick')
+        data = dict(verdict='success', category='', notes='', updated=None)
+        self.request('/api/runs/demo/label', data, 403)
+        self.assertEqual(self.store.get('demo')['label']['verdict'], 'unreviewed')
 
     def test_media_confined_and_seekable(self):
         video = self.store.root / 'media' / 'demo.mp4'

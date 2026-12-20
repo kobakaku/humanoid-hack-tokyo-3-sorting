@@ -9,7 +9,7 @@ python -m pip install -e packages/robotrail
 robotrail serve --root logs/robotrail
 ```
 
-http://127.0.0.1:8078 を開く。SDK とサーバーで同じ作業ディレクトリまたは `ROBOTRAIL_HOME` を指定する。サーバーはループバックのみで待ち受ける。別の PC からは SSH で転送する。このポートに接続できるローカルユーザーは記録の閲覧と評価の変更ができる。
+http://127.0.0.1:8078 を開く。SDK とサーバーで同じ作業ディレクトリまたは `ROBOTRAIL_HOME` を指定する。既定ではループバックのみで待ち受ける。ローカルまたは SSH 転送で接続すると記録の閲覧と評価の変更ができる。`--share <LAN-IPv4>` を追加すると、指定したインターフェースの同じポートでも閲覧専用の画面を提供する。接続できる人は誰でも認証なしで記録・設定・メモを閲覧できる。
 
 ```python
 import robotrail as rt

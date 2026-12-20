@@ -9,7 +9,7 @@ python -m pip install -e packages/robotrail
 robotrail serve --root logs/robotrail
 ```
 
-Open http://127.0.0.1:8078. Use the same working directory or `ROBOTRAIL_HOME` for the SDK and server. The server listens only on loopback; use SSH forwarding for another machine. Any local user with access to the port can view data and change labels.
+Open http://127.0.0.1:8078. Use the same working directory or `ROBOTRAIL_HOME` for the SDK and server. The server listens on loopback by default. Local users and SSH tunnel users can view data and change labels. Add `--share <LAN-IPv4>` to also serve a read-only dashboard on that interface at the same port. Anyone who can reach it can see recordings, configuration and notes without authentication.
 
 ```python
 import robotrail as rt

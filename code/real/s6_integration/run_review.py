@@ -12,7 +12,7 @@ import time
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / 'packages/robotrail/src'))
 from robotrail import Store
-from robotrail.server import make_server
+from robotrail.server import dashboards
 
 
 def fingerprint(repo):
@@ -228,12 +228,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data', type=Path, default=REPO / 'logs/g1replay')
     parser.add_argument('--port', type=int, default=8078)
+    parser.add_argument('--share', metavar='IP', help='Also serve read-only on this LAN IPv4 address')
     args = parser.parse_args()
     data = args.data.resolve()
     store = Store(data.parent / 'robotrail')
-    with make_server(store, args.port, [data / 'tasks', data / 'attempts']) as server:
+    with dashboards(store, args.port, [data / 'tasks', data / 'attempts'], share=args.share) as server:
         threading.Thread(target=Recorder(data, store).watch, daemon=True).start()
-        print(f'RoboTrail: http://127.0.0.1:{server.server_port}', flush=True)
         server.serve_forever()
 
 

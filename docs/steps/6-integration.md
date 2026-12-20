@@ -21,7 +21,9 @@ T=/home/user/humanoid-hack-tokyo-3-sorting
 "$T/.venv/bin/python" -B code/real/s6_integration/run_review.py --data "$T/logs/g1replay"
 ```
 
-From your laptop, run `ssh -N -L 8078:127.0.0.1:8078 user@<Thor-IP>`. Open the RoboTrail link on either dashboard or http://127.0.0.1:8078. Stop the observer with Ctrl-C; it never sends robot commands. No additional dependencies are needed in Thor's `.venv`.
+To share with the team, append `--share <Thor-IP>` to the observer command. Use Thor's Wi-Fi IPv4 address. Anyone who can reach `http://<Thor-IP>:8078` can view recordings, metadata and notes without signing in. Both dashboard links use the current host.
+
+To edit reviews from your laptop, run `ssh -N -L 8078:127.0.0.1:8078 user@<Thor-IP>` and open http://127.0.0.1:8078. Stop the observer with Ctrl-C; it never sends robot commands. No additional dependencies are needed in Thor's `.venv`.
 
 Each `tasks/*/rec.jsonl` becomes one run. New planner records link retries to their attempt folders. Older recordings may only identify the last render folder via `video.txt`. Images and video appear when available. An observed working-tree fingerprint is not proof of the code already loaded by a running process. Inspect the timeline for later recovery events, then label the actual result. Neither `carried` nor a gripper release proves delivery. Reviews and generated overlays stay in `logs/robotrail/`; keep the original recordings for playback.
 

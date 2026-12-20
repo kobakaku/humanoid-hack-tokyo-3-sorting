@@ -81,7 +81,7 @@ canvas { display:block; width:100%; height:180px }
 </head>
 <body>
 <header><div class="wrap row between">
-  <div class="brand row"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><path d="M9 26h13a5 5 0 0 0 0-10h-8a4 4 0 0 1 0-8h12" stroke="white" stroke-width="3" fill="none"/><circle cx="9" cy="26" r="4" fill="#96f5ce"/></svg>RoboTrail <small>Run review</small></div>
+  <div class="brand row"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><path d="M9 26h13a5 5 0 0 0 0-10h-8a4 4 0 0 1 0-8h12" stroke="white" stroke-width="3" fill="none"/><circle cx="9" cy="26" r="4" fill="#96f5ce"/></svg>RoboTrail <small id="access">Run review</small></div>
   <div class="row"><small id="sync" role="status"></small><button id="refresh">Refresh</button></div>
 </div></header>
 <div class="wrap">
@@ -107,7 +107,7 @@ canvas { display:block; width:100%; height:180px }
         <section class="card">
           <div class="row between"><h1 id="title"></h1><span id="badge"></span></div>
           <p id="identity" class="sub"></p><p id="timing" class="sub space"></p>
-          <p id="outcome"></p>
+          <p id="outcome"></p><p id="reviewSummary" class="sub"></p>
         </section>
         <form id="review" class="card pair">
           <div class="wide row between"><h2>Manual review</h2><small id="updated"></small></div>
@@ -181,6 +181,8 @@ async function refresh(force=false) {
   try {
     const data=await request('/api/runs');
     if (token!==listToken) return;
+    $('access').textContent=data.read_only?'Read only':'Run review';
+    $('review').hidden=data.read_only;
     const changed=JSON.stringify(runs)!==JSON.stringify(data.runs);
     runs=data.runs; if (changed || force) renderList();
     $('sync').textContent='Synced '+new Date().toLocaleTimeString();
@@ -202,6 +204,7 @@ async function load(id) {
     $('identity').textContent=`${r.mode.toUpperCase()} · ${r.robot} · ${id}`;
     $('timing').textContent=date(r.started)+' · '+(r.ended==null?(r.outcome==='running'?'In progress':'End not observed'):(r.ended-r.started).toFixed(1)+' s');
     $('outcome').textContent='Machine outcome: '+(r.outcome || 'Not reported');
+    $('reviewSummary').textContent=$('review').hidden?[r.label.category,r.label.notes].filter(Boolean).join(' · '):'';
     if (!previous || !drafts.has(id)) fillReview(); else reviewState();
     renderMedia(r.media); draw();
     $('events').replaceChildren(...r.events.map(event=>{

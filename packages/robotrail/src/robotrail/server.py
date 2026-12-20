@@ -1,5 +1,8 @@
 """Serve recorded runs and manual reviews. No access to robot interfaces."""
 import argparse
+from contextlib import contextmanager
+from ipaddress import IPv4Address
+from threading import Thread
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 import json
@@ -11,10 +14,12 @@ from .storage import Conflict, Store
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 15
+
     def parse_request(self):
         if not super().parse_request():
             return False
-        if not re.fullmatch(r'(localhost|127\.0\.0\.1)(:\d+)?', self.headers.get('Host', '')):
+        if self.headers.get('Host') not in self.server.allowed_hosts:
             self.send_error(403)
             return False
         return True
@@ -76,7 +81,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(self.server.html)
             return
         if path == '/api/runs':
-            return self._json({'runs': self.server.store.list_runs()})
+            return self._json({'runs': self.server.store.list_runs(), 'read_only': self.server.read_only})
         match = re.fullmatch(r'/api/runs/([\w-]{1,128})(?:/media/(\d{1,6}))?', path)
         if not match:
             return self.send_error(404)
@@ -94,6 +99,8 @@ class Handler(BaseHTTPRequestHandler):
             pass  # A video player may seek before the previous range finished.
 
     def do_POST(self):
+        if self.server.read_only:
+            return self._json({'error': 'Shared dashboard is read-only'}, 403)
         match = re.fullmatch(r'/api/runs/([\w-]{1,128})/label', self.path)
         if not match:
             return self.send_error(404)
@@ -118,12 +125,40 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def make_server(store, port=8078, media_roots=()):
-    server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+def make_server(store, port=8078, media_roots=(), *, share=None):
+    host = '127.0.0.1' if share is None else str(IPv4Address(share))
+    if host == '0.0.0.0':
+        raise ValueError('Use the specific IPv4 address of the network interface to share')
+    server = ThreadingHTTPServer((host, port), Handler)
+    server.read_only = share is not None
+    names = [host] if server.read_only else [host, 'localhost']
+    server.allowed_hosts = {f'{name}:{server.server_port}' for name in names}
+    if server.server_port == 80:
+        server.allowed_hosts.update(names)
     server.store = store
     server.html = files('robotrail').joinpath('dashboard.html').read_bytes()
     server.media_roots = [store.root / 'media', *(Path(p).resolve() for p in media_roots)]
     return server
+
+
+@contextmanager
+def dashboards(store, port, media_roots=(), *, share=None):
+    """Keep review writes on loopback even when sharing the same store on a LAN."""
+    with make_server(store, port, media_roots) as local:
+        port = local.server_port
+        print(f'RoboTrail: http://127.0.0.1:{port}', flush=True)
+        if share is None:
+            yield local
+            return
+        with make_server(store, port, media_roots, share=share) as viewer:
+            thread = Thread(target=viewer.serve_forever, daemon=True)
+            thread.start()
+            print(f'RoboTrail (read-only): http://{share}:{port}', flush=True)
+            try:
+                yield local
+            finally:
+                viewer.shutdown()
+                thread.join()
 
 
 def main():
@@ -131,7 +166,7 @@ def main():
     cli.add_argument('command', choices=['serve'])
     cli.add_argument('--root')
     cli.add_argument('--port', type=int, default=8078)
+    cli.add_argument('--share', metavar='IP', help='Also serve read-only on this LAN IPv4 address')
     args = cli.parse_args()
-    with make_server(Store(args.root), args.port) as server:
-        print(f'RoboTrail: http://127.0.0.1:{server.server_port}', flush=True)
+    with dashboards(Store(args.root), args.port, share=args.share) as server:
         server.serve_forever()
