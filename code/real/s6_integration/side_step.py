@@ -19,10 +19,10 @@ perceive_geometry.find_boxes gives the boxes whose marker (ID = box number) is s
 
   step = reach_step(step, scene, arm, q29, held, payload, flat)   # optional, before side_step: see below
 
-The waist stays where the carry left it for the whole drop: no waist turn and no forward lean. place_fixed() plans
-the place (motion.Planner._place: over the box, straight down, open, raise, back to carry) with the waist held and
-from the arm's current pose (held.q7), not from a fixed home pose, so every lateral metre is walked by the side step
-and only the arm reaches.
+The arm and waist stay as the carry left them (whatever pose that is) until the drop: no waist turn, no forward
+lean, no straightening. place_fixed() plans the place (over the box, straight down, open, up, back to that pose)
+from the arm's current pose held.q7 with the waist held at held.waist in every sample, so every lateral metre is
+walked by the side step and only the arm reaches.
 
 Reach (reach_step): stepping until the marker is only just in view can leave the box at the edge of what the arm
 reaches. With the waist held at yaw w, the left arm reaches best with the box AIM_AZIMUTH to the left of the trunk's
@@ -105,41 +105,80 @@ def comfortable_dy(box, waist_yaw=0.0):
 
 
 def place_fixed(planner, box, held, payload=None, flat=False, drop=0.03):
-    """The place into box from the arm's current pose held.q7, with the waist held at held.waist (no turn, no lean).
-    -> segments, the first starting at held.q7; raises motion.Rejected if it cannot be planned.
+    """The place into box from the pose the carry left: the arm from held.q7, the waist held at held.waist the whole
+    time (no turn, no lean, no straightening). -> segments, the first starting at held.q7, the waist the same in
+    every sample; raises motion.Rejected if it cannot be planned.
 
-    motion.Planner._place starts from planner.carry_high. Here the planner's start is the held pose instead, so the
-    arm goes from wherever it is straight (joint interpolation, collision checked) to above the box. If that way is
-    blocked, the arm is routed first to the standard carry pose (motion.Planner.route: straight, else by way of its
-    via postures, every move checked) and the place is planned from there."""
+    Over the box -> straight down -> open -> straight up -> back to held.q7. The release spots, tool tilts and the
+    finger turn for a flat bag follow motion.Planner._place; every move is joint interpolation or a straight tool
+    line from the planner, checked against the scene. The move to above the box goes straight if that is clear,
+    else by way of the planner's via postures (motion.Planner.route); its first move may leave what the start
+    already overlaps."""
     import motion
-    yaw, lean = float(held.waist[0]), float(held.waist[1])
+    from kinematics import tool_pose
     waist, start = np.asarray(held.waist, float), np.asarray(held.q7, float)
-    planner.aim = lambda xy: yaw                    # this planner only: its waist stays at the held yaw
-    carry_high = planner.carry_high
-    try:
-        planner.carry_high = start                  # start, IK seed and the "loaded" pose of _place: the current pose
-        segs, _ = planner._place(box, waist, payload, drop, lean, flat)
-        return segs
-    except motion.Rejected as direct:
-        planner.carry_high = carry_high
-        touching = _touching(planner, start, waist, payload)   # what the arm or the item already overlaps at the start
+    length = payload[0] if payload else 0.05
+    if payload:   # a bag is wider than the box and folds as it goes in: over the box it counts as no wider than the opening
+        payload = (payload[0], min(payload[1], max(0.02, min(box.size) / 2 - 0.035)))
+    touching = _touching(planner, start, waist, payload)
+    heading = waist[0] + AIM_AZIMUTH
+    centre = np.asarray(box.center, float)
+    towards = -centre / max(np.linalg.norm(centre), 1e-6)                 # from the box to the robot
+    room = max(0.0, min(box.size) / 2 - 0.04)
+    deep = np.array([-np.sin(box.yaw), np.cos(box.yaw)])
+    deep = deep * (np.sign(deep @ towards) or 1.0)
+    long_room = 0.03 if flat else box.size[1] / 2 - 0.045
+    offsets = [np.zeros(2), towards * min(0.03, room), towards * room] + ([deep * long_room / 2, deep * long_room] if long_room > room else [])
+    along = np.array([np.cos(box.yaw), np.sin(box.yaw), 0.0])
+    last = None
+    for off in offsets:
+        xy = centre + off
+        for tilt in (0.0, 0.3, 0.6, 0.9, 1.2):          # straight down first, then leaning the tool forward more and more
+            ax = np.array([np.sin(tilt) * np.cos(heading), np.sin(tilt) * np.sin(heading), -np.cos(tilt)])
+            reach = length * np.cos(tilt)               # how far the held item hangs below the tool
+            for closing in ([along, -along, None] if flat else [None]):
+                T_over = tool_pose([xy[0], xy[1], box.rim_z + motion.OVER_RIM + reach], ax, closing)
+                T_low = T_over.copy()
+                T_low[2, 3] = max(box.rim_z + drop + min(reach, 0.10), box.rim_z + 0.02)
+                free = closing is None
+                try:
+                    q_over, there = _route_over(planner, T_over, start, waist, payload, touching, free)
+                    low = planner.line(q_over, T_over, T_low, waist, motion.HAND_CLOSED, payload, name="lower", free_roll=free)
+                    q_low = low.q7[-1]
+                    up = planner.joints(q_low, q_over, waist, motion.HAND_OPEN, name="raise")
+                    back = planner.route(q_over, start, waist, motion.HAND_OPEN, name="back to the start pose")
+                except motion.Rejected as e:
+                    last = e
+                    continue
+                release = motion.Segment("release", q_low[None], waist[None], motion.HAND_OPEN, pause=0.6)
+                return there + [low, release, up] + back
+    raise motion.Rejected(f"place with the waist held: {last}")
+
+
+def _solve(planner, T, waist, start, free):
+    """IK for the pose above the box, near the start pose first, else near the planner's carry poses."""
+    import motion
+    err = None
+    for seed in (start, planner.carry_high, planner.carry):
         try:
-            lead = planner.route(start, carry_high, waist, motion.HAND_CLOSED, payload, skip_first=touching, name="to carry (high)")
-            segs, _ = planner._place(box, waist, payload, drop, lean, flat)
-        except motion.Rejected as routed:
-            raise motion.Rejected(f"from the current pose: {direct}; by way of the carry pose: {routed}")
-        return lead + segs
-    finally:
-        planner.carry_high = carry_high
+            return planner.solve(T, waist, seed, "over the box", free_roll=free)
+        except motion.Rejected as e:
+            err = e
+    raise err
 
 
-def _shifted(scene, dy):
-    """The scene as it will be seen after a side step of dy (everything moves by -dy in the base frame)."""
-    sc = copy.deepcopy(scene)
-    for thing in list(sc.boxes) + ([sc.basket] if sc.basket is not None else []):
-        thing.center = np.asarray(thing.center, float) - [0.0, dy]
-    return sc
+def _route_over(planner, T_over, start, waist, payload, touching, free):
+    """Start pose -> above the box with the item. -> (arm angles above the box, segments).
+    First straight or by the via postures to an IK solution near the start pose; else up to the carry pose and on
+    to a solution near that one (an arm hanging low has its nearest solution on another branch)."""
+    import motion
+    try:
+        q_over = _solve(planner, T_over, waist, start, free)
+        return q_over, planner.route(start, q_over, waist, motion.HAND_CLOSED, payload, skip_first=touching, name="over the box")
+    except motion.Rejected:
+        lift = planner.route(start, planner.carry_high, waist, motion.HAND_CLOSED, payload, skip_first=touching, name="to carry (high)")
+        q_over = _solve(planner, T_over, waist, planner.carry_high, free)
+        return q_over, lift + planner.route(planner.carry_high, q_over, waist, motion.HAND_CLOSED, payload, name="over the box")
 
 
 def _touching(planner, q7, waist, payload):
@@ -150,6 +189,14 @@ def _touching(planner, q7, waist, payload):
     pts, radii = motion.spheres(planner.arm, q, motion.HAND_CLOSED, payload)
     T = planner.arm.fk(q, "torso_link")
     return tuple(c.name for c in planner.scene_world if motion.clearance(pts, radii, [c], T)[0] < planner.margin)
+
+
+def _shifted(scene, dy):
+    """The scene as it will be seen after a side step of dy (everything moves by -dy in the base frame)."""
+    sc = copy.deepcopy(scene)
+    for thing in list(sc.boxes) + ([sc.basket] if sc.basket is not None else []):
+        thing.center = np.asarray(thing.center, float) - [0.0, dy]
+    return sc
 
 
 def place_ok(scene, box, dy, arm, q29, held, payload=None, flat=False):
