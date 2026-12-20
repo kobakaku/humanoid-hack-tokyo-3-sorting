@@ -72,6 +72,13 @@ figure a,video { display:block; background:var(--ink); border-radius:5px; overfl
 img,video { width:100%; max-height:480px; object-fit:contain; display:block }
 img { aspect-ratio:4/3 }
 figcaption { font-size:13px; margin-top:5px; font-weight:600 }
+.jump { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:7px; margin:10px 0; align-items:center }
+.jump select { width:100%; font-size:14px; text-overflow:ellipsis }
+.jump button { width:42px; padding:8px 0; color:var(--jade) }
+.chapters { gap:6px; margin-bottom:8px }
+.chapters button,.eventSeek { color:var(--jade); font-size:13px; padding:6px 9px }
+.chapters button[aria-current=true] { background:var(--jade); border-color:var(--jade); color:white }
+.eventSeek { align-self:start; justify-self:start; padding:4px; border:0 }
 #events { max-height:360px; overflow:auto }
 .event { display:grid; grid-template-columns:76px 1fr; padding:10px 0; border-top:1px solid var(--line) }
 .event time { color:var(--jade); padding-top:2px }
@@ -233,13 +240,19 @@ async function load(id) {
     $('reviewSummary').textContent=$('review').hidden?[r.label.category,r.label.notes].filter(Boolean).join(' · '):'';
     if (!previous || !drafts.has(id)) fillReview(); else reviewState();
     renderDebug(r); renderMedia(r.media); renderVisual(r); draw();
+    const player=$('media').querySelector('video');
+    if (player) renderJumps(player,r);
     $('events').replaceChildren(...r.events.map(event=>{
       const row=node('div','','event'), body=node('div');
       body.append(node('b',event.stage),node('p',event.message));
       if (Object.keys(event.data).length) {
         const details=node('details'); details.append(node('summary','Data','sub'),node('pre',pretty(event.data))); body.append(details);
       }
-      row.append(node('time',(event.t-r.started).toFixed(2)+' s'),body); return row;
+      const stamp=(event.t-r.started).toFixed(2)+' s';
+      if (player && Number.isFinite(event.seek)) {
+        const jump=node('button','▶ '+stamp,'eventSeek'); jump.onclick=()=>playAt(event.seek); row.append(jump);
+      } else row.append(node('time',stamp));
+      row.append(body); return row;
     }));
     if (!r.events.length) $('events').textContent='No events recorded.';
     const {events,samples,media,debug,analysis,...metadata}=r;
@@ -278,10 +291,57 @@ function renderDebug(run) {
     scroll.append(table); box.append(scroll); root.append(box);
   }
 }
-function playAt(seconds) {
+function renderJumps(player,run) {
+  const fig=player.parentElement, old=fig.querySelector('.jump');
+  const events=run.events.filter(e=>Number.isFinite(e.seek));
+  const selected=old?.querySelector('select').value;
+  old?.remove(); fig.querySelector('.chapters')?.remove(); player.ontimeupdate=null;
+  if (!events.length) return;
+  const bar=node('div','','jump'), chapters=node('div','','row chapters');
+  const prev=node('button','◀'), next=node('button','▶'), picker=node('select');
+  prev.title='Previous event'; next.title='Next event';
+  prev.setAttribute('aria-label',prev.title); next.setAttribute('aria-label',next.title);
+  picker.setAttribute('aria-label','Jump to event');
+  picker.add(new Option(`Jump to event (${events.length})`,''));
+  const marks=[];
+  function jump(i) {
+    picker.value=String(i); playAt(events[i].seek,false); sync();
+  }
+  events.forEach((event,i)=>{
+    const time='+'+(event.t-run.started).toFixed(1)+' s';
+    const label=event.message.trim().replace(/^stage: /,'') || event.stage;
+    picker.add(new Option(`${time} · ${label.length>90?label.slice(0,89)+'…':label}`,String(i)));
+    if (event.chapter) {
+      // Several annotations can describe one frame. Keep all in the menu, one shortcut per frame.
+      if (marks.length && marks[marks.length-1][0]===event.seek) marks.pop()[1].remove();
+      const button=node('button',event.chapter); button.title=time+' · '+label;
+      button.onclick=()=>jump(i); chapters.append(button); marks.push([event.seek,button]);
+    }
+  });
+  if (selected && events[Number(selected)]) picker.value=selected;
+  function adjacent(direction) {
+    const now=player.currentTime;
+    if (direction>0) return events.findIndex(e=>e.seek>now+.01);
+    // Allow time to click again after jumping without replaying the same moment.
+    for (let i=events.length-1;i>=0;i--) if (events[i].seek<now-1) return i;
+    return now>events[0].seek+.01?0:-1;
+  }
+  function sync() {
+    const time=player.currentTime+.01;
+    prev.disabled=adjacent(-1)<0; next.disabled=adjacent(1)<0;
+    marks.forEach(([seek,button],i)=>button.setAttribute('aria-current',String(seek<=time && (!marks[i+1] || marks[i+1][0]>time))));
+  }
+  picker.onchange=()=>{ if (picker.value!=='') jump(Number(picker.value)); };
+  for (const [button,direction] of [[prev,-1],[next,1]]) button.onclick=()=>{
+    const i=adjacent(direction); if (i>=0) jump(i);
+  };
+  bar.append(prev,picker,next); fig.append(bar); if (marks.length) fig.append(chapters);
+  player.ontimeupdate=sync; sync();
+}
+function playAt(seconds,scroll=true) {
   const player=$('media').querySelector('video'); if (!player) return;
   player.currentTime=seconds;
-  player.scrollIntoView({block:'center'});
+  if (scroll) player.scrollIntoView({block:'center'});
   player.play().catch(()=>player.focus());
 }
 function renderVisual(run) {
@@ -322,7 +382,7 @@ function renderMedia(items) {
     if (!fig) {
       fig=node('figure', '',item.kind==='video'?'wide':''); fig.dataset.key=item.kind+url.href;
       const asset=node(item.kind==='video'?'video':'img');
-      asset.onerror=()=>fig.firstChild.replaceWith(node('small','Media unavailable','error'));
+      asset.onerror=()=>{ fig.firstChild.replaceWith(node('small','Media unavailable','error')); fig.querySelector('.jump')?.remove(); fig.querySelector('.chapters')?.remove(); };
       if (item.kind==='video') {
         asset.controls=true; asset.preload='metadata'; asset.playsInline=true;
         asset.defaultPlaybackRate=2; asset.playbackRate=2; fig.append(asset);
@@ -333,7 +393,7 @@ function renderMedia(items) {
       }
       asset.src=url.href; fig.append(node('figcaption')); box.append(fig);
     }
-    fig.lastChild.textContent=item.title; keep.add(fig);
+    fig.querySelector('figcaption').textContent=item.title; keep.add(fig);
   }
   for (const child of Array.from(box.children)) if (!keep.has(child)) child.remove();
   if (!keep.size) box.append(node('p','No media available.','sub'));

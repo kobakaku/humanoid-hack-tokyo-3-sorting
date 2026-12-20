@@ -1,5 +1,6 @@
 """Index G1 task recordings in RoboTrail. Reads files only; never imports the conductor or robot SDK."""
 import argparse
+from bisect import bisect_left
 import hashlib
 import json
 import logging
@@ -16,7 +17,7 @@ from robotrail.server import dashboards
 from diagnostics import diagnose, planner_logs, service_events
 from drop_review import drop_diagnosis, standalone_run
 from post_run import Analyst
-from visual_review import operator_cutoff
+from visual_review import FPS, operator_cutoff
 
 
 def fingerprint(repo):
@@ -226,6 +227,35 @@ def read_task(folder, store, environment):
     return run, sources
 
 
+def index_replay(run):
+    """Map task-clock events to the nearest rendered sample, excluding the frozen tail."""
+    if not run['samples'] or not any(m['kind'] == 'video' for m in run['media']):
+        return
+    frames = sorted((sample['t'], i) for i, sample in enumerate(run['samples']))
+    motion = run.get('debug', {}).get('visual', {}).get('at')
+    last = None
+    for event in run['events']:
+        t = event['t']
+        if not run['started'] <= t <= frames[-1][0]:
+            continue
+        i = bisect_left(frames, (t,))
+        if i and t - frames[i-1][0] <= frames[i][0] - t:
+            i -= 1
+        event['seek'] = frames[i][1] / FPS
+        stage, message = event['stage'], event['message']
+        chapter = None
+        if t == motion:
+            chapter = 'Arm motion'
+        elif message.startswith('stage: '):
+            chapter = message[7:].capitalize()
+        elif message.startswith('approach: looking'):
+            chapter = 'Approach'
+        elif stage in ('plan', 'close', 'lift', 'drop look', 'drop refused', 'release'):
+            chapter = stage.capitalize()
+        if chapter and chapter != last:
+            event['chapter'] = last = chapter
+
+
 def modified(path):
     try:
         return path.stat().st_mtime_ns
@@ -278,6 +308,7 @@ class Recorder:
                 if run:
                     if self.analyst:
                         self.analyst.attach(run, linked)
+                    index_replay(run)
                     self.store.save(run)
                     # Read again when an attempt becomes linked or the recorder stops without a terminal event.
                     if linked == sources and (run['ended'] or run['outcome'] == 'incomplete'):
