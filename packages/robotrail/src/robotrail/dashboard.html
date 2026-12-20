@@ -113,6 +113,15 @@ canvas { display:block; width:100%; height:180px }
 #diagnosis td:last-child { white-space:normal; min-width:100px }
 #diagnosis .advice { padding:14px 16px; background:var(--mint); border-left:3px solid var(--jade); margin:12px 0; color:#183f37 }
 #diagnosis .advice p+p { margin-top:6px; font-size:14px }
+#visual.alert { border-left:4px solid var(--shu) }
+#visual.alert h2,.motionFlag { color:var(--shu) }
+#visual p { margin:8px 0 }
+.filmstrip { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin:14px 0 8px }
+.filmstrip button { padding:0; overflow:hidden; font-size:13px }
+.filmstrip span { display:block; padding:6px }
+.filmstrip button:hover { border-color:var(--jade) }
+#visual canvas { height:125px; margin-top:6px }
+@media(max-width:650px) { .filmstrip { grid-template-columns:repeat(2,minmax(0,1fr)) } }
 </style>
 </head>
 <body>
@@ -145,6 +154,7 @@ canvas { display:block; width:100%; height:180px }
           <p id="identity" class="sub"></p><p id="timing" class="sub"></p>
           <p id="reviewSummary" class="sub"></p>
         </section>
+        <section class="card" id="visual" hidden></section>
         <section class="card" id="diagnosis" hidden></section>
         <form id="review" class="card pair">
           <div class="wide row between"><h2>Manual review</h2><small id="updated"></small></div>
@@ -200,6 +210,7 @@ function renderList() {
     }
     const outcome=node('span',r.outcome,'badge outcome'); outcome.dataset.state=r.outcome;
     line.append(node('small',r.mode.toUpperCase()),outcome);
+    if (r.motion) line.append(node('b','Arm motion during planning','motionFlag'));
     if (r.label.verdict!=='unreviewed') line.append(node('span','Review: '+r.label.verdict,'badge '+r.label.verdict));
     button.append(line,node('time',date(r.started)+(drafts.has(r.id)?' · Unsaved':'')));
     button.onclick=()=>select(r.id); return button;
@@ -245,7 +256,7 @@ async function load(id) {
     $('outcome').title='Machine outcome';
     $('reviewSummary').textContent=$('review').hidden?[r.label.category,r.label.notes].filter(Boolean).join(' · '):'';
     if (!previous || !drafts.has(id)) fillReview(); else reviewState();
-    renderDebug(r); renderMedia(r.media); draw();
+    renderDebug(r); renderMedia(r.media); renderVisual(r); draw();
     $('events').replaceChildren(...r.events.map(event=>{
       const row=node('div','','event'), body=node('div');
       body.append(node('b',event.stage),node('p',event.message));
@@ -272,7 +283,8 @@ function renderDebug(run) {
   const [finding,check]=(run.analysis?.text || '').split('\nNext check: ');
   if (d.headline && d.headline!==finding && d.headline!==run.outcome) root.append(node('p',d.headline,'end'));
   if (finding) {
-    const advice=node('div','','advice'); advice.append(node('p',finding));
+    const advice=node('div','','advice');
+    if (finding!==d.visual?.motion) advice.append(node('p',finding));
     if (check) { const next=node('p'); next.append(node('b','Next check: '),check); advice.append(next); }
     root.append(advice);
   }
@@ -290,9 +302,44 @@ function renderDebug(run) {
     scroll.append(table); box.append(scroll); root.append(box);
   }
 }
+function playAt(seconds) {
+  const player=$('media').querySelector('video'); if (!player) return;
+  player.currentTime=seconds;
+  player.scrollIntoView({block:'center'});
+  player.play().catch(()=>player.focus());
+}
+function renderVisual(run) {
+  const box=$('visual'), d=run.debug, v=d?.visual;
+  box.hidden=!v; box.replaceChildren(); if (!v) return;
+  box.classList.toggle('alert',!!v.motion);
+  const top=node('div','','row between');
+  top.append(node('h2',v.motion?'Arm motion during planning':'Camera review'));
+  box.append(top);
+  if (v.unavailable) { box.append(node('p',v.unavailable,'sub')); return; }
+  const play=node('button','▶  Replay moment','primary'); play.onclick=()=>playAt(v.seek); top.append(play);
+  if (v.motion) {
+    const timing=d.operator?` · ${Math.floor(d.cutoff-v.at)} s or more before ${d.operator}`:'';
+    box.append(node('p',v.motion),node('b',`Detected at +${(v.at-run.started).toFixed(1)} s${timing}`));
+    if (v.observation) box.append(node('p',v.observation));
+  }
+  const strip=node('div','','filmstrip');
+  for (const frame of v.frames) {
+    const asset=run.media[frame.index]; if (!asset || asset.role!=='keyframe') continue;
+    const button=node('button'), img=node('img'), label=`+${(frame.time-run.started).toFixed(1)} s`;
+    img.alt='Head camera'; img.src=asset.url; button.title='Play from '+label;
+    button.append(img,node('span','▶  '+label)); button.onclick=()=>playAt(frame.seek); strip.append(button);
+  }
+  box.append(strip);
+  if (v.motion) {
+    const chart=node('canvas'); chart.id='armChart'; chart.setAttribute('aria-label',v.label+' measured angle in radians');
+    box.append(node('small',v.label+' · measured angle (rad)'),chart);
+  }
+  if (v.peak!=null) box.append(node('small',`Largest change between consecutive camera frames${v.motion?' near the movement':''}: ${v.peak}% of pixels. Camera motion also affects this measure.`));
+}
 function renderMedia(items) {
   const box=$('media'), keep=new Set();
   for (const item of items) {
+    if (item.role==='keyframe') continue;
     let url; try { url=new URL(item.url,location.href); } catch { continue; }
     if (!item.url || url.origin!==location.origin || !/^https?:$/.test(url.protocol)) continue;
     let fig=Array.from(box.children).find(f=>!keep.has(f) && f.dataset.key===item.kind+url.href);
@@ -300,7 +347,10 @@ function renderMedia(items) {
       fig=node('figure', '',item.kind==='video'?'wide':''); fig.dataset.key=item.kind+url.href;
       const asset=node(item.kind==='video'?'video':'img');
       asset.onerror=()=>fig.firstChild.replaceWith(node('small','Media unavailable','error'));
-      if (item.kind==='video') { asset.controls=true; asset.preload='metadata'; asset.playsInline=true; fig.append(asset); }
+      if (item.kind==='video') {
+        asset.controls=true; asset.preload='metadata'; asset.playsInline=true;
+        asset.defaultPlaybackRate=2; asset.playbackRate=2; fig.append(asset);
+      }
       else {
         const link=node('a'); link.href=url.href; link.target='_blank'; link.rel='noopener'; link.title='Open full size';
         asset.alt=item.title; asset.loading='lazy'; link.append(asset); fig.append(link);
@@ -314,27 +364,36 @@ function renderMedia(items) {
 }
 function draw() {
   if (!current) return;
+  const v=current.debug?.visual;
+  if (v?.motion && $('armChart')) {
+    const window=current.samples.filter(s=>s.t>=v.at-3 && s.t<=v.at+8 && s.t<current.debug.cutoff && Number.isFinite(s.q?.[v.joint]));
+    if (window.length) plot($('armChart'),window.map(s=>[s.t-current.started,s.q[v.joint]]),125,'--shu');
+  }
   const points=current.samples.filter(s=>Number.isFinite(s.hand));
   $('plot').hidden=!points.length; if (!points.length) return;
-  let lo=Infinity, hi=-Infinity, end=0;
-  for (const s of points) { lo=Math.min(lo,s.hand); hi=Math.max(hi,s.hand); end=Math.max(end,s.t-current.started); }
+  const [lo,hi]=plot($('chart'),points.map(s=>[s.t-current.started,s.hand]),180,'--jade');
   $('range').textContent=`${lo.toFixed(2)} to ${hi.toFixed(2)} · ${points.length} samples`;
-  const c=$('chart'), w=c.clientWidth, d=devicePixelRatio, ctx=c.getContext('2d');
+}
+function plot(c,points,height,color) {
+  let lo=Infinity, hi=-Infinity;
+  for (const [,value] of points) { lo=Math.min(lo,value); hi=Math.max(hi,value); }
+  const range=[lo,hi], start=points[0][0], span=points[points.length-1][0]-start;
+  const w=c.clientWidth, d=devicePixelRatio, ctx=c.getContext('2d');
   const palette=getComputedStyle(c);
-  c.width=w*d; c.height=180*d; ctx.scale(d,d); ctx.font='12px system-ui'; ctx.fillStyle=palette.getPropertyValue('--muted');
+  c.width=w*d; c.height=height*d; ctx.scale(d,d); ctx.font='12px system-ui'; ctx.fillStyle=palette.getPropertyValue('--muted');
   if (lo===hi) { lo-=0.5; hi+=0.5; }
   for (let i=0;i<=4;i++) {
-    const y=16+i*33, x=60+(w-80)*i/4;
-    ctx.strokeStyle=palette.getPropertyValue('--line'); ctx.beginPath(); ctx.moveTo(60,y); ctx.lineTo(w-20,y); ctx.stroke();
+    const y=16+i*(height-48)/4, x=56+(w-84)*i/4;
+    ctx.strokeStyle=palette.getPropertyValue('--line'); ctx.beginPath(); ctx.moveTo(56,y); ctx.lineTo(w-28,y); ctx.stroke();
     ctx.fillText((hi-(hi-lo)*i/4).toFixed(2),2,y+4);
-    if (end || !i) ctx.fillText((end*i/4).toFixed(1)+'s',x-16,170);
+    if (span || !i) ctx.fillText((start+span*i/4).toFixed(1)+'s',x-16,height-10);
   }
-  ctx.strokeStyle=palette.getPropertyValue('--jade'); ctx.lineWidth=2; ctx.beginPath();
-  for (const s of points) {
-    const x=60+(w-80)*(s.t-current.started)/(end||1), y=16+132*(hi-s.hand)/(hi-lo);
+  ctx.strokeStyle=palette.getPropertyValue(color); ctx.lineWidth=2; ctx.beginPath();
+  for (const [t,value] of points) {
+    const x=56+(w-84)*(t-start)/(span||1), y=16+(height-48)*(hi-value)/(hi-lo);
     ctx.lineTo(x,y); if (points.length===1) ctx.arc(x,y,3,0,2*Math.PI);
   }
-  ctx.stroke();
+  ctx.stroke(); return range;
 }
 function fillReview() {
   const value=drafts.get(selected) || current.label;

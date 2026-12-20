@@ -15,6 +15,7 @@ from robotrail import Store
 from robotrail.server import dashboards
 from diagnostics import diagnose, planner_logs, service_events
 from post_run import Analyst
+from visual_review import operator_cutoff
 
 
 def fingerprint(repo):
@@ -143,7 +144,8 @@ def read_task(folder, store, environment):
             run['outcome'] = state
             message = data.get('error') or state
         else:
-            run['samples'].append({'t': t, 'hand': row.get('hand'), 'q': row.get('q', [])})
+            run['samples'].append({'t': t, 'hand': row.get('hand'), 'q': row.get('q', []),
+                                   'stage': row.get('stage'), 'camera': bool(row.get('img'))})
             continue
         run['events'].append(dict(t=t, stage=stage, message=message, data=data))
     if run['ended'] is None and time.time() - rows[-1]['t'] > 30:
@@ -186,6 +188,8 @@ def read_task(folder, store, environment):
     run['events'].sort(key=lambda e: e['t'])
     try:
         run['debug'] = diagnose(run, data, logs, service)
+        if run['ended']:
+            run['debug']['cutoff'], run['debug']['operator'] = operator_cutoff(run, service)
     except Exception:
         logging.exception('Incomplete diagnostics: %s', folder.name)
     return run, sources
@@ -250,9 +254,8 @@ def main():
     data = args.data.resolve()
     store = Store(data.parent / 'robotrail')
     with dashboards(store, args.port, [data / 'tasks', data / 'attempts'], share=args.share) as server:
-        analyst = Analyst(args.model, data, store.root) if args.model else None
-        if analyst:
-            threading.Thread(target=analyst.watch, daemon=True).start()
+        analyst = Analyst(args.model, data, store.root)
+        threading.Thread(target=analyst.watch, daemon=True).start()
         threading.Thread(target=Recorder(data, store, analyst).watch, daemon=True).start()
         server.serve_forever()
 

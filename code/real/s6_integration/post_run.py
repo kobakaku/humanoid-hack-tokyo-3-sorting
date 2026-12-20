@@ -4,7 +4,10 @@ import json
 import logging
 import threading
 import time
+from pathlib import Path
 from urllib.request import Request, urlopen
+
+from visual_review import basket_view, scan
 
 
 def options(run):
@@ -12,6 +15,11 @@ def options(run):
     facts = debug['facts']
     reason = debug['headline'].split(': switch it')[0][:200]
     text = '\n'.join([reason, *facts])
+    visual = debug.get('visual', {})
+    if visual.get('motion'):
+        return {'end': reason, 'outcome': run['outcome'], 'facts': [visual['motion']],
+                'checks': ['Compare the measured arm motion with the commanded hold, controller timing and motor fault logs before another real run.',
+                           'Check for gaps or competing commands in the arm control stream at the marked time. The video cannot identify the cause.']}
     checks = []
     if 'Placement blocked:' in text:
         checks.extend(['Check the recorded box opening and clearance against the arm workspace in offline IK before tuning grasps.',
@@ -67,9 +75,52 @@ class Analyst:
         self.root.mkdir(exist_ok=True)
         self.lock = threading.Lock()
         self.pending = {}
+        self.videos = {}
+
+    def idle(self):
+        try:
+            state = json.loads((self.data / 'task.json').read_text())
+            return state.get('state') in ('done', 'failed')
+        except (OSError, ValueError):
+            return False
+
+    def attach_video(self, run, sources):
+        video = next((Path(m['path']) for m in run['media'] if m['kind'] == 'video'), None)
+        if not video or run['mode'] != 'real':
+            return False
+        debug = run['debug']
+        path = self.root / (run['id'] + '.visual.json')
+        sources.extend([path, video])
+        folder = self.root.parent / 'media' / run['id']
+        cutoff = debug['cutoff']
+        recording = self.data / 'tasks' / run['id'].removeprefix('g1-') / 'rec.jsonl'
+        key = [self.model, video.stat().st_mtime_ns, recording.stat().st_mtime_ns, len(run['samples']), cutoff]
+        try:
+            saved = json.loads(path.read_text())
+            if saved['key'] != key:
+                raise ValueError('Replay changed')
+            visual = saved['visual']
+            for frame in visual.get('frames', []):
+                if not (folder / Path(frame['name']).name).is_file():
+                    raise ValueError('Missing frame')
+        except (OSError, ValueError, KeyError, TypeError):
+            with self.lock:
+                self.videos[path] = (run['ended'], key, video, run['samples'], folder, cutoff)
+            return True
+        for frame in visual.get('frames', []):
+            frame['index'] = len(run['media'])
+            run['media'].append(dict(title='Camera frame', kind='image', role='keyframe',
+                                     path=str(folder / Path(frame['name']).name)))
+        if visual.get('motion'):
+            run['events'].append(dict(t=visual['at'], stage='plan', message=visual['motion'], data={}))
+            run['events'].sort(key=lambda e: e['t'])
+        debug['visual'] = visual
+        return False
 
     def attach(self, run, sources):
         if not run['ended'] or not run.get('debug'):
+            return
+        if self.attach_video(run, sources) or not self.model:
             return
         evidence = options(run)
         key = hashlib.sha256(json.dumps([self.model, evidence], sort_keys=True).encode()).hexdigest()
@@ -87,24 +138,38 @@ class Analyst:
 
     def process(self):
         with self.lock:
-            if not self.pending:
+            if not self.videos and not self.pending:
                 return
-            path = max(self.pending, key=lambda p: self.pending[p][0])
-            ended, key, evidence = self.pending[path]
-        if time.time() - ended < 10:
+            queue = self.videos or self.pending
+            path = max(queue, key=lambda p: queue[p][0])
+            ended, key, *args = queue[path]
+        if time.time() - ended < 10 or not self.idle():
             return
-        # Fail closed during a task, a partially written state file, or an unknown state.
-        state = json.loads((self.data / 'task.json').read_text())
-        if state.get('state') not in ('done', 'failed'):
-            return
-        text = review(self.model, evidence)
+        if queue is self.videos:
+            video, samples, folder, cutoff = args
+            try:
+                visual = scan(video, samples, cutoff, folder, self.idle)
+            except Exception:
+                logging.exception('Could not decode %s', video.name)
+                visual = {'unavailable': 'Could not analyze the replay.'}
+            if visual is None:
+                return
+            frames = visual.get('frames', [])
+            if self.model and visual.get('motion') and len(frames) == 4 and self.idle():
+                try:
+                    visual['observation'] = basket_view(self.model, folder, frames)
+                except Exception:
+                    logging.exception('Vision review unavailable; keeping the measured evidence')
+            result = dict(key=key, visual=visual)
+        else:
+            result = dict(key=key, text=review(self.model, args[0]))
         with self.lock:
-            if self.pending[path][1] != key:
+            if queue[path][1] != key:
                 return
             tmp = path.with_suffix('.tmp')
-            tmp.write_text(json.dumps(dict(key=key, text=text)))
+            tmp.write_text(json.dumps(result))
             tmp.replace(path)
-            del self.pending[path]
+            del queue[path]
 
     def watch(self):
         while True:

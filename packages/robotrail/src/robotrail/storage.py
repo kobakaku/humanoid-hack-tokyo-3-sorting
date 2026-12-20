@@ -41,6 +41,7 @@ class Store:
         for field in ('debug', 'analysis'):
             if field in record:
                 detail[field] = record[field]
+        summary['motion'] = bool(record.get('debug', {}).get('visual', {}).get('motion'))
         summary['preview'] = next((i for i, item in enumerate(record['media']) if item['kind'] == 'image'), None)
         with self.connect() as db:
             db.execute('''INSERT INTO runs(id,started,summary,detail) VALUES (?,?,?,?)
