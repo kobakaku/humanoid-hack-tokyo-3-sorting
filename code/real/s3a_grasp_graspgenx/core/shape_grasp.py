@@ -45,6 +45,7 @@ FIT_MIN_POINTS = 1500   # with fewer points seen on it a can or a box is fitted 
 FIT_END = 0.012         # a grip on a can stays this far inside the stretch of it that is seen, along its axis [m]
 FIT_BOX_LONG = 0.055    # the long side of a caramel box must be seen over at least this length for its fit to be used [m]
 FIT_CAN_TILT = 45       # fitted grips on a can that come in this far from straight down, or further, come after the steeper ones [deg]
+BAG_TILT_FLAT = 55      # pinches on a bag that come in this far from straight down, or further, come a little later [deg]
 BAG_END = 0.025         # a pinch this near the end of what is seen of a bag, along its long side, comes later [m]
 FIT_SINK = 0.02         # a fingertip may have to push this far into a neighbour beside a fitted can or box [m]
 FIT_SIDE = 0.004        # free space wanted on each side of a fitted can or box between the open pads [m]
@@ -566,7 +567,9 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
                         sc = 0.40 * s_dep + 0.15 * s_w + 0.10 * s_cen + 0.10 * s_wall + 0.10 * s_flat + 0.15 * _arm_prior(tilt, az)
                         sc *= weight * 0.9 ** m["unknown"]
                         if D["kind"] == "bag" and m["e"] < BAG_PINCH_DEEP:   # a shallow pinch holds only the skin of a bag
-                            sc *= 0.3
+                            sc *= 0.15
+                        if D["kind"] == "bag" and tilt >= BAG_TILT_FLAT:     # coming in this flat held in 48 % of the simulated tries, at 25 deg in 69 %
+                            sc *= 0.85
                         if pose is not None:   # held in simulated piles: both faces between the pads 68 %, the film pinched in its own plane 48 %
                             if pose["tilt_deg"] >= EDGE_LEAN:      # a bag lying flat offers no such grip: leave its pinches as they are
                                 if abs(float(R[:, 0] @ pose["normal"])) < 0.7:
@@ -617,7 +620,7 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
     # press the open gripper into the top and close (ikpick.direct_grasps), reachable directions first. Only when nothing
     # else was found on the item: pressed into a bag's face the pads held it in 9 % of the simulated tries, and another
     # item is the better next try.
-    if soft and n_pinch == 0 and len(out) < n_max:
+    if soft and n_pinch == 0 and D["kind"] != "bag" and len(out) < n_max:   # never on a bag: 0 of 38 held, 7 of 82 before
         c = np.array([*D["top_center"], D["top_z"] - push])
         press = [(tilt, az, roll) for tilt in (35, 45, 55, 25) for az in (-15, 0, -30, -45, 15) for roll in (0.0, 45.0, 90.0, -45.0)]
         press.sort(key=lambda t: -_arm_prior(t[0], t[1]))
