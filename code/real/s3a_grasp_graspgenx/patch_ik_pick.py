@@ -2,10 +2,11 @@
 checked out from the branch). Each change is an exact text replacement; a change whose old text is not there exactly
 once is left out and said so. The file is copied to <name>.bak-<time> before anything is written.
 
-  python patch_ik_pick.py <path to ik_pick.py> [--hang] [--look] [--budget] [--dry]
+  python patch_ik_pick.py <path to ik_pick.py> [--hang] [--look] [--hint] [--budget] [--dry]
 
 --hang  carry and place as high as the held item reaches below the fingertips (pick_target.hang_below / clearances)
 --look  name SAM3 masks by the head-camera product classifier (pick_target.name_by_look): a part-hidden caramel box is found
+--hint  tell shape_grasps which product it is, also for the can and the caramel box (their known shapes are then fitted)
 --budget  core/ikpick.py next to it: stop trying the grasps of one item after PICK_BUDGET seconds and go on to the next item
 --dry   say what would change, write nothing
 Needs pick_target.py (and for --look core/product_classifier.py) from the same branch next to it.
@@ -45,6 +46,9 @@ LOOK = [
         res["look_renamed"] = PT.name_by_look(rgb, obs, found, segment.points, basket)
         res["time"]["sam3_s"] = round(time.time() - t, 2)'''),
 ]
+HINT = [
+    ('hint={"chips": "bag"}.get(key)', 'hint={"chips": "bag", "pringles": "cylinder", "caramel": "box"}.get(key)'),
+]
 BUDGET = [
     ("MAX_GRASPS = 128 ", "PICK_BUDGET = 12.0      # one item's grasps are tried for at most this long [s]; then the next item gets its turn\nMAX_GRASPS = 128 "),
     ('''    for i in cand[:20]:
@@ -80,11 +84,11 @@ def patch(path, flag, changes, dry):
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    if len(args) != 1 or not ({"--hang", "--look", "--budget"} & set(sys.argv)):
+    if len(args) != 1 or not ({"--hang", "--look", "--hint", "--budget"} & set(sys.argv)):
         sys.exit(__doc__)
     path, dry = args[0], "--dry" in sys.argv
     core = os.path.join(os.path.dirname(os.path.abspath(path)), "core", "ikpick.py")
-    for flag, target, changes in (("--hang", path, HANG), ("--look", path, LOOK), ("--budget", core, BUDGET)):
+    for flag, target, changes in (("--hang", path, HANG), ("--look", path, LOOK), ("--hint", path, HINT), ("--budget", core, BUDGET)):
         if flag in sys.argv:
             print(patch(target, flag, changes, dry))
 
