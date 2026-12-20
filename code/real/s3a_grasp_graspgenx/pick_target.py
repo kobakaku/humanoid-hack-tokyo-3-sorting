@@ -73,6 +73,10 @@ def name_by_look(rgb, obs, found, points, basket=None):
     if _LOOK["model"] is None:
         return renamed
     for f, (kind, p) in zip(found, _LOOK["model"].predict(rgb, pieces)):
+        if kind == "other" and p >= LOOK_SURE and f["item"] != "other" and f["mask"].sum() >= LOOK_MIN_PX:
+            f.update(item="other", prompt=f"{f['prompt']} > not a product")     # the basket's lattice, a carton, a glove: no target
+            renamed += 1
+            continue
         item = LOOK_ITEM.get(kind)
         if item is not None and p >= LOOK_SURE and item != f["item"] and f["item"] not in ("caramel", "other") and f["mask"].sum() >= LOOK_MIN_PX:
             f.update(item=item, prompt=f"{f['prompt']} > {item}")
