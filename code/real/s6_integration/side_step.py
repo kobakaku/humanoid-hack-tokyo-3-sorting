@@ -9,7 +9,8 @@ perceive_geometry.find_boxes gives the boxes whose marker (ID = box number) is s
              "left"    step left  (dy > 0, base frame y)
              "right"   step right (dy < 0)
              "look"    nothing to go by (no numbered box seen, or the numbers seen are not in one row in number
-                       order): turn the waist and look again, do not step blind
+                       order): take another frame and decide again; do not step blind. The waist does not turn
+                       in this phase, so a box outside the head camera's view is only found by stepping
 
   held = Held.of(sorter)                 # at the start of the phase: the arm, waist and hand as the carry left them
   side_step(robot, held, step)           # sideways only, the arm, waist and hand kept at `held` the whole time
@@ -17,14 +18,18 @@ perceive_geometry.find_boxes gives the boxes whose marker (ID = box number) is s
 
   step = reach_step(step, scene, arm, q29, held, payload, flat)   # optional, before side_step: see below
 
+The waist stays where the carry left it for the whole drop: no waist turn and no forward lean. place_fixed() plans
+the place (motion.Planner._place: over the box, straight down, open, raise, back to carry) with the waist held, so
+every lateral metre is walked by the side step and only the arm reaches.
+
 Reach (reach_step): stepping until the marker is only just in view can leave the box at the edge of what the arm
-reaches. The place planner (motion.Planner.place) turns the waist so the box sits AIM_AZIMUTH to the left of the
-trunk's forward, and the left arm reaches best there with the waist yaw near 0. So the comfortable side step puts the
-box at y = x * tan(AIM_AZIMUTH). Around that step, the place itself is planned on the URDF (IK and collision checks
-against the measured boxes, no motion) with the scene shifted as it will be after the step; the step whose place
-needs the least forward lean wins, the nearer to the comfortable one first. This needs no calibration beyond the
-URDF: the boxes come from the head camera through the URDF's camera pose, and each step is checked again by looking.
-Side step only: how far the boxes are ahead (x) is not changed here.
+reaches. With the waist held at yaw w, the left arm reaches best with the box AIM_AZIMUTH to the left of the trunk's
+forward (where motion.py aims it), so the comfortable side step puts the box at y = x * tan(w + AIM_AZIMUTH). Around
+that step the place itself is planned on the URDF (place_fixed: IK and collision checks against the measured boxes,
+nothing moves) with the scene shifted as it will be after the step; the first step in REACH_TRIES order whose place
+can be planned wins. This needs no calibration beyond the URDF: the boxes come from the head camera through the
+URDF's camera pose, and each step is checked again by looking.
+Side step only: how far the boxes are ahead (x) is set by the carry's back step (see reach_band()).
 
 The step goes through robot.walk (robot_io.RealG1: LocoClient velocity commands, Unitree's gait and balance), with
 rt/arm_sdk sent at the held targets every tick, so nothing above the waist moves while the feet do. The robot must be
@@ -58,8 +63,8 @@ ROW_FIT_TOL = 0.05            # a seen box may stand this far from the fitted ro
 ALONG_MIN = 0.94              # the fitted row must run this close to the boxes' label side (cosine)
 NEAR_ENOUGH = 0.04            # no step for less than this [m] (as sort_loop.NEAR_ENOUGH)
 STEP_MAX = 0.40               # longest single side step [m] (as sort_loop.STEP_MAX)
-AIM_AZIMUTH = 0.35            # the place planner aims the waist so the box sits this far left of forward [rad] (as motion.AIM_AZIMUTH)
-COMFORT_TOL = 0.08            # no step when the comfortable one is shorter than this: the waist covers it [m]
+AIM_AZIMUTH = 0.35            # the left arm reaches down best with the box this far left of the trunk's forward [rad] (as motion.AIM_AZIMUTH)
+COMFORT_TOL = 0.02            # no step when the comfortable one is shorter than this [m]: the waist does not turn, so only the arm covers it
 REACH_TRIES = (0.0, 0.05, -0.05, 0.10, -0.10)   # side steps tried around the comfortable one, in this order [m]
 
 
@@ -85,9 +90,19 @@ class Held:
         return cls(np.array(sorter.q7, float).copy(), np.array(sorter.waist, float).copy(), float(sorter.hand))
 
 
-def comfortable_dy(box):
-    """The side step that puts the box where the place planner aims the left arm with the waist straight."""
-    return float(box.center[1] - box.center[0] * np.tan(AIM_AZIMUTH))
+def comfortable_dy(box, waist_yaw=0.0):
+    """The side step that puts the box where the left arm reaches down best, the waist held at waist_yaw."""
+    return float(box.center[1] - box.center[0] * np.tan(waist_yaw + AIM_AZIMUTH))
+
+
+def place_fixed(planner, box, held, payload=None, flat=False, drop=0.03):
+    """The place into box with the waist held at held.waist (no turn, no lean): motion.Planner._place with the
+    planner's waist aim replaced by the held yaw. -> segments; raises motion.Rejected if it cannot be planned.
+    The segments start at planner.carry_high: the arm must be there (the carry's home pose) when they are played."""
+    yaw, lean = float(held.waist[0]), float(held.waist[1])
+    planner.aim = lambda xy: yaw                    # this planner only: its waist stays at the held yaw
+    segs, _ = planner._place(box, np.asarray(held.waist, float), payload, drop, lean, flat)
+    return segs
 
 
 def _shifted(scene, dy):
@@ -98,9 +113,9 @@ def _shifted(scene, dy):
     return sc
 
 
-def place_lean(scene, box, dy, arm, q29, held, payload=None, flat=False):
-    """Plan the place into box after a side step of dy, on the URDF only (nothing moves).
-    -> forward lean (waist pitch, rad) the plan needs, or None if no place can be planned from there."""
+def place_ok(scene, box, dy, arm, q29, held, payload=None, flat=False):
+    """Plan the place into box after a side step of dy, waist held, on the URDF only (nothing moves).
+    -> True if it can be planned from there."""
     import motion                                   # numpy-only planner; imported here so decide() needs no URDF
     sc = _shifted(scene, dy)
     target = replace(box, center=np.asarray(box.center, float) - [0.0, dy])
@@ -109,19 +124,18 @@ def place_lean(scene, box, dy, arm, q29, held, payload=None, flat=False):
     q = np.array(q29, float)
     q[12], q[14] = held.waist
     try:
-        segs, _ = motion.Planner(arm, motion.world_of(sc), q).place(target, held.waist, payload, flat=flat)
+        place_fixed(motion.Planner(arm, motion.world_of(sc), q), target, held, payload, flat)
     except motion.Rejected:
-        return None
-    over = next(s for s in segs if s.name == "over the box")
-    return float(over.waist[-1][1])
+        return False
+    return True
 
 
-def reach_step(step, scene, arm, q29, held, payload=None, flat=False, log=print, lean_of=place_lean):
+def reach_step(step, scene, arm, q29, held, payload=None, flat=False, log=print, ok_of=place_ok):
     """Change a Step so that after it the arm reaches the target box easily (see the module notes).
     A target that is still further away than one step is only walked towards; it is checked on the next look."""
     if step.box is None or step.action == "look":
         return step
-    ideal = comfortable_dy(step.box)
+    ideal = comfortable_dy(step.box, float(held.waist[0]))
     ideal = 0.0 if abs(ideal) < COMFORT_TOL else ideal
     if abs(ideal) > STEP_MAX + max(REACH_TRIES):
         dy = float(np.clip(ideal, -STEP_MAX, STEP_MAX))
@@ -129,19 +143,37 @@ def reach_step(step, scene, arm, q29, held, payload=None, flat=False, log=print,
     best = None
     for off in REACH_TRIES:
         dy = ideal + off
-        dy = 0.0 if abs(dy) < NEAR_ENOUGH else float(np.clip(dy, -STEP_MAX, STEP_MAX))
-        lean = lean_of(scene, step.box, dy, arm, q29, held, payload, flat)
-        log(f"  side step {dy:+.2f} m: " + ("no place plan" if lean is None else f"place plan with lean {lean:.2f} rad"))
-        if lean is not None and (best is None or lean < best[1] - 1e-6):
-            best = (dy, lean)
-            if lean < 1e-6:
-                break
+        dy = 0.0 if abs(dy) < COMFORT_TOL else float(np.clip(dy, -STEP_MAX, STEP_MAX))
+        ok = ok_of(scene, step.box, dy, arm, q29, held, payload, flat)
+        log(f"  side step {dy:+.2f} m: " + ("place planned" if ok else "no place plan"))
+        if ok:
+            best = dy
+            break
     if best is None:
-        dy, why = (0.0 if abs(ideal) < NEAR_ENOUGH else float(np.clip(ideal, -STEP_MAX, STEP_MAX))), "no place plan found near it, comfortable place taken"
+        dy, why = (0.0 if abs(ideal) < COMFORT_TOL else float(np.clip(ideal, -STEP_MAX, STEP_MAX))), "no place plan found near it, comfortable place taken"
     else:
-        dy, why = best[0], f"place planned with lean {best[1]:.2f} rad"
+        dy, why = best, "place planned with the waist held"
     action = "none" if dy == 0.0 else ("left" if dy > 0 else "right")
     return replace(step, action=action, dy=dy, reason=step.reason + f"; reach: {why}")
+
+
+def reach_band(arm, q29, held, payload=None, flat=False, xs=np.arange(0.20, 0.71, 0.02), box=None):
+    """How far ahead (x, base frame) a box may stand for the waist-held place to be planned, the box at the
+    comfortable y. For the carry's back step: stop where the boxes are inside this band. -> list of x that plan."""
+    import motion
+    from scene_types import Scene
+    box = box or row_of([1])[0]
+    q = np.array(q29, float)
+    q[12], q[14] = held.waist
+    good = []
+    for x in xs:
+        b = replace(box, center=np.array([x, x * np.tan(float(held.waist[0]) + AIM_AZIMUTH)]))
+        try:
+            place_fixed(motion.Planner(arm, motion.world_of(Scene(boxes=[b])), q), b, held, payload, flat)
+            good.append(round(float(x), 3))
+        except motion.Rejected:
+            pass
+    return good
 
 
 def side_step(robot, held, step, go=False, log=print):
