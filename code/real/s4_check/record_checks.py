@@ -3,7 +3,8 @@
   python record_checks.py [--out records/checks] [--url http://127.0.0.1:8070]
 
 Reading only: it subscribes to rt/lowstate, rt/dex1/left/state and the head camera, and asks the conductor's page
-for GET /task. It publishes nothing and posts nothing. One npz per stage change (and one a second during "check"):
+for GET /task. It publishes nothing and posts nothing. While a task runs, hand.csv gets a line every 0.3 s (time, task,
+stage, finger angle, waist and left-arm joints). One npz per stage change (and one a second during "check"):
 rgb, depth, K, q [29], hand (Dex1-1 angle, nan if none), task (the page's JSON as text), stage, t.
 The frames are for measuring a grasp check off the robot: what an empty and a full gripper look like at the check pose.
 """
@@ -58,14 +59,22 @@ def main():
         except Exception:
             continue
         key = (task.get("id"), task.get("state"), task.get("stage"))
+        if task.get("state") == "running" and now["q"] is not None:   # the finger angle and the arm through the whole task: a drop on the way shows here
+            with open(out / "hand.csv", "a", encoding="utf-8") as f:
+                f.write(f"{time.time():.2f},{task.get('id')},{task.get('stage')},{now['hand']:.3f}," + ",".join(f"{v:.3f}" for v in now["q"][12:22]) + "\n")
         again = task.get("stage") == "check" and task.get("state") == "running" and time.time() - last_save > 1.0
         if (key == last and not again) or now["q"] is None:
             continue
         last = key
         try:
             rgb, depth, K, _ = cam.read()
-        except Exception as e:
-            print(f"no frame: {e}", flush=True)
+        except Exception as e:      # the stream does not come back by itself after its sender was started again: connect anew
+            print(f"no frame: {e}; connecting again", flush=True)
+            try:
+                cam = Camera(host=a.camera_host)
+            except Exception:
+                pass
+            last = None
             continue
         name = f"{time.strftime('%Y%m%d-%H%M%S')}_{task.get('id')}_{task.get('stage')}_{task.get('state')}.npz"
         np.savez_compressed(out / name, rgb=rgb, depth=depth, K=K, q=now["q"], hand=now["hand"], task=json.dumps(task, ensure_ascii=False),
