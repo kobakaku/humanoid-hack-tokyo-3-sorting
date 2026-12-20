@@ -36,7 +36,9 @@ def read(task_dir):
             continue
         if "task" in r:
             info = r["task"]
-        elif any(k in r for k in ("line", "note", "end")):
+        elif any(k in r for k in ("line", "note", "end", "drop", "drop_end")):
+            events.append(r)
+        elif "approach" in r and info.get("schema", 0) >= 3:
             events.append(r)
         elif "plan" not in r and "side_step" not in r:
             samples.append(r)
@@ -159,13 +161,14 @@ def status(info, s, seen, t0, end):
         if last:
             c = col or ((0, 140, 0) if ": held" in last else (0, 0, 200) if ": empty" in last else (0, 120, 200))
             y = text(img, last, y + 6, c)
-    note = next((e["note"] for e in reversed(seen) if e.get("note")), None)
+    note = next((e.get("drop_end") or e.get("drop") or e.get("note") or e.get("approach")
+                 for e in reversed(seen) if any(k in e for k in ("drop_end", "drop", "note", "approach"))), None)
     if note:
         y = text(img, note, y + 6, (90, 90, 90))
     if end:
         e = end["end"]
         col = (0, 140, 0) if e["state"] == "done" else (0, 0, 200)
-        msg = e["state"].upper() + ("  " + e["error"] if e.get("error") else "")
+        msg = "CARRIED - landing unverified" if e.get("follow_drop") else e["state"].upper() + ("  " + e["error"] if e.get("error") else "")
         text(img, msg[:180], max(y + 10, H - 120), col, 0.55, 2)   # up to ~5 lines, above the bottom edge
     return img
 

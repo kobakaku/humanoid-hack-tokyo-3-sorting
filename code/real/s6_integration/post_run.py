@@ -20,6 +20,10 @@ def options(run):
         return {'end': reason, 'outcome': run['outcome'], 'facts': [visual['motion']],
                 'checks': ['Compare the measured arm motion with the commanded hold, controller timing and motor fault logs before another real run.',
                            'Check for gaps or competing commands in the arm control stream at the marked time. The video cannot identify the cause.']}
+    if debug.get('drop'):
+        return {'end': reason, 'outcome': run['outcome'], 'facts': [debug['drop']],
+                'checks': ['Compare the last opening estimate, pad offset and rim clearance with the release frame.',
+                           'Check the marker readings and gripper trace against the replay. Verify the landing separately.']}
     checks = []
     if 'Placement blocked:' in text:
         checks.extend(['Check the recorded box opening and clearance against the arm workspace in offline IK before tuning grasps.',
@@ -80,7 +84,12 @@ class Analyst:
     def idle(self):
         try:
             state = json.loads((self.data / 'task.json').read_text())
-            return state.get('state') in ('done', 'failed')
+            if state.get('state') not in ('done', 'failed'):
+                return False
+            # Legacy pages report done before the automatic drop starts. Avoid inference during that motion.
+            if (state.get('note') or '').startswith('carried: walking to box'):
+                return time.time() - (self.data / 'task.json').stat().st_mtime > 190
+            return True
         except (OSError, ValueError):
             return False
 
@@ -94,7 +103,10 @@ class Analyst:
         folder = self.root.parent / 'media' / run['id']
         cutoff = debug['cutoff']
         recording = self.data / 'tasks' / run['id'].removeprefix('g1-') / 'rec.jsonl'
+        focus = debug.get('drop_at')
         key = ['independent-frames', self.model, video.stat().st_mtime_ns, recording.stat().st_mtime_ns, len(run['samples']), cutoff]
+        if focus:
+            key.append(focus)
         try:
             saved = json.loads(path.read_text())
             if saved['key'] != key:
@@ -105,7 +117,7 @@ class Analyst:
                     raise ValueError('Missing frame')
         except (OSError, ValueError, KeyError, TypeError):
             with self.lock:
-                self.videos[path] = (run['ended'], key, video, run['samples'], folder, cutoff)
+                self.videos[path] = (run['ended'], key, video, run['samples'], folder, cutoff, focus)
             return True
         for frame in visual.get('frames', []):
             frame['index'] = len(run['media'])
@@ -146,9 +158,9 @@ class Analyst:
         if time.time() - ended < 10 or not self.idle():
             return
         if queue is self.videos:
-            video, samples, folder, cutoff = args
+            video, samples, folder, cutoff, focus = args
             try:
-                visual = scan(video, samples, cutoff, folder, self.idle)
+                visual = scan(video, samples, cutoff, folder, self.idle, focus)
             except Exception:
                 logging.exception('Could not decode %s', video.name)
                 visual = {'unavailable': 'Could not analyze the replay.'}

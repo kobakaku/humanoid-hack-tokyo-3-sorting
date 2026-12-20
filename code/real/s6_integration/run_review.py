@@ -14,6 +14,7 @@ sys.path.insert(0, str(REPO / 'packages/robotrail/src'))
 from robotrail import Store
 from robotrail.server import dashboards
 from diagnostics import diagnose, planner_logs, service_events
+from drop_review import drop_diagnosis, standalone_run
 from post_run import Analyst
 from visual_review import operator_cutoff
 
@@ -72,11 +73,18 @@ def add_attempt(run, directory, number, root):
         # Include recovery events after the task recorder closes, keeping their original timestamps.
         stage = event.get('stage', '')
         if stage in ('camera', 'sam3', 'graspgenx', 'ik', 'plan', 'close', 'lift', 'grasp check', 'walk',
-                     'carried', 'place check', 'release', 'released', 'task', 'stop', 'refused', 'walk refused'):
+                     'carried', 'place check', 'release', 'released', 'task', 'stop', 'refused', 'walk refused',
+                     'drop look', 'drop refused', 'placed', 'drop: arms down', 'walking back', 'turning back', 'drop'):
             data = {k: v for k, v in event.items() if k not in ('t', 'stage')}
             if stage == 'graspgenx' and event.get('mode') == 'shape':
                 stage = 'shape'
             message = event.get('why') or event.get('verdict') or event.get('result') or stage
+            if stage == 'drop look':
+                message = f"{event.get('source') or 'Box alignment'} · XY error {event.get('err')} m · above rim {event.get('above')} m"
+            elif stage == 'placed':
+                message = 'Release reported over box'
+            elif stage == 'walk' and event.get('kind') == 'xy':
+                message = f"Commanded step: {event.get('dx')} m forward, {event.get('dy')} m left"
             run['events'].append(dict(t=event['t'], stage=stage, message=prefix + str(message), data=data))
     add_media(run, directory / 'rgb.png', prefix + 'Head camera')
     if (directory / 'masks.npz').exists() and meta.get('status') in ('ok', 'fail'):
@@ -128,6 +136,15 @@ def read_task(folder, store, environment):
             message = data.get('reason') or f"Planner: {data['state']}"
         elif 'side_step' in row:
             message, data = 'Side step', {'step': row['side_step']}
+        elif 'approach' in row:
+            stage, message = 'approach', row['approach']
+            # The legacy renderer consumed an MP4 frame even for each approach log line.
+            if task.get('schema', 0) < 3:
+                run['samples'].append(dict(t=t, hand=None, q=[], stage='approach', camera=False))
+        elif 'drop' in row or 'drop_end' in row:
+            stage, message = 'box drop', row.get('drop') or row.get('drop_end')
+            if 'drop_end' in row:
+                run['ended'] = t
         elif 'line' in row:
             message = row['line']
             if message.startswith('stage: '):
@@ -137,19 +154,30 @@ def read_task(folder, store, environment):
             message = row['note']
         elif 'end' in row:
             data = row['end']
-            run['ended'] = t
+            if data.get('follow_drop'):
+                run['config'].update(follow_drop=True, carried_at=t)
+            else:
+                run['ended'] = t
             state = data.get('state', 'unknown')
             if state == 'done':
                 state = 'carried' if carried else 'completed (unverified)'
             run['outcome'] = state
             message = data.get('error') or state
         else:
-            run['samples'].append({'t': t, 'hand': row.get('hand'), 'q': row.get('q', []),
+            # Only the legacy simulation sampler writes `item`, even when its value is null.
+            mismatch = mode == 'real' and 'item' in row
+            if mismatch:
+                run['config']['sim_samples_excluded'] = run['config'].get('sim_samples_excluded', 0) + 1
+            run['samples'].append({'t': t, 'hand': None if mismatch else row.get('hand'), 'q': [] if mismatch else row.get('q', []),
                                    'stage': row.get('stage'), 'camera': bool(row.get('img'))})
             continue
         run['events'].append(dict(t=t, stage=stage, message=message, data=data))
     if run['ended'] is None and time.time() - rows[-1]['t'] > 30:
-        run['outcome'] = 'incomplete'
+        if run['config'].get('follow_drop'):
+            run['ended'] = rows[-1]['t']
+            run['config']['drop_recording_incomplete'] = True
+        else:
+            run['outcome'] = 'incomplete'
     # Older recorders identify only the render folder. Never guess retries by timestamp.
     base = folder.parent.parent / 'attempts'
     pointer = folder / 'video.txt'
@@ -169,6 +197,8 @@ def read_task(folder, store, environment):
                         run['config']['link'] = 'Render folder only; earlier attempts unknown'
     sources = []
     data = base.parent
+    if not task.get('schema') and any(e['message'].startswith('carried: walking to box') for e in run['events']):
+        sources.append(data / 'serve.log')
     service = service_events(data / 'serve.log', run)
     logs = planner_logs(data, run, attempts, service, sources)
     if not task.get('schema') and logs:
@@ -188,6 +218,7 @@ def read_task(folder, store, environment):
     run['events'].sort(key=lambda e: e['t'])
     try:
         run['debug'] = diagnose(run, data, logs, service)
+        drop_diagnosis(run)
         if run['ended']:
             run['debug']['cutoff'], run['debug']['operator'] = operator_cutoff(run, service)
     except Exception:
@@ -208,8 +239,26 @@ class Recorder:
         self.data, self.store = data.resolve(), store
         self.analyst = analyst
         self.seen = {}
+        self.drops = self.data.parents[1] / 'code/real/s5_place/out/drop_test'
+
+    def scan_drops(self):
+        for folder in self.drops.glob('*'):
+            if not re.fullmatch(r'\d{8}-\d{6}', folder.name) or folder.is_symlink():
+                continue
+            try:
+                stamp = (modified(folder / 'log.txt'), modified(folder))
+                if stamp == self.seen.get(folder):
+                    continue
+                run = standalone_run(folder)
+                if run:
+                    self.store.save(run)
+                if not run or run['outcome'] != 'running':
+                    self.seen[folder] = stamp
+            except Exception:
+                logging.exception('Skipping unreadable drop test: %s', folder.name)
 
     def scan(self):
+        self.scan_drops()
         for folder in sorted((self.data / 'tasks').glob('*'), reverse=True):
             if not re.fullmatch(r'\d+_\d{8}-\d{6}', folder.name) or folder.is_symlink():
                 continue
@@ -231,7 +280,7 @@ class Recorder:
                         self.analyst.attach(run, linked)
                     self.store.save(run)
                     # Read again when an attempt becomes linked or the recorder stops without a terminal event.
-                    if linked == sources and run['outcome'] != 'running':
+                    if linked == sources and (run['ended'] or run['outcome'] == 'incomplete'):
                         self.seen[folder] = (linked, stamp, environment)
                     else:
                         self.seen[folder] = (linked, None, environment)
@@ -253,10 +302,11 @@ def main():
     args = parser.parse_args()
     data = args.data.resolve()
     store = Store(data.parent / 'robotrail')
-    with dashboards(store, args.port, [data / 'tasks', data / 'attempts'], share=args.share) as server:
-        analyst = Analyst(args.model, data, store.root)
+    analyst = Analyst(args.model, data, store.root)
+    recorder = Recorder(data, store, analyst)
+    with dashboards(store, args.port, [data / 'tasks', data / 'attempts', recorder.drops], share=args.share) as server:
         threading.Thread(target=analyst.watch, daemon=True).start()
-        threading.Thread(target=Recorder(data, store, analyst).watch, daemon=True).start()
+        threading.Thread(target=recorder.watch, daemon=True).start()
         server.serve_forever()
 
 

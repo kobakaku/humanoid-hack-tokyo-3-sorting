@@ -53,7 +53,7 @@ def classes(d):
     for i in range(n):
         if cl[i] != "ok":
             continue
-        if ik is None or not ik["checked"][i]:
+        if ik is None or i >= len(ik["checked"]) or not ik["checked"][i]:
             cl[i] = "unchecked"
         elif not ik["pre_ok"][i]:
             cl[i] = "pre"

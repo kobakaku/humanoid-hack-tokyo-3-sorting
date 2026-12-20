@@ -1121,6 +1121,7 @@ def main():
         walked0 = len(rec["walked"])
         walked = np.zeros(2)
         err = None
+        final_look = None
         for r in range(1, DB.ROUNDS + 1):
             _, xyz, why, front = look()
             if xyz is None:
@@ -1130,9 +1131,11 @@ def main():
             err, above = np.array([xyz[0] - tcp[0], xyz[1] - tcp[1]]), float(tcp[2] - xyz[2])
             say(f"drop round {r}: {why}; opening {np.round(xyz, 3).tolist()}, pads {np.round(tcp, 3).tolist()}: "
                 f"error {err[0]:+.3f} forward, {err[1]:+.3f} left, pads {above:.2f} m above the rim", "drop look",
-                err=np.round(err, 3).tolist(), above=round(above, 3))
+                box=box, round=r, source=why, opening=np.round(xyz, 3).tolist(), pads=np.round(tcp, 3).tolist(),
+                err=np.round(err, 3).tolist(), above=round(above, 3), front=front)
             if above < DB.CLEAR:
-                say(f"drop: pads only {above:.2f} m above the rim (needs {DB.CLEAR}); still holding", "drop refused")
+                say(f"drop: pads only {above:.2f} m above the rim (needs {DB.CLEAR}); still holding", "drop refused",
+                    why=f"rim clearance {above:.3f} m below {DB.CLEAR} m minimum")
                 return back_from_drop(walked0)
             if np.hypot(*err) <= DB.TOL:
                 break
@@ -1147,18 +1150,21 @@ def main():
             walked += (dx, dy)
         else:
             _, xyz, why, _ = look()
+            final_look = dict(t=time.time(), source=why, opening=None)
             if xyz is not None:
                 tcp = DB.pads(q29())
                 err = np.array([xyz[0] - tcp[0], xyz[1] - tcp[1]])
+                final_look.update(opening=np.round(xyz, 3).tolist(), pads=np.round(tcp, 3).tolist(),
+                                  err=np.round(err, 3).tolist(), above=round(float(tcp[2] - xyz[2]), 3))
         if err is None or np.hypot(*err) > DB.DROP_TOL:
             say(f"drop: pads {'?' if err is None else f'{np.hypot(*err):.3f}'} m from the opening (over {DB.DROP_TOL}); still holding",
-                "drop refused")
+                "drop refused", why=f"alignment outside {DB.DROP_TOL} m or unavailable", final_look=final_look)
             return back_from_drop(walked0)
         rec["watch"] = None
         release_open()
         hold_still(1.0)   # the item falls into the box
         rec["placed"] = True
-        say("drop: released over the box", "placed")
+        say("drop: released over the box", "placed", box=box, final_look=final_look)
         for d in DB.BACK_AFTER_DROP:   # away from the table before the arms come down; walked back last (walk_back)
             T = d / DB.SPEED
             say(f"drop: step back {d:.2f} m ({T:.1f} s{', sim: not moving' if a.sim else ''})", "walk", kind="back", amount=-d)

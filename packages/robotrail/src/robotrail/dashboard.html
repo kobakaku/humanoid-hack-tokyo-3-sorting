@@ -121,7 +121,7 @@ canvas { display:block; width:100%; height:180px }
       <div class="row between"><h2>Runs</h2><small id="count"></small></div>
       <div class="filters">
         <input id="search" type="search" placeholder="Search task, robot or ID" aria-label="Search runs">
-        <select id="mode" aria-label="Mode"><option value="">All modes</option><option>Real</option><option>Sim</option><option>Unknown</option></select>
+        <select id="mode" aria-label="Mode"><option value="">All modes</option><option>Real</option><option>Sim</option><option>Dry run</option><option>Unknown</option></select>
         <select id="filter" aria-label="Manual label"><option value="">All labels</option></select>
       </div>
       <nav id="runs" aria-label="Select a run"></nav>
@@ -225,7 +225,7 @@ async function load(id) {
     const previous=current; current=r; $('status').textContent=''; $('detail').hidden=false;
     $('title').textContent=r.task || r.id; renderVerdict(r.label);
     $('identity').textContent=`${r.mode.toUpperCase()} · ${r.robot}`;
-    $('timing').textContent=date(r.started)+' · '+(r.ended==null?(r.outcome==='running'?'In progress':'End not observed'):(r.ended-r.started).toFixed(1)+' s');
+    $('timing').textContent=date(r.started)+' · '+(r.ended==null?(r.outcome==='running'?'In progress':r.config.follow_drop?'Observing drop':'End not observed'):(r.ended-r.started).toFixed(1)+' s');
     $('outcome').textContent=r.outcome || 'Not reported'; $('outcome').dataset.state=r.outcome;
     $('outcome').title='Machine outcome';
     $('reviewSummary').textContent=$('review').hidden?[r.label.category,r.label.notes].filter(Boolean).join(' · '):'';
@@ -287,7 +287,7 @@ function renderVisual(run) {
   box.hidden=!v; box.replaceChildren(); if (!v) return;
   box.classList.toggle('alert',!!v.motion);
   const top=node('div','','row between');
-  top.append(node('h2',v.motion?'Arm motion during planning':'Camera review'));
+  top.append(node('h2',v.motion?'Arm motion during planning':v.phase==='box drop'?'Box drop · camera review':'Camera review'));
   box.append(top);
   if (v.unavailable) { box.append(node('p',v.unavailable,'sub')); return; }
   const play=node('button','▶  Replay moment','primary'); play.onclick=()=>playAt(v.seek); top.append(play);

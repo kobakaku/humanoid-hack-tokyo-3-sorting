@@ -26,19 +26,34 @@ def service_events(path, run):
     start = time.strftime('%H:%M:%S', time.localtime(run['started']))
     task_id = run['config']['id']
     active, result = False, []
+    # Legacy recorders stop at carry. Only collect drop lines after an explicit task-owned handoff.
+    after_carry = any(e['message'].startswith('carried: walking to box') for e in run['events']) and not run['config'].get('follow_drop')
+    dropping = False
     with path.open('rb') as src:
         src.seek(max(0, path.stat().st_size - 2_000_000))
         for line in src.read().decode(errors='replace').splitlines():
             clock, msg = line[:8], line[9:]
             if re.match(r'task \d+ .* -> box ', msg):
+                dropping = False
                 active = clock == start and msg.startswith(f'task {task_id} ')
                 if active:
                     result = []
             if not active:
                 continue
+            if after_carry and msg.startswith(f'task {task_id} done'):
+                dropping = True
+                continue
+            if dropping:
+                if line.startswith(('exec: task: done', 'exec: task: failed', 'exec: released')):
+                    break
+                if line.startswith(('exec: drop', 'exec: release: opened', 'exec: back: walk')):
+                    result.append(['After carry', line[6:406]])
+                continue
             if msg.startswith((f'task {task_id} failed', f'task {task_id} done')):
                 break
-            if msg.startswith(('plan at init ->', 'plan again ->')):
+            if msg.startswith('plan again (before moving) -> Planning'):
+                result.append([clock, 'Preplan retry -> Planning'])
+            elif msg.startswith(('plan at init ->', 'plan again ->')):
                 result.append([clock, msg.split(' (')[0]])
             elif msg.startswith('POST /api/stop'):
                 result.append([clock, 'Operator: Stop'])
@@ -183,9 +198,13 @@ def diagnose(run, data, logs, service):
             facts.insert(0, f'Operator Release at {release} preceded the successful plan log closing around {ready}. No pickup stage recorded.')
         else:
             facts.insert(0, 'A plan was found, but no pickup stage was recorded.')
+    if config.get('sim_samples_excluded'):
+        facts.insert(0, f"Recorder mode mismatch: excluded {config['sim_samples_excluded']} simulated samples from this real task. The rendered robot may show simulated poses.")
     if config.get('link') and not service:
         facts.append(config['link'])
+    approach = [[round(e['t'] - run['started'], 2), e['message']] for e in run['events'] if e['stage'] == 'approach']
     tables = [table('Planning attempts · saved snapshot counts', '#|Log start|Server s|Result|Masks|Grasps|IK valid|Chosen|Budget hit|Log closed ~', plans),
+              table('Basket approach · marker readings and commanded steps', 'Time s|Observation', approach),
               table('Service log · operator and planner', 'Time|Event', service),
               table('Grasp and lift search', 'Plan / target / yaw|Raw|Pre IK|Grip IK|Both|Tried|Lift m|View OK|Carry|Place', trials),
               table('Candidate notes · collisions and rejections', 'Plan / target / yaw|Grasp|Reason', rejected),

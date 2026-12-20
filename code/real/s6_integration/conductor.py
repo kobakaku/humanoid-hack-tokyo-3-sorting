@@ -7,6 +7,7 @@ s3a_grasp_graspgenx, the mover s5_place, the init path s0b_teleop/poses.
 import argparse
 import json
 import os
+import queue
 import re
 import shlex
 import signal
@@ -311,7 +312,7 @@ class PlanJob:
         self.extra = EXEC.plan_args(avoid=at_init) + CONDUCT.place_args(item)   # --waist-deg (reach yaws) always, as the cycle plans; --avoid only in the cycle
         self.place_xyz = CONDUCT.box_xyz() if "--place" in self.extra else None   # the box point this plan places at (place check)
         # Keep the owner even if a Stop or a new order arrives before the planner returns.
-        self.record_task = CONDUCT.task if at_init and CONDUCT.task and CONDUCT.task['state'] in ('running', 'waiting') else None
+        self.record_task = CONDUCT.task if (at_init or pre) and CONDUCT.task and CONDUCT.task['state'] in ('running', 'waiting') else None
         self.t0 = time.time()
         self._set("frame")
         threading.Thread(target=self._run, daemon=True).start()
@@ -746,8 +747,10 @@ class ExecJob:
 
     def _read(self):
         first = True
-        for line in self.p.stdout:
+        proc = self.p
+        for line in proc.stdout:
             line = line.rstrip()
+            REC.observe_drop(proc, line)
             self.log = (self.log + [line])[-15:]
             print("exec:", line, flush=True)
             CONDUCT.on_exec(line)
@@ -805,7 +808,8 @@ class ExecJob:
                 SCAN.on_line(line)
             elif line.startswith("sim video:"):
                 self.video = line.split(":", 1)[1].strip()
-        code = self.p.wait()
+        code = proc.wait()
+        REC.observe_drop(proc, f"executor exit {code}")
         if self.sim and code == 0:   # the Sim run ends without a weight-0 step
             self._set("released")
         if self.state != "released":
@@ -1371,7 +1375,7 @@ class TaskRecorder:
 
     def __init__(self):
         self.dir, self.f, self.stop_ev, self.lock = None, None, threading.Event(), threading.Lock()
-        self.owner = None
+        self.owner = self.drop = self.drop_stage = None
 
     def start(self, t):
         self.stop(render=True)   # a task that never said done/failed: close and render it too
@@ -1379,25 +1383,72 @@ class TaskRecorder:
         (self.dir / "head").mkdir(parents=True, exist_ok=True)
         self.f = open(self.dir / "rec.jsonl", "a")
         self.owner = t
-        self.event("task", {"id": t["id"], "item": t["item"], "item_en": t.get("item_en"), "box": t["box"], "sim": MODE["sim"],
+        sim = MODE["sim"]  # EXEC.sim can still describe the previous task during approach and preplanning.
+        self.event("task", {"id": t["id"], "item": t["item"], "item_en": t.get("item_en"), "box": t["box"], "sim": sim,
                             "source": t.get("source"), "display": AUTO.order if t.get("source") == "auto" else None,
-                            "boxes": {k: v["xyz"] for k, v in BOXES.items()}, "schema": 2})
+                            "boxes": {k: v["xyz"] for k, v in BOXES.items()}, "schema": 3})
         self.stop_ev = threading.Event()
-        threading.Thread(target=self._run, args=(self.stop_ev, self.f, self.dir), daemon=True).start()
+        threading.Thread(target=self._run, args=(self.stop_ev, self.f, self.dir, sim, t), daemon=True).start()
 
-    def event(self, kind, val, owner=None):
+    def event(self, kind, val, owner=None, at=None):
         with self.lock:
             if owner is not None and self.owner is not owner:
                 return
             if self.f is not None and not self.f.closed:
-                self.f.write(json.dumps({"t": round(time.time(), 3), kind: val}, default=float) + "\n")
+                self.f.write(json.dumps({"t": round(time.time() if at is None else at, 3), kind: val}, default=float) + "\n")
                 self.f.flush()
 
-    def _run(self, ev, f, d):
+    def observe_drop(self, proc, line):
+        """The executor reader never waits for the recorder or writes images."""
+        drop = self.drop
+        if drop and drop[0] is proc and line.startswith(("drop", "stage:", "release:", "task:", "back:",
+                                                         "stop:", "holding;", "executor exit")):
+            try:
+                drop[1].put_nowait((time.time(), line[:400]))
+            except queue.Full:
+                pass
+
+    def finish(self, task, state, error, follow_drop):
+        # The page is done at carry. Keep observing this executor without extending task ownership.
+        drop = (EXEC.p, queue.Queue(maxsize=128)) if follow_drop else None
+        self.drop = drop
+        try:
+            self.event("end", {"state": state, "error": error, "follow_drop": follow_drop}, owner=task)
+        except OSError as exc:
+            print("Could not record task end:", exc, flush=True)
+        threading.Thread(target=self._finish, args=(self.dir, task, drop), daemon=True).start()
+
+    def _finish(self, directory, task, drop):
+        try:
+            if drop:
+                deadline = time.monotonic() + 180
+                reason = "drop recording timed out"
+                refused = False
+                while self.owner is task and time.monotonic() < deadline:
+                    try:
+                        at, line = drop[1].get(timeout=1)
+                    except queue.Empty:
+                        continue
+                    if self.owner is not task:
+                        return
+                    if line.startswith("stage: "):
+                        self.drop_stage = line[7:]
+                    refused |= line.startswith("drop:") and "still holding" in line
+                    if line.startswith(("task: done", "task: failed", "executor exit")) or (refused and line.startswith("holding;")):
+                        reason = "holding after refusal" if line.startswith("holding;") else line
+                        break
+                    if not line.startswith("holding;"):
+                        self.event("drop", line, owner=task, at=at)
+                self.event("drop_end", reason, owner=task)
+        finally:
+            time.sleep(2.0)
+            self.stop(render=True, only=directory)
+
+    def _run(self, ev, f, d, sim, task):
         n, last_jpg = 0, None
         while not ev.wait(1.0 / self.HZ):
             rec = {"t": round(time.time(), 3)}
-            if EXEC.sim:
+            if sim:
                 S = read_sim_state()
                 if S.get("q") is not None:
                     rec.update(q=np.round(S["q"], 4).tolist(), hand=S.get("hand"), item=S.get("item"))
@@ -1413,21 +1464,22 @@ class TaskRecorder:
                     (d / "head" / name).write_bytes(last_jpg)
                     rec["img"] = name
                     n += 1
-            rec.update(stage=CONDUCT.task["stage"] if CONDUCT.task else None)
+            rec.update(stage=self.drop_stage or task["stage"])
             with self.lock:
                 if not f.closed:
                     f.write(json.dumps(rec) + "\n")
 
     def stop(self, render=False, only=None):
-        if self.dir is None or (only is not None and self.dir != only):   # only: the task that ended (a new one may have started)
-            return
-        self.owner = None
-        self.stop_ev.set()
-        time.sleep(0.3)
         with self.lock:
-            if self.f is not None:
-                self.f.close()
-        d, self.dir, self.f = self.dir, None, None
+            if self.dir is None or (only is not None and self.dir != only):
+                return
+            # Detach the old file before another task can take ownership. Never close the successor's file.
+            self.owner = self.drop = self.drop_stage = None
+            self.stop_ev.set()
+            d, f = self.dir, self.f
+            self.dir = self.f = None
+            if f is not None:
+                f.close()
         if render:   # after the task, in the background, low priority: never blocks the next task
             att = EXEC.sent_attempt or getattr(JOB, "attempt_dir", None)
             cmd = ["nice", "-n", "15", str(PY), "-u", str(Path(__file__).resolve().parent / "render_task.py"), str(d)] + (["--attempt", str(att)] if att else [])
@@ -1553,7 +1605,7 @@ class Conductor:
     def _save(self):
         save_json(TASK_FILE, self.view())
 
-    def _set(self, state=None, stage=None, error=None, note=None):
+    def _set(self, state=None, stage=None, error=None, note=None, follow_drop=False):
         t = self.task
         if t is None:
             return
@@ -1564,8 +1616,7 @@ class Conductor:
             if state in ("done", "failed"):
                 t["t_end"] = time.time()
                 if REC.dir is not None:
-                    REC.event("end", {"state": state, "error": error})
-                    threading.Thread(target=lambda d=REC.dir: (time.sleep(2.0), REC.stop(render=True, only=d)), daemon=True).start()
+                    REC.finish(t, state, error, follow_drop)
                 if (t.get("note") or "").startswith(("Stop:", "retry ", "box moved")):
                     t["note"] = ""
                 print(time.strftime("%H:%M:%S"), "task", t["id"], state, error or "", flush=True)
@@ -1719,7 +1770,7 @@ class Conductor:
         elif line.startswith("task: carried"):   # --carry-walk: stepped back and turned, holding the item for the place
             box = self.task.get("box")
             drop = DROP_INTO_BOX and not MODE["sim"] and box is not None and EXEC.p is not None and EXEC.p.poll() is None
-            self._set("done", "carry", note=f"carried: walking to box {box} to drop it" if drop else
+            self._set("done", "carry", follow_drop=drop, note=f"carried: walking to box {box} to drop it" if drop else
                       "carried: holding the item after the walk (Release walks back and lets go over the basket)")
             if drop:   # exec_pick looks at the markers and walks itself (s5_place/drop_box.py)
                 print(time.strftime("%H:%M:%S"), f"carried: -> drop {box}", flush=True)
@@ -1859,7 +1910,7 @@ class ApproachJob:
                 continue
             out.append(line)
             print("approach:", line, flush=True)
-            REC.event("approach", line)
+            REC.event("approach", line, owner=t)
             t["approach"] = ((t.get("approach") or []) + [line.strip()])[-6:]   # the page shows these lines
         code = self.p.wait()
         return code, out

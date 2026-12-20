@@ -56,7 +56,7 @@ def arm_motion(samples, cutoff):
     return None
 
 
-def scan(video, samples, cutoff, destination, idle):
+def scan(video, samples, cutoff, destination, idle, drop_at=None):
     """Score fresh camera frames only. Ignore the rendered robot, UI and repeated frames."""
     import cv2
     import numpy as np
@@ -87,9 +87,15 @@ def scan(video, samples, cutoff, destination, idle):
         if len(frames) < 2:
             return {'unavailable': 'Not enough fresh camera frames.'}
         peak = max(frames[1:], key=lambda f: f[2])
+        drop = not trigger and drop_at is not None and frames[0][1] <= drop_at <= frames[-1][1]
         focus = trigger[0] if trigger else peak[0]
+        if drop:
+            nearest = min(frames, key=lambda f: abs(f[1] - drop_at))
+            drop = abs(nearest[1] - drop_at) < 1
+            if drop:
+                focus = nearest[0]
         when = samples[focus]['t']
-        if trigger:
+        if trigger or drop:
             near = [f for f in frames if when - .3 <= f[1] <= when + 2]
             peak = max(near, key=lambda f: f[2], default=None)
         result = {'frames': [], 'seek': max(0, focus / FPS - 2), 'phase': samples[focus].get('stage'),
@@ -105,7 +111,10 @@ def scan(video, samples, cutoff, destination, idle):
             result['at'] = when
             result['joint'] = joint
             result['label'] = label
-        if not trigger and peak[2] < .10:
+        if drop:
+            result['phase'] = 'box drop'
+            picks = [min(frames, key=lambda f: abs(f[1] - when - offset)) for offset in (-2, -1, 0, 1)]
+        elif not trigger and peak[2] < .10:
             picks = [frames[round(k * (len(frames) - 1) / 3)] for k in range(4)]
         else:
             picks = [min(frames, key=lambda f: abs(f[1] - when - offset)) for offset in (-1, .45, 2, 5)]
