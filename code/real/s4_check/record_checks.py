@@ -68,14 +68,9 @@ def main():
         last = key
         try:
             rgb, depth, K, _ = cam.read()
-        except Exception as e:      # the stream does not come back by itself after its sender was started again: connect anew
-            print(f"no frame: {e}; connecting again", flush=True)
-            try:
-                cam = Camera(host=a.camera_host)
-            except Exception:
-                pass
-            last = None
-            continue
+        except Exception as e:      # end instead of connecting anew: each new Camera leaves its old streams open, and they fill the link
+            print(f"no frame: {e}; ending, start the recorder again when the camera is back", flush=True)
+            return
         name = f"{time.strftime('%Y%m%d-%H%M%S')}_{task.get('id')}_{task.get('stage')}_{task.get('state')}.npz"
         np.savez_compressed(out / name, rgb=rgb, depth=depth, K=K, q=now["q"], hand=now["hand"], task=json.dumps(task, ensure_ascii=False),
                             stage=str(task.get("stage")), t=time.time())
