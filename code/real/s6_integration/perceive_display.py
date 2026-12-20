@@ -246,11 +246,17 @@ def read_ocr(rgb):
     named = [(q, t) for q, t, c in pieces if c >= OCR_NAME_CONF and kind_from_text(t)]
     if not named:
         return Reading()
-    # the product name is the slide's, not small print on a product in view: the largest one counts
-    q0, t0 = max(named, key=lambda p: np.ptp(p[0][:, 1]))
-    kind = kind_from_text(t0)
+    # the slide's name has the box number next to it; print on a product in the basket does not. Of the names, the
+    # first (largest first) with a number near it counts, else the largest
+    named.sort(key=lambda p: -np.ptp(p[0][:, 1]))
+    q0, t0 = named[0]
     text, box = _near_text(pieces, q0)
-    number = number_from_text(text)
+    for q, t in named:
+        near, near_box = _near_text(pieces, q)
+        if number_from_text(near) is not None:
+            q0, t0, text, box = q, t, near, near_box
+            break
+    kind, number = kind_from_text(t0), number_from_text(text)
     if number is None:      # read the part around the name again, larger
         h, w = rgb.shape[:2]
         h0 = max(np.ptp(q0[:, 1]), 4.0)

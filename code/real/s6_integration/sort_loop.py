@@ -64,6 +64,7 @@ BASKET_SIZE = None        # find_basket tries the event's basket at its known si
 MAX_OPENING = 0.55        # a basket opening longer than this is a wrong measurement [m]
 LOOK_SETTLE = 0.8         # stand still this long before a picture of the basket [s]
 STABLE_READS = 2          # the same order read this many times in a row is the order: a slide caught mid-change or a glare is not
+DISPLAY_LEAN_MAX = 0.3    # the trunk leans back at most this far to look up at the display [rad]
 READS_PER_LOOK = 4        # readings tried from one waist yaw before the next yaw is tried
 REDO_AFTER = 30.0         # the judge moves the slide on only when the item is in the box: an order still shown this long after it was done is done again [s]
 USE_SAM = False           # outlines from SAM3 (set by --sam): bags came out in many small pieces on the real pile
@@ -90,6 +91,7 @@ class Sorter:
         self.lip = None             # how far the table sticks out in front of the near row of boxes, once measured [m]
         self.trip = []              # walks made towards the table since the robot left the basket: (dx, dy, dyaw)
         self.display_xy = None      # where the display was last read (base frame, moved with each walk) [m]
+        self.display_pitch = 0.0    # waist pitch to look at the display: < 0 leans back, for a display above the basket [rad]
         q = robot.q()
         self.q7, self.waist, self.hand = q[LEFT_ARM].copy(), np.array([q[12], q[14]]), motion.HAND_OPEN
         self.planner = motion.Planner(arm, motion.world_of(self.scene), q)
@@ -194,10 +196,10 @@ class Sorter:
             self.log(f"  the arm starts next to: {', '.join(touching)}")
         return touching
 
-    def face(self, yaw, go, hand=None, payload=None, name="turn"):
-        """Turn the waist to yaw and stand upright. The hand stays as it is unless given."""
+    def face(self, yaw, go, hand=None, payload=None, name="turn", pitch=0.0):
+        """Turn the waist to yaw and stand upright (or lean by pitch, forward > 0). The hand stays as it is unless given."""
         hand = self.hand if hand is None else hand
-        target = np.array([yaw, 0.0])
+        target = np.array([yaw, pitch])
         if np.abs(target - self.waist).max() > 1e-3:
             self._play([self.planner.turn(self.q7, self.waist, target, hand, payload, name=name)], go)
             if go:
@@ -979,7 +981,7 @@ class Sorter:
         """(kind, number) on the display, read the same STABLE_READS times in a row; (None, None) if not."""
         for yaw in self.display_yaws(given_yaws):
             try:
-                self.face(yaw, go, name="look at the display")
+                self.face(yaw, go, name="look at the display", pitch=self.display_pitch)
             except motion.Rejected as e:
                 self.log(f"  cannot turn to {np.degrees(yaw):+.0f} deg to look at the display: {e}")
                 continue
@@ -996,6 +998,8 @@ class Sorter:
                 last = (r.kind, r.number)
                 if seen >= STABLE_READS:
                     self.log(f"display ({r.source}): '{r.text}' -> {r.kind} to box {r.number}")
+                    if self.display_pitch:
+                        self.face(yaw, go, name="upright")
                     return last
             self.log(f"  display not read from {np.degrees(yaw):+.0f} deg" + (f" (last: '{r.text}')" if r.text else ""))
         return None, None
@@ -1106,7 +1110,8 @@ def main():
     ap.add_argument("--no-walk", action="store_true", help="never move the feet (only what the waist and arm reach)")
     ap.add_argument("--minutes", type=float, default=5.0, help="time allowed (also with --orders); without --orders: follow the display this long")
     ap.add_argument("--start-on-enter", action="store_true", help="the clock starts when Enter is pressed (at the judge's signal), not at the first motion")
-    ap.add_argument("--display-yaw", default="0", help="waist yaws to look for the display from, deg, tried in order (e.g. -20,20)")
+    ap.add_argument("--display-yaw", default=None, help="waist yaws to look for the display from, deg, tried in order (e.g. 0,-20,20); default: --basket-yaw")
+    ap.add_argument("--display-pitch", type=float, default=0.0, help="waist pitch to look at the display, deg; negative leans back (display above the basket), at most -17")
     ap.add_argument("--redo-after", type=float, default=REDO_AFTER, help="an order still shown this long after it was done is done again, s (0: never)")
     ap.add_argument("--stage", choices=["all", "carry", "pick"], default="all",
                     help="carry: only raise the arm to the carry posture, wait for Enter, and take it back; "
@@ -1162,7 +1167,8 @@ def main():
             done = sorter.run(orders, go)
             print(f"{done} of {len(orders)} orders done" + ("" if go else " (plan only: nothing was sent)"))
         else:
-            yaws = [np.radians(float(v)) for v in a.display_yaw.split(",")]
+            yaws = [np.radians(float(v)) for v in (a.display_yaw or str(a.basket_yaw)).split(",")]
+            sorter.display_pitch = float(np.clip(np.radians(a.display_pitch), -DISPLAY_LEAN_MAX, 0.0))
             print(f"{sorter.run_display(go, 60 * a.minutes, yaws, a.redo_after)} orders done")
     except (Stopped, motion.Rejected) as e:
         print(f"stopped: {e}")
