@@ -6,11 +6,14 @@ scan_yaws_deg: [-60, 60]   # waist yaw for each look (deg, + = left); placeholde
 # Per box: the box opening's centre at rim height, from the marker's centre.
 #   offset: [x, y, z] in the marker frame (m): x right, y up, z out of the printed face
 #   rim_dz: added to the pelvis z after the offset (m)
-# Placeholder: offset 0 and rim = the marker's own height, until it is known where the markers sit on the boxes.
+# Each marker is centred on an upright flap of the box's short face; the box's long side L (24.6 cm) runs away from it.
+# Drop point = 8 cm into the box from the flap face (L/2 = 12.3 cm is the centre; nearer the marker side leaves room
+# for the far wall), with the rim = the flap's hinge, half a flap (8.3 cm flap) below the marker.
+# If a flap leans out of vertical, the offset follows the flap's tilt: keep the marker flaps upright.
 boxes:
-  1: {offset: [0.0, 0.0, 0.0], rim_dz: 0.0}
-  2: {offset: [0.0, 0.0, 0.0], rim_dz: 0.0}
-  3: {offset: [0.0, 0.0, 0.0], rim_dz: 0.0}
-  4: {offset: [0.0, 0.0, 0.0], rim_dz: 0.0}
-  5: {offset: [0.0, 0.0, 0.0], rim_dz: 0.0}
-  6: {offset: [0.0, 0.0, 0.0], rim_dz: 0.0}
+  1: {offset: [0.0, 0.0, -0.08], rim_dz: -0.0415}
+  2: {offset: [0.0, 0.0, -0.08], rim_dz: -0.0415}
+  3: {offset: [0.0, 0.0, -0.08], rim_dz: -0.0415}
+  4: {offset: [0.0, 0.0, -0.08], rim_dz: -0.0415}
+  5: {offset: [0.0, 0.0, -0.08], rim_dz: -0.0415}
+  6: {offset: [0.0, 0.0, -0.08], rim_dz: -0.0415}
