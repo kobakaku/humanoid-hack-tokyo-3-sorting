@@ -35,6 +35,13 @@ SLAB_Y = PAD_HALF_Y + 0.006
 E_MIN = 0.012           # least engagement that counts as a pinch [m]
 E_MAX = 0.052           # deepest: the palm stays >= 1 cm above the item's top
 BAG_LONG_SEEN = 0.172   # a bag seen longer than this along one side shows its long (21 cm) side there; its short side is 16 cm [m]
+CAN_R, CAN_H = 0.0365, 0.117           # the Pringles can [m]
+CARAMEL = np.array([0.087, 0.045, 0.022])   # the caramel box [m]
+HEAD_CAM = np.array([0.05, 0.03, 0.47])  # about where the head camera is in the pelvis frame: the seen side of an item faces it [m]
+FIT_ON, FIT_SHARE, FIT_ERR = 0.006, 0.55, 0.004   # a point this near the fitted surface is on it; a fit needs this share of the points on it, this near [m]
+FIT_TILT, FIT_AZ = (15.0, 70.0), (-100.0, 70.0)   # approach directions tried on a fitted shape: from straight down [deg], heading [deg]
+FIT_SINK = 0.02         # a fingertip may have to push this far into a neighbour beside a fitted can or box [m]
+FIT_SIDE = 0.004        # free space wanted on each side of a fitted can or box between the open pads [m]
 PINCH_MIN_SOFT = 0.018  # least depth of a pinch on a bag or a small box [m]
 BAG_PINCH_DEEP = 0.025  # pinches on a bag that go less deep than this come after the deeper ones [m] (held in simulated piles: 38 % at 18-25 mm,
 #                         70 % at 25-35 mm; on the robot 17, 18 and 20 mm came up empty, 28 and 43 mm held)
@@ -213,6 +220,119 @@ def _pose(p, R):
     T[:3, :3] = R
     T[:3, 3] = p - TCP * R[:, 2]
     return T
+
+
+def _sd_can(p):
+    q0 = np.hypot(p[..., 0], p[..., 1]) - CAN_R
+    q1 = np.abs(p[..., 2]) - CAN_H / 2
+    return np.hypot(np.maximum(q0, 0), np.maximum(q1, 0)) + np.minimum(np.maximum(q0, q1), 0)
+
+
+def _sd_caramel(p):
+    q = np.abs(p) - CARAMEL / 2
+    return np.linalg.norm(np.maximum(q, 0), axis=-1) + np.minimum(q.max(-1), 0)
+
+
+def fit_known(pc, kind, starts=40, iters=18):
+    """Pose of a can ("cylinder", axis = z) or a caramel box ("box", axes = 87, 45, 22 mm) of known size from the points
+    seen on it. Points that do not belong to it are allowed. -> (R [3,3], centre [3], mean distance of the points on it [m],
+    share of the points on it) or None. The seen points are one side of the item: the centre is looked for behind them,
+    seen from the head camera."""
+    sd = _sd_can if kind == "cylinder" else _sd_caramel
+    rng = np.random.default_rng(0)
+    pc = np.asarray(pc, float)
+    pts = pc[rng.choice(len(pc), min(150, len(pc)), replace=False)]
+    q = rng.normal(size=(starts, 4))
+    w, x, y, z = (q / np.linalg.norm(q, axis=1, keepdims=True)).T
+    R = np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+                  2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], 1).reshape(-1, 3, 3)
+    seeds = pts[rng.choice(len(pts), starts)]
+    seeds[::2] = np.median(pts, 0)
+    look = (seeds - HEAD_CAM) / np.linalg.norm(seeds - HEAD_CAM, axis=1, keepdims=True)
+    c = seeds + look * rng.uniform(*((0.02, 0.058) if kind == "cylinder" else (0.005, 0.025)), starts)[:, None]
+    eps, eye = 1e-5, np.eye(3)
+    for it in range(iters):
+        ql = (pts[None] - c[:, None]) @ R                                  # points in the item frame [starts, N, 3]
+        r = sd(ql)
+        g = np.stack([sd(ql + eps * e) - r for e in eye], -1) / eps        # slope of the distance in the item frame
+        J = np.concatenate([-np.cross(ql, g), -g @ np.swapaxes(R, 1, 2)], -1)
+        wt = 1 / (1 + (r / 0.006) ** 2) ** (1 if it < iters // 2 else 2)   # points far off the shape count less, later hardly at all
+        JW = np.swapaxes(J * wt[..., None], 1, 2)
+        step = -np.linalg.solve(JW @ J + np.diag([2e-3] * 3 + [1.0] * 3), JW @ r[..., None])[..., 0]
+        rot, mov = np.clip(step[:, :3], -0.4, 0.4), np.clip(step[:, 3:], -0.015, 0.015)
+        a = np.maximum(np.linalg.norm(rot, axis=1), 1e-9)[:, None, None]
+        K = np.zeros((starts, 3, 3))
+        K[:, 0, 1], K[:, 0, 2], K[:, 1, 2] = -rot[:, 2], rot[:, 1], -rot[:, 0]
+        K = K - np.swapaxes(K, 1, 2)
+        R, c = R @ (eye + np.sin(a) / a * K + (1 - np.cos(a)) / a ** 2 * (K @ K)), c + mov
+    d = np.abs(sd((pts[None] - c[:, None]) @ R))
+    on = d < FIT_ON
+    share = on.mean(1)
+    err = (d * on).sum(1) / np.maximum(on.sum(1), 1)
+    mid = np.median(pts, 0)
+    behind = (c - mid) @ ((mid - HEAD_CAM) / np.linalg.norm(mid - HEAD_CAM)) > 0   # the centre lies behind the seen side
+    cost = -share + err / 0.02 + np.where(behind, 0.0, 1.0)
+    k = int(np.argmin(cost))
+    if share[k] < FIT_SHARE or err[k] > FIT_ERR or not behind[k]:
+        return None
+    return R[k], c[k], float(err[k]), float(share[k])
+
+
+def _fitted_rows(kind, R, c, pcs, rest, basket, c_all):
+    """Grasps on a can or a caramel box whose pose was fitted: the pads square to it, their middle on its middle.
+    A can is held across its axis anywhere round it; a box across its 45 mm or its 22 mm side. -> rows ("fit": True)."""
+    rows = []
+    g2 = GAP_REAL / 2
+    if rest is not None:   # only the neighbours near the item matter, and small arrays keep this quick beside the planner's other work
+        dr = rest - c
+        rest = rest[(dr * dr).sum(1) < 0.14 ** 2]
+    if kind == "cylinder":
+        u = R[:, 2]
+        e1 = np.cross(u, [0, 0, 1.0]) if abs(u[2]) < 0.95 else np.cross(u, [1.0, 0, 0])
+        e1 /= np.linalg.norm(e1)
+        e2 = np.cross(u, e1)
+        closings = [np.cos(a) * e1 + np.sin(a) * e2 for a in np.linspace(0, np.pi, 12, endpoint=False)]
+        slides = [(u, t) for t in (0.0, -0.013, 0.013, -0.026, 0.026)]          # as far as the 64 mm pads stay on the 117 mm can
+        width, lifts = 2 * CAN_R, (0.0, 0.012)
+    else:
+        closings = [R[:, 1], R[:, 2]]
+        slides = [(R[:, 0], t) for t in (0.0, -0.025, 0.025)]
+        width, lifts = None, (0.0, 0.008, 0.016)                                # a box lying flat is 22 mm high: the pads may hold its upper part
+    for close in closings:
+        f1 = np.array([0, 0, -1.0]) + close[2] * close                          # the most downward direction square to the closing one
+        if np.linalg.norm(f1) < 0.3:
+            continue
+        f1 /= np.linalg.norm(f1)
+        f2 = np.cross(close, f1)
+        w_ = width if width is not None else float(CARAMEL[1] if abs(close @ R[:, 1]) > 0.9 else CARAMEL[2])
+        if w_ > GAP_REAL - 2 * FIT_SIDE:
+            continue
+        for t in np.radians([0, -15, 15, -30, 30, -45, 45, -60, 60]):
+            a = np.cos(t) * f1 + np.sin(t) * f2
+            tilt = float(np.degrees(np.arccos(np.clip(-a[2], -1, 1))))
+            az = float(np.degrees(np.arctan2(a[1], a[0])))
+            if not (FIT_TILT[0] <= tilt <= FIT_TILT[1] and FIT_AZ[0] <= az <= FIT_AZ[1]):
+                continue                                                        # far from every direction the left arm reaches (the IK decides the rest)
+            Rg = np.column_stack([close, np.cross(a, close), a])
+            for d, sl in slides:
+                for lift in lifts:
+                    p = c + d * sl - a * lift
+                    short = 0.0                                                 # how far a neighbour stops a fingertip short of its place [m]
+                    if rest is not None and len(rest):
+                        C = rest - p
+                        cx, cy, cz = (C * Rg[:, 0]).sum(1), (C * Rg[:, 1]).sum(1), (C * Rg[:, 2]).sum(1)
+                        for sgn in (-1, 1):                                     # where each finger first meets a neighbour, as _measure does
+                            col = (np.abs(cy) < SLAB_Y) & (sgn * cx > g2 - 0.004) & (sgn * cx < g2 + FINGER_T) & (cz > -0.08)
+                            if col.sum() >= 4:
+                                short = max(short, PAD_HALF - float(np.percentile(cz[col], 3)))
+                    if short > FIT_SINK:
+                        continue
+                    if _wall_margin(_hand_points(p, Rg), basket) < WALL_NEED:
+                        continue
+                    sc = 1.5 - 3.0 * short - 2.0 * (abs(sl) + lift) + 0.15 * _arm_prior(tilt, az) + 0.05 * (1.0 - abs(close[2]))
+                    rows.append({"score": float(sc), "tilt": round(tilt), "az": round(az), "roll": 0.0, "e": float(PAD_HALF - lift), "w": float(w_), "tcp": p, "R": Rg,
+                                 "soft": False, "unknown": 0, "tier": 1, "fit": True})
+    return rows
 
 
 def bag_pose(pc, rest=None):
@@ -428,7 +548,11 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
     n_tier1 = len(rows)
     if n_tier1 < 24 and rest is not None:   # crowded: also the pinches that need the neighbours pushed 3 cm aside, ranked after the clean ones
         rows += scan(0.03, 0.010, 0.7)
-    n_edge, n_give, pose = 0, len(rows) - n_tier1, None
+    n_edge, n_give, pose, fit = 0, len(rows) - n_tier1, None, None
+    if hint in ("cylinder", "box"):   # the product is known: fit its shape and grip it square, in its middle
+        fit = fit_known(pcs, hint)
+        if fit is not None:
+            rows += _fitted_rows(hint, fit[0], fit[1], pcs, rest, basket, c_all)
     if D["kind"] == "bag":   # a bag is wider than the opening: bite a raised edge of its film before pressing into its face
         pose = bag_pose(pcs, rest)
         edge = _edge_bites(pcs, rest, basket, c_all, D["long"], pose)
@@ -467,7 +591,9 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
             out.append({"score": 0.2 * _arm_prior(tilt, az), "tilt": tilt, "az": az, "roll": roll, "e": push + PAD_HALF, "w": float("nan"), "tcp": cc,
                         "R": R, "soft": True, "unknown": 0})
     g = np.array([_pose(r["tcp"], r["R"]) for r in out]).reshape(-1, 4, 4)
-    lie = "" if pose is None else (f"{pose['lies']} (face {pose['tilt_deg']:.0f} deg), long side "
+    n_fit = sum(1 for r in out if r.get("fit"))
+    lie = (f"fitted ({fit[3] * 100:.0f} % of the points on it, {fit[2] * 1000:.1f} mm off), {n_fit} grips on the fitted shape; " if fit is not None else
+           "shape not fitted; " if hint in ("cylinder", "box") else "") if pose is None else (f"{pose['lies']} (face {pose['tilt_deg']:.0f} deg), long side "
                                    + (f"heading {pose['heading_deg']:.0f} deg" if pose["long_sure"] else "not told") + ", free edges: "
                                    + (", ".join(f"{e['kind']} {'up' if e['rise_mm'] > 15 else 'down' if e['rise_mm'] < -15 else 'level'}" for e in pose["edges"] if e["free"]) or "none") + "; ")
     why = (f"{D['kind']}: {D['long'] * 100:.0f} x {D['short'] * 100:.0f} cm, top {D['top_z']:+.3f}; " + lie + 
@@ -480,5 +606,5 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
             "pose": None if pose is None else {k: (np.round(v, 3).tolist() if isinstance(v, np.ndarray) else
                                                   [{kk: (np.round(vv, 3).tolist() if isinstance(vv, np.ndarray) else vv) for kk, vv in e.items()} for e in v] if k == "edges" else
                                                   round(v, 1) if isinstance(v, float) else v) for k, v in pose.items()},
-            "cand": [{k: (np.round(r[k], 4).tolist() if k == "tcp" else r.get(k)) for k in ("tilt", "az", "roll", "e", "w", "tcp", "score", "soft", "tier", "edge", "at")} for r in out]}
+            "cand": [{k: (np.round(r[k], 4).tolist() if k == "tcp" else r.get(k)) for k in ("tilt", "az", "roll", "e", "w", "tcp", "score", "soft", "tier", "edge", "at", "fit")} for r in out]}
     return g, np.full(len(g), GAP_CMD), info
