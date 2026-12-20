@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G1 dashboard</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262b36; --fg:#d8dde6; --dim:#7d8595; --ok:#3ecf8e; --bad:#ef5b5b; --warn:#f2b84b; --acc:#5aa9ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.35 system-ui, -apple-system, Segoe UI, sans-serif; }
+  header { display:flex; gap:18px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:15px; margin:0 8px 0 0; font-weight:600; }
+  .pill { display:inline-flex; gap:6px; align-items:center; color:var(--dim); font-variant-numeric:tabular-nums; }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--bad); }
+  .dot.on { background:var(--ok); }
+  .pill b { color:var(--fg); font-weight:500; }
+  main { display:grid; grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); gap:12px; padding:12px; }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; min-width:0; }
+  .panel h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:0 0 8px; font-weight:600; display:flex; justify-content:space-between; align-items:center; }
+  .cams { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
+  .cams figure { margin:0; position:relative; }
+  .cams img { width:100%; aspect-ratio:4/3; object-fit:contain; background:#000; border-radius:4px; display:block; }
+  .cams figcaption { position:absolute; left:6px; top:4px; font-size:11px; color:#fff; text-shadow:0 0 3px #000; }
+  .cams .cross { position:absolute; left:50%; top:50%; width:14px; height:14px; margin:-7px 0 0 -7px; pointer-events:none; }
+  .cams .cross::before, .cams .cross::after { content:""; position:absolute; background:#fff8; }
+  .cams .cross::before { left:6px; top:0; width:2px; height:14px; } .cams .cross::after { top:6px; left:0; height:2px; width:14px; }
+  .left-col { display:flex; flex-direction:column; gap:12px; min-width:0; }
+  .chart-wrap { position:relative; height:260px; }
+  canvas { width:100%; height:100%; display:block; }
+  .legend { display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:6px; font-size:11px; color:var(--dim); }
+  .legend span { display:inline-flex; align-items:center; gap:5px; cursor:pointer; }
+  .legend i { width:10px; height:3px; border-radius:2px; display:inline-block; }
+  .groups { display:grid; grid-template-columns: 1fr 1fr; gap:10px; }
+  .group h3 { margin:0 0 4px; font-size:11px; color:var(--acc); font-weight:600; letter-spacing:.04em; text-transform:uppercase; }
+  .j { display:grid; grid-template-columns: 92px 1fr 58px; gap:6px; align-items:center; padding:2px 4px; border-radius:4px; cursor:pointer; }
+  .j:hover { background:#1f2430; }
+  .j.sel { background:#1c2638; }
+  .j .n { color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:12px; }
+  .j .v { text-align:right; font-variant-numeric:tabular-nums; font-size:12px; }
+  .bar { position:relative; height:8px; background:#232836; border-radius:4px; }
+  .bar .z { position:absolute; top:-2px; bottom:-2px; width:1px; background:#56607a; }
+  .bar .m { position:absolute; top:-2px; width:3px; height:12px; margin-left:-1.5px; background:var(--acc); border-radius:2px; }
+  .j.hot .m { background:var(--warn); }
+  .j.edge .m { background:var(--bad); }
+  .tools { display:flex; gap:6px; align-items:center; }
+  button, select { background:#222836; color:var(--fg); border:1px solid var(--line); border-radius:5px; padding:3px 8px; font:inherit; font-size:11px; cursor:pointer; }
+  button:hover { border-color:#3a4256; }
+  .imu { display:grid; grid-template-columns: repeat(4, 1fr); gap:8px; }
+  .stat { background:#1b1f28; border-radius:6px; padding:6px 8px; }
+  .stat .k { font-size:11px; color:var(--dim); }
+  .stat .val { font-size:18px; font-variant-numeric:tabular-nums; }
+  .note { color:var(--dim); font-size:11px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>G1 dashboard</h1>
+  <a class="pill" style="color:inherit" id="robotrail" title="Run review on Thor" target="_blank" rel="noopener">RoboTrail ↗</a>
+  <span class="pill"><span class="dot" id="dLow"></span>lowstate <b id="hz">–</b> Hz</span>
+  <span class="pill"><span class="dot" id="dCam"></span>camera <b id="fps">–</b> fps</span>
+  <span class="pill">centre depth <b id="cd">–</b> m</span>
+  <span class="pill">mode_machine <b id="mm">–</b></span>
+  <span class="pill"><span class="dot" id="dHand"></span>hand <b id="hand">–</b></span>
+  <span class="pill" style="margin-left:auto">read-only · <b id="link">connecting</b></span>
+</header>
+<main>
+  <div class="left-col">
+    <section class="panel">
+      <h2>Head camera (D435i) <span class="note">depth 0–3 m, black = no reading</span></h2>
+      <div class="cams">
+        <figure><img id="color" alt="color"><figcaption>color</figcaption><div class="cross"></div></figure>
+        <figure><img id="depth" alt="depth"><figcaption>depth</figcaption><div class="cross"></div></figure>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Joint angles over time
+        <span class="tools">
+          <select id="preset">
+            <option value="arms">Arms (shoulders, elbows)</option>
+            <option value="left_arm">Left arm</option>
+            <option value="right_arm">Right arm</option>
+            <option value="legs">Legs (hips, knees)</option>
+            <option value="waist">Waist</option>
+            <option value="none">Clear</option>
+          </select>
+          <select id="win"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="30">30 s</option><option value="60">60 s</option></select>
+          <button id="pause">Pause</button>
+        </span>
+      </h2>
+      <div class="chart-wrap"><canvas id="chart"></canvas></div>
+      <div class="legend" id="legend"></div>
+      <div class="note" style="margin-top:4px">Click a joint on the right to add it to or remove it from the chart. Degrees.</div>
+    </section>
+    <section class="panel">
+      <h2>IMU (pelvis)</h2>
+      <div class="imu">
+        <div class="stat"><div class="k">roll</div><div class="val" id="roll">–</div></div>
+        <div class="stat"><div class="k">pitch</div><div class="val" id="pitch">–</div></div>
+        <div class="stat"><div class="k">yaw</div><div class="val" id="yaw">–</div></div>
+        <div class="stat"><div class="k">hottest motor</div><div class="val" id="hot">–</div></div>
+      </div>
+    </section>
+  </div>
+  <section class="panel">
+    <h2>All joints <span class="tools"><label class="note"><input type="checkbox" id="deg" checked> degrees</label></span></h2>
+    <div class="note" style="margin-bottom:8px">Bar spans the URDF limit; line = zero. Amber within 10% of a limit, red within 3%.</div>
+    <div class="groups" id="groups"></div>
+  </section>
+</main>
+<script>
+document.getElementById('robotrail').href='http://'+location.hostname+':8078/';
+const GROUPS = [["Left leg", 0, 6], ["Right leg", 6, 12], ["Left arm", 15, 22], ["Right arm", 22, 29], ["Waist", 12, 15]];
+const PRESETS = {
+  arms: [15, 16, 18, 22, 23, 25], left_arm: [15, 16, 17, 18, 19, 20, 21], right_arm: [22, 23, 24, 25, 26, 27, 28],
+  legs: [0, 3, 6, 9, 4, 10], waist: [12, 13, 14], none: [],
+};
+const COLORS = ["#5aa9ff", "#3ecf8e", "#f2b84b", "#ef5b5b", "#b58cff", "#4fd1d9", "#ff8fb1", "#a3d65c", "#ffb36b", "#8fa3ff"];
+const R2D = 180 / Math.PI;
+let JOINTS = [], rows = [], sel = [], hist = [], paused = false;
+const $ = id => document.getElementById(id);
+const short = n => n.replace("left_", "L ").replace("right_", "R ").replace("shoulder", "sh").replace("_", " ").replace("_", " ");
+
+function setSel(ids) { sel = ids.slice(); rows.forEach((r, i) => r.el.classList.toggle("sel", sel.includes(i))); drawLegend(); }
+function toggle(i) { sel.includes(i) ? sel.splice(sel.indexOf(i), 1) : sel.push(i); setSel(sel); }
+function colorOf(i) { return COLORS[sel.indexOf(i) % COLORS.length]; }
+
+function drawLegend() {
+  $("legend").innerHTML = "";
+  sel.forEach(i => {
+    const s = document.createElement("span");
+    s.innerHTML = `<i style="background:${colorOf(i)}"></i>${JOINTS[i][0]}`;
+    s.onclick = () => toggle(i);
+    $("legend").appendChild(s);
+  });
+}
+
+function build() {
+  const g = $("groups");
+  GROUPS.forEach(([title, a, b]) => {
+    const d = document.createElement("div");
+    d.className = "group";
+    d.innerHTML = `<h3>${title}</h3>`;
+    for (let i = a; i < b; i++) {
+      const [name, lo, hi] = JOINTS[i];
+      const r = document.createElement("div");
+      r.className = "j";
+      r.title = `${i} ${name}  [${(lo * R2D).toFixed(0)}°, ${(hi * R2D).toFixed(0)}°]`;
+      const z = (0 - lo) / (hi - lo) * 100;
+      r.innerHTML = `<span class="n">${short(name)}</span><span class="bar"><span class="z" style="left:${z}%"></span><span class="m"></span></span><span class="v">–</span>`;
+      r.onclick = () => toggle(i);
+      d.appendChild(r);
+      rows[i] = { el: r, m: r.querySelector(".m"), v: r.querySelector(".v"), lo, hi };
+    }
+    g.appendChild(d);
+  });
+}
+
+function update(s) {
+  $("dLow").classList.toggle("on", s.ok);
+  $("hz").textContent = s.ok ? Math.round(s.hz) : "–";
+  const c = s.camera || {};
+  $("dCam").classList.toggle("on", !!c.ok);
+  $("fps").textContent = c.ok ? c.fps.toFixed(1) : "–";
+  $("cd").textContent = c.ok && c.centre_m > 0 ? c.centre_m.toFixed(3) : "–";
+  $("mm").textContent = s.mode_machine ?? "–";
+  const hs = Object.entries(s.hand || {});
+  $("dHand").classList.toggle("on", hs.length > 0);
+  $("hand").textContent = hs.length ? hs.map(([k, q]) => `${k} ${q.toFixed(2)} rad`).join(", ") : "no server";
+  if (!s.q) return;
+  const deg = $("deg").checked;
+  s.q.forEach((q, i) => {
+    const r = rows[i]; if (!r) return;
+    const f = Math.min(1, Math.max(0, (q - r.lo) / (r.hi - r.lo)));
+    const edge = Math.min(f, 1 - f);
+    r.m.style.left = (f * 100) + "%";
+    r.el.classList.toggle("edge", edge < 0.03);
+    r.el.classList.toggle("hot", edge >= 0.03 && edge < 0.10);
+    r.v.textContent = deg ? (q * R2D).toFixed(1) + "°" : q.toFixed(3);
+  });
+  if (s.rpy) ["roll", "pitch", "yaw"].forEach((k, i) => $(k).textContent = (s.rpy[i] * R2D).toFixed(1) + "°");
+  if (s.temp) {
+    let k = 0; s.temp.forEach((t, i) => { if (t > s.temp[k]) k = i; });
+    $("hot").textContent = `${s.temp[k]}°C`;
+    $("hot").title = JOINTS[k][0];
+    $("hot").style.color = s.temp[k] >= 70 ? "var(--bad)" : s.temp[k] >= 55 ? "var(--warn)" : "";
+  }
+  if (!paused) {
+    hist.push([s.t, s.q]);
+    const keep = 62;   // seconds, a little over the longest window
+    while (hist.length && s.t - hist[0][0] > keep) hist.shift();
+  }
+}
+
+function draw() {
+  const cv = $("chart"), ctx = cv.getContext("2d"), dpr = devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const win = +$("win").value, L = 44, Rp = 8, T = 8, B = 20;
+  const pw = W - L - Rp, ph = H - T - B;
+  if (!hist.length) { requestAnimationFrame(draw); return; }
+  const tEnd = hist[hist.length - 1][0], tStart = tEnd - win;
+  let lo = Infinity, hi = -Infinity;
+  for (const [t, q] of hist) if (t >= tStart) for (const i of sel) { const v = q[i] * R2D; if (v < lo) lo = v; if (v > hi) hi = v; }
+  if (!isFinite(lo)) { lo = -10; hi = 10; }
+  const pad = Math.max(5, (hi - lo) * 0.12); lo -= pad; hi += pad;
+  const X = t => L + (t - tStart) / win * pw, Y = v => T + (1 - (v - lo) / (hi - lo)) * ph;
+  ctx.font = "11px system-ui"; ctx.fillStyle = "#7d8595"; ctx.strokeStyle = "#262b36"; ctx.lineWidth = 1;
+  const step = niceStep((hi - lo) / 5);
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+    const y = Math.round(Y(v)) + 0.5;
+    ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(W - Rp, y); ctx.stroke();
+    ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.fillText(v.toFixed(step < 1 ? 1 : 0) + "°", L - 6, y);
+  }
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  const ts = win <= 10 ? 1 : win <= 30 ? 5 : 10;
+  for (let s = 0; s <= win; s += ts) ctx.fillText(s === 0 ? "now" : `-${s}s`, X(tEnd - s), H - B + 5);
+  ctx.lineWidth = 1.6; ctx.lineJoin = "round";
+  for (const i of sel) {
+    ctx.strokeStyle = colorOf(i); ctx.beginPath(); let first = true;
+    for (const [t, q] of hist) { if (t < tStart) continue; const x = X(t), y = Y(q[i] * R2D); first ? ctx.moveTo(x, y) : ctx.lineTo(x, y); first = false; }
+    ctx.stroke();
+  }
+  requestAnimationFrame(draw);
+}
+function niceStep(x) { const p = Math.pow(10, Math.floor(Math.log10(x))); const f = x / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+
+function stream(img, url) {   // reconnect the MJPEG if it stalls
+  let last = Date.now();
+  img.onload = () => last = Date.now();
+  img.src = url + "?" + Date.now();
+  setInterval(() => { if (Date.now() - last > 4000) { img.src = url + "?" + Date.now(); last = Date.now(); } }, 2000);
+}
+
+async function main() {
+  JOINTS = await (await fetch("/joints.json")).json();
+  build(); setSel(PRESETS.arms);
+  $("preset").onchange = e => setSel(PRESETS[e.target.value]);
+  $("pause").onclick = () => { paused = !paused; $("pause").textContent = paused ? "Resume" : "Pause"; };
+  stream($("color"), "/color.mjpg"); stream($("depth"), "/depth.mjpg");
+  const es = new EventSource("/state");
+  es.onopen = () => $("link").textContent = "live";
+  es.onerror = () => $("link").textContent = "reconnecting";
+  es.onmessage = e => update(JSON.parse(e.data));
+  requestAnimationFrame(draw);
+}
+main();
+</script>
+</body>
+</html>

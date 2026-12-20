@@ -1,33 +1,248 @@
+diff --git a/teleop/robot_control/robot_arm.py b/teleop/robot_control/robot_arm.py
+index 8530375..d49ff41 100644
+--- a/teleop/robot_control/robot_arm.py
++++ b/teleop/robot_control/robot_arm.py
+@@ -77,7 +77,7 @@ class DataBuffer:
+             self.data = data
+ 
+ class G1_29_ArmController:
+-    def __init__(self, motion_mode = False, simulation_mode = False):
++    def __init__(self, motion_mode = False, simulation_mode = False, lock_right_arm = False):
+         logger_mp.info("Initialize G1_29_ArmController...")
+         self.q_target = np.zeros(14)
+         self.tauff_target = np.zeros(14)
+@@ -143,6 +143,10 @@ class G1_29_ArmController:
+             self.msg.motor_cmd[id].q  = self.all_motor_q[id]
+         logger_mp.info("Lock OK!")
+ 
++        # Right arm held where it is now; set before publishing starts so it never moves toward a target.
++        self.right_lock_q = self.get_current_dual_arm_q()[7:].copy() if lock_right_arm else None
++        self.right_lock_tauff = np.zeros(7)
++
+         # initialize publish thread
+         self.publish_thread = threading.Thread(target=self._ctrl_motor_state)
+         self.ctrl_lock = threading.Lock()
+@@ -182,6 +186,10 @@ class G1_29_ArmController:
+                 arm_q_target     = self.q_target
+                 arm_tauff_target = self.tauff_target
+ 
++            if self.right_lock_q is not None:
++                arm_q_target = np.concatenate((arm_q_target[:7], self.right_lock_q))
++                arm_tauff_target = np.concatenate((arm_tauff_target[:7], self.right_lock_tauff))
++
+             if self.simulation_mode:
+                 cliped_arm_q_target = arm_q_target
+             else:
+@@ -237,6 +245,8 @@ class G1_29_ArmController:
+         tolerance = 0.05  # Tolerance threshold for joint angles to determine "close to zero", can be adjusted based on your motor's precision requirements
+         while current_attempts < max_attempts:
+             current_q = self.get_current_dual_arm_q()
++            if self.right_lock_q is not None:
++                current_q = current_q[:7]  # the locked right arm does not go home
+             if np.all(np.abs(current_q) < tolerance):
+                 if self.motion_mode:
+                     for weight in np.linspace(1, 0, num=101):
 diff --git a/teleop/robot_control/robot_hand_unitree.py b/teleop/robot_control/robot_hand_unitree.py
-index 6ca7009..288654f 100644
+index 6ca7009..6572fab 100644
 --- a/teleop/robot_control/robot_hand_unitree.py
 +++ b/teleop/robot_control/robot_hand_unitree.py
-@@ -305,9 +305,12 @@ class Dex1_1_Gripper_Controller:
+@@ -302,12 +302,17 @@ class Dex1_1_Gripper_Controller:
+         logger_mp.info("Initialize Dex1_1_Gripper_Controller OK!")
+ 
+     def _subscribe_gripper_state(self):
++        # Read() blocks until a sample arrives, so each side needs its own thread:
++        # with one Dex1-1 fitted, a shared loop would hang on the missing side.
++        threading.Thread(target=self._subscribe_one_gripper, daemon=True,
++                         args=(self.RightGripperState_subscriber, self.right_gripper_state_value)).start()
++        self._subscribe_one_gripper(self.LeftGripperState_subscriber, self.left_gripper_state_value)
++
++    def _subscribe_one_gripper(self, subscriber, state_value):
          while True:
-             left_gripper_msg  = self.LeftGripperState_subscriber.Read()
-             right_gripper_msg  = self.RightGripperState_subscriber.Read()
+-            left_gripper_msg  = self.LeftGripperState_subscriber.Read()
+-            right_gripper_msg  = self.RightGripperState_subscriber.Read()
 -            if left_gripper_msg is not None and right_gripper_msg is not None:
-+            # One Dex1-1 per G1 is common: become ready when either side publishes; a missing side stays at 0.
-+            if left_gripper_msg is not None:
-                 self.left_gripper_state_value.value = left_gripper_msg.states[0].q
-+            if right_gripper_msg is not None:
-                 self.right_gripper_state_value.value = right_gripper_msg.states[0].q
-+            if left_gripper_msg is not None or right_gripper_msg is not None:
+-                self.left_gripper_state_value.value = left_gripper_msg.states[0].q
+-                self.right_gripper_state_value.value = right_gripper_msg.states[0].q
++            msg = subscriber.Read()
++            if msg is not None:
++                state_value.value = msg.states[0].q
                  self.gripper_sub_ready = True
              time.sleep(0.002)
      
 diff --git a/teleop/teleop_hand_and_arm.py b/teleop/teleop_hand_and_arm.py
-index 9496054..64ff9e9 100644
+index 9496054..87ca72b 100644
 --- a/teleop/teleop_hand_and_arm.py
 +++ b/teleop/teleop_hand_and_arm.py
-@@ -125,6 +125,10 @@ if __name__ == '__main__':
+@@ -1,5 +1,7 @@
+ import time
+ import argparse
++import numpy as np
++import pinocchio as pin
+ from multiprocessing import Value, Array, Lock
+ import threading
+ import logging_mp
+@@ -20,6 +22,7 @@ from teleop.robot_control.robot_arm_ik import G1_29_ArmIK, G1_23_ArmIK, H1_2_Arm
+ # 2.1.x is not compatible: its TeleImageClient renamed zmq_port to color_port.
+ from teleimager.client import TeleImageClient
+ from teleop.utils.episode_writer import EpisodeWriter
++from teleop.utils.gripper_hold import GripperHold, VALUE_OPEN
+ from teleop.utils.ipc import IPC_Server
+ from teleop.utils.motion_switcher import MotionSwitcher, LocoClientWrapper
+ from sshkeyboard import listen_keyboard, stop_listening
+@@ -83,7 +86,12 @@ if __name__ == '__main__':
+     # network parameters
+     parser.add_argument('--img-server-ip', type=str, default='192.168.123.164', help='IP address of image server, used by teleimager and televuer')
+     parser.add_argument('--network-interface', type=str, default=None, help='Network interface for dds communication, e.g., eth0, wlan0. If None, use default interface.')
++    parser.add_argument('--relay-video', action = 'store_true', help = 'Send the head camera to the XR device through this computer (ZMQ) instead of direct WebRTC, for headsets that cannot reach the image server')
++    parser.add_argument('--lock-right-arm', action = 'store_true', help = 'G1_29 only: hold the right arm in its starting pose; only the left arm follows')
+     # mode flags
++    parser.add_argument('--gripper-hold', action = 'store_true', help = 'dex1 with controller input: left gripper starts open, closes while the left trigger is held, opens while the left grip is held')
++    parser.add_argument('--gripper-travel-seconds', type = float, default = 3.0, help = 'With --gripper-hold, seconds of holding from fully open to fully closed')
++    parser.add_argument('--no-walk', action = 'store_true', help = 'With --motion and controller input, send no walking or damping commands; right A still quits')
+     parser.add_argument('--motion', action = 'store_true', help = 'Enable motion control mode')
+     parser.add_argument('--headless', action='store_true', help='Enable headless mode (no display)')
+     parser.add_argument('--sim', action = 'store_true', help = 'Enable isaac simulation mode')
+@@ -101,6 +109,12 @@ if __name__ == '__main__':
+ 
+     if args.ee == "dex1_internal" and args.motion:
+         parser.error("--ee dex1_internal does not currently support --motion.")
++    if args.gripper_hold and (args.ee != "dex1" or args.input_mode != "controller"):
++        parser.error("--gripper-hold needs --ee dex1 and --input-mode controller.")
++    if not args.gripper_travel_seconds > 0:
++        parser.error("--gripper-travel-seconds must be positive.")
++    if args.lock_right_arm and (args.arm != "G1_29" or args.ee == "dex1_internal"):
++        parser.error("--lock-right-arm supports only --arm G1_29 without dex1_internal.")
+ 
+     img_clients = {}
+     try:
+@@ -125,6 +139,17 @@ if __name__ == '__main__':
          camera_config, from_server = TeleImageClient.scan(args.img_server_ip)
          if not from_server:
              raise RuntimeError("Image server is unreachable; cached camera configuration is not accepted.")
 +        # teleimager 2.1.x server: map enable_color_zmq/color_zmq_port back to the 2.0 names this script reads.
++        # A server with only a head camera reports no wrist entries, but the main loop reads them.
++        for name in ('left_wrist_camera', 'right_wrist_camera'):
++            camera_config.setdefault(name, {})
 +        for config in camera_config.values():
 +            config.setdefault("enable_zmq", config.get("enable_color_zmq", False))
 +            config.setdefault("zmq_port", config.get("color_zmq_port"))
++        if args.relay_video:
++            if not camera_config['head_camera']['enable_zmq']:
++                raise RuntimeError("--relay-video needs ZMQ enabled for head_camera on the image server.")
++            camera_config['head_camera']['enable_webrtc'] = False
          logger_mp.debug(f"Camera config: {camera_config}")
          xr_need_local_img = not (args.display_mode == 'pass-through' or camera_config['head_camera']['enable_webrtc'])
          for topic, config in camera_config.items():
+@@ -147,7 +172,7 @@ if __name__ == '__main__':
+         
+         # motion mode (G1: Regular mode R1+X, not Running mode R2+A)
+         if args.motion:
+-            if args.input_mode == "controller":
++            if args.input_mode == "controller" and not args.no_walk:
+                 loco_wrapper = LocoClientWrapper()
+         else:
+             motion_switcher = MotionSwitcher()
+@@ -172,7 +197,13 @@ if __name__ == '__main__':
+                 arm_ctrl = G1_29_Arm_Internal_Dex1_Controller(left_gripper_value, right_gripper_value, dual_gripper_data_lock, dual_gripper_state_array,
+                                                               dual_gripper_action_array, motion_mode=args.motion, simulation_mode=args.sim, xr_motion_data_ready_in=xr_motion_data_ready)
+             else:
+-                arm_ctrl = G1_29_ArmController(motion_mode=args.motion, simulation_mode=args.sim)
++                arm_ctrl = G1_29_ArmController(motion_mode=args.motion, simulation_mode=args.sim, lock_right_arm=args.lock_right_arm)
++                if args.lock_right_arm:
++                    # gravity compensation for the held pose
++                    q = arm_ctrl.get_current_dual_arm_q()
++                    q[7:] = arm_ctrl.right_lock_q
++                    model = arm_ik.reduced_robot.model
++                    arm_ctrl.right_lock_tauff = pin.rnea(model, arm_ik.reduced_robot.data, q, np.zeros(model.nv), np.zeros(model.nv))[7:].copy()
+         elif args.arm == "G1_23":
+             arm_ik = G1_23_ArmIK()
+             arm_ctrl = G1_23_ArmController(motion_mode=args.motion, simulation_mode=args.sim)
+@@ -211,6 +242,9 @@ if __name__ == '__main__':
+             dual_gripper_data_lock = Lock()
+             dual_gripper_state_array = Array('d', 2, lock=False)   # current left, right gripper state(2) data.
+             dual_gripper_action_array = Array('d', 2, lock=False)  # current left, right gripper action(2) data.
++            if args.gripper_hold:
++                gripper_hold = GripperHold(args.gripper_travel_seconds)
++                left_gripper_value.value = VALUE_OPEN
+             gripper_ctrl = Dex1_1_Gripper_Controller(left_gripper_value, right_gripper_value, dual_gripper_data_lock, 
+                                                      dual_gripper_state_array, dual_gripper_action_array, simulation_mode=args.sim, xr_motion_data_ready_in=xr_motion_data_ready)
+         elif args.ee == "inspire_dfx":
+@@ -338,7 +372,12 @@ if __name__ == '__main__':
+                     right_gripper_squeeze_in.value = tele_data.right_ctrl_squeezeValue
+             elif args.ee in ("dex1", "dex1_internal") and args.input_mode == "controller":
+                 with left_gripper_value.get_lock():
+-                    left_gripper_value.value = tele_data.left_ctrl_triggerValue
++                    if args.gripper_hold:
++                        # triggerValue runs 10 (released) .. 0 (fully pulled); squeezeValue runs 0 .. 1
++                        left_gripper_value.value = gripper_hold.update(tele_data.left_ctrl_triggerValue < 5.0,
++                                                                       tele_data.left_ctrl_squeezeValue > 0.5)
++                    else:
++                        left_gripper_value.value = tele_data.left_ctrl_triggerValue
+                 with right_gripper_value.get_lock():
+                     right_gripper_value.value = tele_data.right_ctrl_triggerValue
+             elif args.ee in ("dex1", "dex1_internal") and args.input_mode == "hand":
+@@ -357,13 +396,14 @@ if __name__ == '__main__':
+                 if tele_data.right_ctrl_aButton:
+                     START = False
+                     STOP = True
+-                # command robot to enter damping mode. soft emergency stop function
+-                if tele_data.left_ctrl_thumbstick and tele_data.right_ctrl_thumbstick:
+-                    loco_wrapper.Damp()
+-                # https://github.com/unitreerobotics/xr_teleoperate/issues/135, control, limit velocity to within 0.3
+-                loco_wrapper.Move(-tele_data.left_ctrl_thumbstickValue[1] * 0.3,
+-                                  -tele_data.left_ctrl_thumbstickValue[0] * 0.3,
+-                                  -tele_data.right_ctrl_thumbstickValue[0]* 0.3)
++                if not args.no_walk:
++                    # command robot to enter damping mode. soft emergency stop function
++                    if tele_data.left_ctrl_thumbstick and tele_data.right_ctrl_thumbstick:
++                        loco_wrapper.Damp()
++                    # https://github.com/unitreerobotics/xr_teleoperate/issues/135, control, limit velocity to within 0.3
++                    loco_wrapper.Move(-tele_data.left_ctrl_thumbstickValue[1] * 0.3,
++                                      -tele_data.left_ctrl_thumbstickValue[0] * 0.3,
++                                      -tele_data.right_ctrl_thumbstickValue[0]* 0.3)
+ 
+             # get current robot state data.
+             current_lr_arm_q  = arm_ctrl.get_current_dual_arm_q()
+@@ -374,6 +414,10 @@ if __name__ == '__main__':
+             sol_q, sol_tauff  = arm_ik.solve_ik(tele_data.left_wrist_pose, tele_data.right_wrist_pose, current_lr_arm_q, current_lr_arm_dq)
+             time_ik_end = time.time()
+             logger_mp.debug(f"ik:\t{round(time_ik_end - time_ik_start, 6)}")
++            if args.lock_right_arm:
++                # record what is actually commanded
++                sol_q = np.concatenate((sol_q[:7], arm_ctrl.right_lock_q))
++                sol_tauff = np.concatenate((sol_tauff[:7], arm_ctrl.right_lock_tauff))
+             arm_ctrl.ctrl_dual_arm(sol_q, sol_tauff)
+ 
+             # record data
+diff --git a/teleop/utils/gripper_hold.py b/teleop/utils/gripper_hold.py
+new file mode 100644
+index 0000000..7b4481e
+--- /dev/null
++++ b/teleop/utils/gripper_hold.py
+@@ -0,0 +1,26 @@
++"""Hold-to-close control for one Dex1-1: trigger closes, grip opens, release holds."""
++import time
++
++# Dex1_1_Gripper_Controller maps its input range [5, 7] to closed (0 rad) .. open (5.4 rad).
++VALUE_CLOSED, VALUE_OPEN = 5.0, 7.0
++
++
++class GripperHold:
++    def __init__(self, travel_seconds=3.0, clock=time.monotonic):
++        if not travel_seconds > 0:
++            raise ValueError("travel_seconds must be positive.")
++        self.travel_seconds = travel_seconds
++        self.clock = clock
++        self.opening = 1.0          # 1 = fully open, 0 = fully closed
++        self._last = None
++
++    def update(self, close_pressed, open_pressed):
++        now = self.clock()
++        # capped so a stalled loop cannot make the gripper jump
++        dt = 0.0 if self._last is None else min(now - self._last, 0.1)
++        self._last = now
++        if close_pressed != open_pressed:
++            step = dt / self.travel_seconds
++            self.opening += -step if close_pressed else step
++            self.opening = min(1.0, max(0.0, self.opening))
++        return VALUE_CLOSED + self.opening * (VALUE_OPEN - VALUE_CLOSED)

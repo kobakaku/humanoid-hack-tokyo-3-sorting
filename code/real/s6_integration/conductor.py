@@ -17,6 +17,7 @@ import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import urllib.request
 from urllib.parse import parse_qs, unquote, urlparse
 
 import cv2
@@ -37,7 +38,8 @@ STAGES = [("camera", "Camera", ("camera", "observe")), ("sam3", "SAM3", ("sam3",
           ("plan", "Plan", ("plan", "curobo", "curobo_load", "curobo_plan")),
           ("exec", "Execute", ("executing", "init path", "plan start", "open", "approach", "reach")),
           ("grip", "Grasp", ("close",)), ("lift", "Lift", ("lift", "lift (rest)")),
-          ("check", "Check", ("checking grasp", "grasp check")), ("hold", "Hold", ("holding",)),
+          ("check", "Check", ("checking grasp", "grasp check")), ("walk", "Walk", ("walk", "carried", "carry empty", "walk refused")),
+          ("hold", "Hold", ("holding",)),
           ("place", "Place", ("turning waist", "waist turn skipped", "opening", "turning back")),
           ("back", "Return", ("returning to init", "returning the same way"))]
 SEL = {"name": None}  # None = follow the newest
@@ -45,6 +47,7 @@ INIT_POSE = TEAM / "code/real/s0b_teleop/poses/saved/init.json"
 POSES = TEAM / "code/real/s0b_teleop/poses"       # make_path.py, goto_pose.py
 PLANNER = TEAM / "code/real/s3a_grasp_graspgenx"   # grab.py, ik_pick.py, core/
 MOVER = TEAM / "code/real/s5_place"                 # exec_pick.py; its grasp check is s4_check/hand_check.py
+CARRY_WALK_CFG = TEAM / "code/real/config/carry_walk.yaml"   # carry: step back and turn the whole robot, then hold (no place)
 PY = TEAM / ".venv/bin/python"
 PY_TELEOP = TEAM / ".conda-teleop/bin/python"     # make_path needs casadi + pinocchio
 SENDERS = "web_teleop.py|teleop_hand_and_arm|hand.py|goto_pose.py|exec_pick.py"
@@ -304,6 +307,9 @@ class PlanJob:
                 return "Unknown frame"
             self.saved = f
         self.extra = EXEC.plan_args(avoid=at_init) + CONDUCT.place_args(item)   # --waist-deg (reach yaws) always, as the cycle plans; --avoid only in the cycle
+        self.place_xyz = CONDUCT.box_xyz() if "--place" in self.extra else None   # the box point this plan places at (place check)
+        # Keep the owner even if a Stop or a new order arrives before the planner returns.
+        self.record_task = CONDUCT.task if at_init and CONDUCT.task and CONDUCT.task['state'] in ('running', 'waiting') else None
         self.t0 = time.time()
         self._set("frame")
         threading.Thread(target=self._run, daemon=True).start()
@@ -313,6 +319,19 @@ class PlanJob:
         self.state, self.t_state = st, time.time()
         if reason:
             self.reason = reason
+
+        if st in ("done", "failed"):
+            self._record_plan(st, reason)
+
+    def _record_plan(self, state, reason=""):
+        if self.record_task is None:
+            return
+        try:
+            REC.event("plan", {"started": self.t0, "state": state, "reason": reason,
+                              "attempt": Path(self.attempt_dir).name if self.attempt_dir else None,
+                              "place_xyz": self.place_xyz}, owner=self.record_task)
+        except (OSError, TypeError, ValueError) as exc:
+            print("Could not record plan:", exc, flush=True)
 
     def _run(self):
         ts = time.strftime("%Y%m%d-%H%M%S")
@@ -385,7 +404,9 @@ class PlanJob:
                     self.log.append(line.strip()[:300])
                     try:
                         j = json.loads(line)
-                        self.attempt_dir = j.get("attempt_dir") or self.attempt_dir
+                        if j.get("attempt_dir") and j["attempt_dir"] != self.attempt_dir:
+                            self.attempt_dir = j["attempt_dir"]
+                            self._record_plan("planning")
                         self.tcp = (j.get("plan") or {}).get("tcp_xyz") or self.tcp
                         if "basket" in j and j["basket"] is None and not self.box:
                             self.basket_none = True   # auto basket search found nothing: planned without walls
@@ -437,6 +458,19 @@ def sim_q_now():
         return np.asarray(json.loads(ARMS_DOWN_PATH.read_text())["path"][0], float)
     except Exception:
         return np.asarray(json.loads(INIT_POSE.read_text())["q"], float)
+
+
+def carry_walk():
+    """config/carry_walk.yaml, read at each run: None when off, else exec_pick's --carry-walk arguments."""
+    try:
+        import yaml
+        c = yaml.safe_load(CARRY_WALK_CFG.read_text()) or {}
+    except FileNotFoundError:
+        return None
+    if not c.get("enabled"):
+        return None
+    return ["--carry-walk", f"{float(c['back_m']):g},{float(c['turn_deg']):g}",
+            "--walk-speed", f"{float(c.get('walk_speed', 0.20)):g}", "--turn-speed", f"{float(c.get('turn_speed', 0.40)):g}"]
 
 
 def sim_make_path(q_from, name="sim_path_init"):
@@ -495,7 +529,7 @@ class ExecJob:
         self.state, self.p, self.reason, self.log, self.t_state, self.cancel = "idle", None, "", [], 0, False
         self.item, self.box, self.sent = None, None, None
         self.avoid, self.sent_tcp, self.placed, self.empty, self.verdict = [], None, 0, 0, ""
-        self.sent_attempt, self.last_yaw, self.t_task = None, None, 0.0
+        self.sent_attempt, self.last_yaw, self.t_task, self.sent_place = None, None, 0.0, None
         self.sim, self.sim_frame, self.video = False, None, None   # Sim run: exec_pick --sim, plans from sim_frame
         self.by = None   # "release" / "stop": the page button that ended or stopped the run (for a readable task error)
 
@@ -614,7 +648,7 @@ class ExecJob:
             if self.cancel:
                 return self._set("failed", "cancelled by Release before anything started")
             cmd = [str(PY), "-u", "exec_pick.py", "--sim"] + (["--sim-at-init"] if at_init else []) + [
-                "--pre-path", str(pre), "--hold-pose", str(INIT_POSE), "--wait-plan", "--cycle", "--sim-state", str(SIM_STATE)]
+                "--pre-path", str(pre), "--hold-pose", str(INIT_POSE), "--wait-plan", "--cycle", "--sim-state", str(SIM_STATE)] + (carry_walk() or [])
             print(time.strftime("%H:%M:%S"), "exec:", " ".join(cmd), flush=True)
             self.p = subprocess.Popen(cmd, cwd=str(MOVER), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
             self._set("moving")
@@ -646,7 +680,7 @@ class ExecJob:
             if r.returncode or not re.search(r"\d+ points; worst IK", r.stdout):
                 return self._set("failed", "make_path.py failed: " + (self.log[-1] if self.log else "?"))
             pre = exec_path()
-            cmd = [str(PY), "-u", "exec_pick.py", "--pre-path", str(pre), "--hold-pose", str(INIT_POSE), "--wait-plan", "--cycle", "--go"]
+            cmd = [str(PY), "-u", "exec_pick.py", "--pre-path", str(pre), "--hold-pose", str(INIT_POSE), "--wait-plan", "--cycle", "--go"] + (carry_walk() or [])
             if self.cancel:
                 return self._set("failed", "cancelled by Release before anything was sent")
             b = busy_others(None)
@@ -688,7 +722,7 @@ class ExecJob:
         if JOB.basket_none:
             self.reason = "no basket found: the plan has no walls (not sent); trying again"
             return self.plan_failed()
-        self.sent_tcp, self.sent_attempt = JOB.tcp, JOB.attempt_dir
+        self.sent_tcp, self.sent_attempt, self.sent_place = JOB.tcp, JOB.attempt_dir, getattr(JOB, "place_xyz", None)
         line = "plan " + shlex.quote(str(f)) + ((" " + shlex.quote(str(JOB.attempt_dir))) if JOB.attempt_dir else "")
         print(time.strftime("%H:%M:%S"), "exec <-", line, flush=True)
         self.sent = str(f)
@@ -753,6 +787,10 @@ class ExecJob:
                 self._set("ret_path")
             elif line.startswith("released"):
                 self._set("released")
+            elif line.startswith("place check:"):   # exec_pick's decision: "place check: box seen dx dy -> ok|shift|retry", "... not seen -> as planned"
+                PLACE.last = dict(PLACE.last, exec=line[len("place check:"):].strip())
+            elif line.startswith("place check frame:"):   # above the box: is the box where the plan places? (PLACE answers on stdin)
+                threading.Thread(target=PLACE.check, args=(line.split(":", 1)[1].strip(),), daemon=True).start()
             elif line.startswith("scan:"):   # the box scan's waist turn (SCAN): "scan: at <deg> (still)", "scan: back", "scan: refused ..."
                 SCAN.on_line(line)
             elif line.startswith("sim video:"):
@@ -860,6 +898,21 @@ def busy_others(flow, fresh=True):
 
 
 LIVECAM = {"jpg": None, "t": 0, "asked": 0}
+LIVE_MARKERS = {"t": 0.0, "boxes": {}, "ids": [], "markers": []}   # the live camera's markers (~2 Hz): box -> pelvis xyz of its opening
+
+
+def live_marker(p, Tc):
+    """One live MarkerPose for the page's table: camera and pelvis positions, box opening, trust.
+    Not trusted: IPPE ambiguity above 0.6 (tilt may be flipped). A failed depth check is only reported: the held
+    item in front of a marker gives a nearer depth."""
+    m = {"id": p.id, "box": p.box, "cam": [round(float(v), 3) for v in p.t], "err": round(float(p.reproj_err), 2),
+         "ambiguity": round(float(p.ambiguity), 2), "depth_ratio": None if p.depth_ratio is None else round(float(p.depth_ratio), 2),
+         "trusted": bool(p.ambiguity <= 0.6), "depth_ok": p.depth_ok, "marker": None, "opening": None}
+    if Tc is not None:
+        m["marker"] = [round(float(v), 3) for v in (Tc @ p.T)[:3, 3]]
+        if p.box is not None:
+            m["opening"] = box_opening(p, Tc)
+    return m
 
 
 def start_livecam(host="192.168.123.164"):
@@ -867,7 +920,7 @@ def start_livecam(host="192.168.123.164"):
     def run():
         sys.path.insert(0, str(TEAM / "code"))
         from real.camera import Camera
-        cam = None
+        cam, poser, t_det, last = None, None, 0.0, []
         while True:
             try:
                 if cam is None:
@@ -875,8 +928,24 @@ def start_livecam(host="192.168.123.164"):
                 if time.time() - LIVECAM["asked"] > 3:   # no page is showing the live image
                     time.sleep(0.3)
                     continue
-                rgb = cam.read()[0]
-                LIVECAM.update(jpg=cv2.imencode(".jpg", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes(), t=time.time())
+                rgb, depth, K, _ = cam.read()
+                bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+                try:   # box markers, ~2 Hz (30 ms a frame on Thor); drawn on every frame until the next detection
+                    if time.time() - t_det > 0.5:
+                        t_det = time.time()
+                        from real.s2b_find_boxes.marker_pose import MarkerPoser
+                        poser = poser or MarkerPoser()
+                        last = poser.detect(rgb, K, depth)
+                        q = LOW["q"] if LOW["q"] is not None and time.time() - LOW["t"] < 0.5 else None
+                        Tc = None if q is None else cam_pose(q)
+                        LIVE_MARKERS.update(t=time.time(), ids=[p.id for p in last], markers=[live_marker(p, Tc) for p in last],
+                                            boxes={} if Tc is None else {str(p.box): box_opening(p, Tc) for p in last if p.box is not None})
+                    if last:
+                        from real.s2b_find_boxes.marker_pose import draw
+                        draw(bgr, last, np.asarray(K, np.float64))
+                except Exception as e:
+                    print("livecam markers:", repr(e)[:160], flush=True)
+                LIVECAM.update(jpg=cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes(), t=time.time())
                 time.sleep(0.33)
             except Exception as e:
                 print("livecam:", repr(e)[:160], flush=True)
@@ -1023,6 +1092,96 @@ def cam_pose(q):
             @ joint_T("d435_joint") @ R_LINK_OPT)
 
 
+def side_step_decide(boxes, target):
+    """boxes_in_view.decide on the boxes read. When the target is predicted within reach but its marker is not read
+    (the held item hides it), "none" instead of "look": the boxes read place it."""
+    from real.s2b_find_boxes import boxes_in_view as BV
+    step = BV.decide(boxes, target)
+    if step["action"] == "look" and step.get("predicted") is not None:
+        step = dict(step, action="none", reason=step["reason"].replace("should be in view: look again", "hidden, placed from the boxes read"))
+    return step
+
+
+SIDE_LOOK_SETTLE, SIDE_LOOK_FOR, SIDE_LOOK_FRAMES = 1.5, 5.0, 3   # carried hold: wait, then up to this long for this many detections [s]
+MAX_BOX_MOVES = 2   # "task: retry box moved" this many times in one task, then failed
+SIM_BOX = {"shift": [0.0, 0.0], "base": {}}   # Sim test: the boxes have moved by shift (m) from where they were when it was set
+
+
+def set_sim_shift(dx, dy):
+    SIM_BOX.update(shift=[float(dx), float(dy)], base={k: list(v["xyz"]) for k, v in BOXES.items()})
+    return f"Sim: the boxes are now {100 * float(dx):g}, {100 * float(dy):g} cm from where the table had them"
+
+
+class PlaceCheck:
+    """exec_pick holds above the box and prints "place check frame: <npz>" ("sim" in Sim). The task's box marker is
+    posed on that frame (joints at capture) and its opening compared with the plan's place point; the answer goes back
+    on stdin: "place ok", "place offset <dx> <dy>" (pelvis, m) or "place unknown" (exec_pick waits 3 s, then places as
+    planned; it decides: |d| <= 3 cm as planned, <= 8 cm the place moves with the box, more: "task: retry box moved"). The boxes table gets the measured
+    point (source "place check"). Sim: the measured point is where SIM_BOX's shift puts the box."""
+    def __init__(self):
+        self.last = {}
+
+    def check(self, src):
+        t0 = time.time()
+        reply, info, meas = "place unknown", "", None
+        try:
+            t = CONDUCT.task
+            box = None if t is None or t.get("box") is None else str(t["box"])
+            planned = EXEC.sent_place
+            if box is None or planned is None:
+                info = "no box point in the plan"
+            elif src == "sim":
+                base = SIM_BOX["base"].get(box, planned)
+                meas = [base[0] + SIM_BOX["shift"][0], base[1] + SIM_BOX["shift"][1], planned[2]]
+                info = "Sim shift " + ", ".join(f"{100 * v:g}" for v in SIM_BOX["shift"]) + " cm"
+            elif src == "none" or not Path(src).exists():
+                info = "no place check frame"
+            else:
+                from real.s2b_find_boxes.marker_pose import MarkerPoser, draw
+                SCAN.poser = SCAN.poser or MarkerPoser()
+                o = np.load(src)
+                if o["rgb"].size == 0:
+                    raise RuntimeError("the place check frame has no rgb")
+                poses = SCAN.poser.detect(o["rgb"], o["K"], o["depth"] if "depth" in o.files else None)
+                mine = sorted([p for p in poses if str(p.box) == box], key=lambda p: p.reproj_err)
+                img = draw(cv2.cvtColor(o["rgb"], cv2.COLOR_RGB2BGR), poses, np.asarray(o["K"], np.float64))
+                cv2.imwrite(str(Path(src).with_name("place_markers.jpg")), img)
+                if mine:
+                    meas = box_opening(mine[0], cam_pose(o["q"]))
+                else:
+                    info = f"box {box} marker not seen (markers {[p.id for p in poses]})"
+            if meas is not None:
+                d = [meas[0] - planned[0], meas[1] - planned[1]]
+                reply = "place ok" if np.hypot(*d) < 0.005 else f"place offset {d[0]:.4f} {d[1]:.4f}"
+                info = (info + "; " if info else "") + f"box {box} measured {np.round(meas, 3).tolist()}, plan {np.round(planned, 3).tolist()}, d {100 * d[0]:.1f}, {100 * d[1]:.1f} cm"
+        except Exception as e:
+            info = "place check: " + repr(e)[:150]
+        if EXEC.p is not None and EXEC.p.poll() is None:
+            EXEC.p.stdin.write(reply + "\n")
+            EXEC.p.stdin.flush()
+        if meas is not None:
+            post_boxes(json.dumps({"frame": "pelvis", "boxes": {box: meas}, "source": "place check"}).encode())
+        self.last = {"t": time.time(), "reply": reply, "info": info, "ms": round(1000 * (time.time() - t0))}
+        print(time.strftime("%H:%M:%S"), "place check ->", reply, "|", info, flush=True)
+
+
+PLACE = PlaceCheck()
+
+
+def box_offsets():
+    import yaml
+    return {str(k): v for k, v in ((yaml.safe_load(SCAN_CFG.read_text()) or {}).get("boxes") or {}).items()}
+
+
+def box_opening(p, Tc, offs=None):
+    """A MarkerPose (camera frame) -> its box's opening centre at rim height, pelvis frame [x, y, z] (box_scan.yaml)."""
+    o = (offs if offs is not None else box_offsets()).get(str(p.box), {})
+    T = Tc @ p.T
+    xyz = T[:3, 3] + T[:3, :3] @ np.asarray(o.get("offset", [0, 0, 0]), float)
+    xyz[2] += float(o.get("rim_dz", 0.0))
+    return [round(float(v), 4) for v in xyz]
+
+
 class BoxScan:
     """Scan boxes (page button, POST /api/scan_boxes): with the arm held at init and no task, exec_pick turns the waist
     to each scan yaw ("scan <deg>"; it holds still and says "scan: at <deg> (still)"), a head frame and the joints are taken,
@@ -1066,6 +1225,15 @@ class BoxScan:
         self.dir = SCANS / time.strftime("%Y%m%d-%H%M%S")
         threading.Thread(target=self._run, daemon=True).start()
         return "Scanning the boxes" + started
+
+    def rescan_then_plan(self):
+        """task: retry box moved: the arm is back at init inside the task; scan the boxes there, then plan again
+        (the plan takes the box point from the table, which the scan and the place check have just updated)."""
+        self.state, self.msg, self.t, self.images, self.found = "running", "starting (box moved)", time.time(), [], {}
+        self.dir = SCANS / time.strftime("%Y%m%d-%H%M%S")
+        self._run()
+        if CONDUCT.controls() and EXEC.state == "waiting":
+            EXEC._plan_when_still()
 
     def on_line(self, line):
         self.lines.put(line)
@@ -1157,12 +1325,8 @@ class BoxScan:
                     if p.box is None:
                         continue
                     k = str(p.box)
-                    T = Tc @ p.T
-                    o = offs.get(k, {})
-                    xyz = T[:3, 3] + T[:3, :3] @ np.asarray(o.get("offset", [0, 0, 0]), float)
-                    xyz[2] += float(o.get("rim_dz", 0.0))
                     if k not in best or p.reproj_err < best[k]["err"]:   # seen twice: the sharper one
-                        best[k] = {"xyz": [round(float(v), 4) for v in xyz], "err": round(float(p.reproj_err), 2), "deg": deg, "id": p.id}
+                        best[k] = {"xyz": box_opening(p, Tc, offs), "err": round(float(p.reproj_err), 2), "deg": deg, "id": p.id}
             self.found = best
             if best:
                 code, out = post_boxes(json.dumps({"frame": "pelvis", "boxes": {k: v["xyz"] for k, v in best.items()}, "source": "scan"}).encode())
@@ -1182,6 +1346,87 @@ class BoxScan:
 
 
 SCAN = BoxScan()
+
+
+TASKS_DIR = DATA / "tasks"   # one folder per task: rec.jsonl (joints, gripper, lines), head/ (jpg, deleted after the render)
+
+
+class TaskRecorder:
+    """Every task, Real or Sim, from start to done/failed: ~5 Hz the head camera (the livecam jpg as it is; Sim: none, the
+    render uses the plan's head picture), the joints and the gripper (rt/lowstate + Dex1; Sim: the sim state), and the
+    stage / grasp check / place check / task lines. After the task, render_task.py (a separate, nice'd process) makes
+    task_<id>.mp4 in the task's last attempt folder: head camera | 3D of the measured robot | status."""
+    HZ = 5.0
+
+    def __init__(self):
+        self.dir, self.f, self.stop_ev, self.lock = None, None, threading.Event(), threading.Lock()
+        self.owner = None
+
+    def start(self, t):
+        self.stop(render=True)   # a task that never said done/failed: close and render it too
+        self.dir = TASKS_DIR / f"{t['id']:04d}_{time.strftime('%Y%m%d-%H%M%S')}"
+        (self.dir / "head").mkdir(parents=True, exist_ok=True)
+        self.f = open(self.dir / "rec.jsonl", "a")
+        self.owner = t
+        self.event("task", {"id": t["id"], "item": t["item"], "item_en": t.get("item_en"), "box": t["box"], "sim": MODE["sim"],
+                            "source": t.get("source"), "display": AUTO.order if t.get("source") == "auto" else None,
+                            "boxes": {k: v["xyz"] for k, v in BOXES.items()}, "schema": 2})
+        self.stop_ev = threading.Event()
+        threading.Thread(target=self._run, args=(self.stop_ev, self.f, self.dir), daemon=True).start()
+
+    def event(self, kind, val, owner=None):
+        with self.lock:
+            if owner is not None and self.owner is not owner:
+                return
+            if self.f is not None and not self.f.closed:
+                self.f.write(json.dumps({"t": round(time.time(), 3), kind: val}, default=float) + "\n")
+                self.f.flush()
+
+    def _run(self, ev, f, d):
+        n, last_jpg = 0, None
+        while not ev.wait(1.0 / self.HZ):
+            rec = {"t": round(time.time(), 3)}
+            if EXEC.sim:
+                S = read_sim_state()
+                if S.get("q") is not None:
+                    rec.update(q=np.round(S["q"], 4).tolist(), hand=S.get("hand"), item=S.get("item"))
+            else:
+                if LOW["q"] is not None and time.time() - LOW["t"] < 1:
+                    rec["q"] = np.round(LOW["q"], 4).tolist()
+                if LOW.get("hand") is not None and time.time() - LOW["t_hand"] < 1:
+                    rec["hand"] = round(float(LOW["hand"]), 3)
+                LIVECAM["asked"] = time.time()   # keep the head camera read while a task runs, page open or not
+                if LIVECAM["jpg"] is not None and time.time() - LIVECAM["t"] < 1 and LIVECAM["jpg"] is not last_jpg:
+                    last_jpg = LIVECAM["jpg"]
+                    name = f"{n:05d}.jpg"
+                    (d / "head" / name).write_bytes(last_jpg)
+                    rec["img"] = name
+                    n += 1
+            rec.update(stage=CONDUCT.task["stage"] if CONDUCT.task else None)
+            with self.lock:
+                if not f.closed:
+                    f.write(json.dumps(rec) + "\n")
+
+    def stop(self, render=False, only=None):
+        if self.dir is None or (only is not None and self.dir != only):   # only: the task that ended (a new one may have started)
+            return
+        self.owner = None
+        self.stop_ev.set()
+        time.sleep(0.3)
+        with self.lock:
+            if self.f is not None:
+                self.f.close()
+        d, self.dir, self.f = self.dir, None, None
+        if render:   # after the task, in the background, low priority: never blocks the next task
+            att = EXEC.sent_attempt or getattr(JOB, "attempt_dir", None)
+            cmd = ["nice", "-n", "15", str(PY), "-u", str(Path(__file__).resolve().parent / "render_task.py"), str(d)] + (["--attempt", str(att)] if att else [])
+            log = open(d / "render.log", "w")
+            subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
+                             env=dict(os.environ, MUJOCO_GL="egl"))
+            print(time.strftime("%H:%M:%S"), "task video: rendering", d.name, "->", att, flush=True)
+
+
+REC = TaskRecorder()
 
 
 TASK_STAGES = ("init", "plan", "pick", "check", "carry", "place", "return")   # exec_pick prints "stage: <name>" (all but plan)
@@ -1246,7 +1491,50 @@ class Conductor:
         return {"id": t["id"], "item": t["item"], "item_en": t["item_en"], "box": t["box"], "box_xyz": self.box_xyz(),
                 "state": t["state"], "stage": t["stage"], "error": t["error"], "source": t["source"], "note": t["note"],
                 "age": round(now - t["t"], 1), "elapsed": round((t["t_end"] or now) - t["t_start"], 1) if t["t_start"] else None,
-                "empties": t["empties"], "plan_fails": t["plan_fails"]}
+                "empties": t["empties"], "plan_fails": t["plan_fails"], "max_empty": MAX_EMPTY,
+                "check": t.get("check"), "retrying": t.get("retrying", False), "side_step": t.get("side_step")}
+
+    def _side_step_look(self, task, attempt):
+        """At the carried hold: the box markers in live head frames taken after the walk settled, and the side step
+        to the task's box (boxes_in_view.decide). Decided and logged only: nothing is walked."""
+        t0 = time.time()
+        t_from = t0 + SIDE_LOOK_SETTLE
+        best, n, jpg = {}, 0, None
+        while time.time() - t0 < SIDE_LOOK_SETTLE + SIDE_LOOK_FOR and (n < SIDE_LOOK_FRAMES or not best):
+            LIVECAM["asked"] = time.time()   # keep the live camera read and detected while the page shows the plan
+            t_det = LIVE_MARKERS["t"]
+            if t_det > t_from:
+                t_from, n = t_det, n + 1
+                jpg = LIVECAM["jpg"]
+                for m in LIVE_MARKERS.get("markers", []):
+                    if m.get("box") is None or m.get("opening") is None:
+                        continue
+                    b = {"xyz": m["opening"], "marker": m["marker"], "ok": m["trusted"], "err": m["err"], "id": m["id"]}
+                    old = best.get(m["box"])
+                    if old is None or (b["ok"], -b["err"]) > (old["ok"], -old["err"]):   # trusted first, then sharper
+                        best[m["box"]] = b
+            time.sleep(0.1)
+        if n == 0:
+            step = {"action": "look", "dy": 0.0, "predicted": None, "reason": "no live head frame after the walk (camera stalled?)"}
+        elif task.get("box") is None:
+            step = {"action": "look", "dy": 0.0, "predicted": None, "reason": "the task has no box"}
+        else:
+            step = side_step_decide(best, int(task["box"]))
+        step = dict(step, target=task.get("box"), seen=sorted(best), frames=n, t=round(time.time(), 2),
+                    boxes={str(k): v for k, v in sorted(best.items())})
+        if attempt and jpg is not None:
+            try:
+                (Path(attempt) / "carried_markers.jpg").write_bytes(jpg)
+                step["image"] = str(Path(attempt) / "carried_markers.jpg")
+            except OSError as e:
+                print("carried markers jpg:", repr(e)[:120], flush=True)
+        text = f"side step: {step['action']} {step['dy']:+.2f} m ({step['reason']})"
+        print(time.strftime("%H:%M:%S"), f"carried: markers {sorted(best)} in {n} frames ->", text, flush=True)
+        with self.lock:
+            task["side_step"] = step
+            if self.task is task:
+                self._save()
+        REC.event("side_step", step, owner=task)
 
     def _save(self):
         save_json(TASK_FILE, self.view())
@@ -1256,14 +1544,21 @@ class Conductor:
         if t is None:
             return
         if state:
+            if state == "running" and t["state"] != "running":
+                REC.start(t)
             t["state"] = state
             if state in ("done", "failed"):
                 t["t_end"] = time.time()
-                if (t.get("note") or "").startswith("Stop:"):
+                if REC.dir is not None:
+                    REC.event("end", {"state": state, "error": error})
+                    threading.Thread(target=lambda d=REC.dir: (time.sleep(2.0), REC.stop(render=True, only=d)), daemon=True).start()
+                if (t.get("note") or "").startswith(("Stop:", "retry ", "box moved")):
                     t["note"] = ""
                 print(time.strftime("%H:%M:%S"), "task", t["id"], state, error or "", flush=True)
         if stage:
             t["stage"] = stage
+        if note:
+            REC.event("note", note)
         if error is not None:
             t["error"] = error
         if note is not None:
@@ -1320,6 +1615,8 @@ class Conductor:
     def place_args(self, item):
         if self.task is None or self.task["state"] not in ("running", "waiting") or self.task["item"] != item:
             return []
+        if carry_walk() is not None:   # the carry walk ends the task holding the item: the place is not planned here
+            return []
         xyz = self.box_xyz()
         return ["--place", ",".join(f"{v:.4f}" for v in xyz)] if xyz else []
 
@@ -1327,9 +1624,11 @@ class Conductor:
         """exec_pick's own task lines: "stage: <name>", "task: done <item>", "task: failed <why>", "task: retry ..."."""
         if not self.controls():
             return
+        if line.startswith(("stage:", "grasp check", "place check", "task:", "checking grasp", "grip:", "stop:", "scan:")):
+            REC.event("line", line[:200])
         if line.startswith("stage: "):
             st = line[7:].strip()
-            if st in TASK_STAGES:
+            if st in TASK_STAGES and not self.task.get("retrying"):   # a retry shows Init until it plans again (at_init)
                 self._set(stage=st)
         elif line.startswith("task: done"):
             self._set("done", "return")
@@ -1342,21 +1641,45 @@ class Conductor:
             elif why.startswith("stopped (Release)"):
                 why = "stopped: Release pressed"
             self._set("failed", error=why)
-        elif line.startswith("task: retry"):
+        elif line.startswith("grasp check"):   # "grasp check <lift|carry|place>: held|empty|unknown[ (kept)] (...)": shown on the card
+            where, _, v = line[len("grasp check"):].partition(":")
+            v = v.strip()
+            verdict = "unknown (kept)" if v.startswith("unknown (kept)") else (v.split() or ["?"])[0]
+            self.task["check"] = {"where": where.strip(), "verdict": verdict, "line": line[:200], "t": time.time()}
+            self._save()
+        elif line.startswith("task: carried"):   # --carry-walk: stepped back and turned, holding the item for the place
+            self._set("done", "carry", note="carried: holding the item after the walk (Release walks back and lets go over the basket)")
+            threading.Thread(target=self._side_step_look, args=(self.task, EXEC.sent_attempt), daemon=True).start()
+        elif line.startswith("task: retry box moved"):   # the place check found the box elsewhere: scan, then plan again
+            self.result = "retry_box"
+        elif line.startswith("task: retry"):   # empty (or unknown at lift) grasp: back to init, then plan again (MAX_EMPTY)
             self.result = "retry"
+            self.task["retrying"] = True
+            self._set(stage="init", note=f"retry {self.task['empties'] + 1}/{MAX_EMPTY}: going back to init, then planning again")
 
     def at_init(self, first):
         """exec_pick says "at init; waiting for plan". -> "plan" (plan now), "retry" (after 3 s), "idle" (hold, no plan)."""
         t = self.task
         if not self.controls():   # done / failed: the arm stays held at init until the next task
             return "idle"
+        if self.result == "retry_box":
+            self.result = None
+            t["box_moves"] = t.get("box_moves", 0) + 1
+            if t["box_moves"] > MAX_BOX_MOVES:
+                self._set("failed", error=f"the box moved {t['box_moves']} times")
+                return "idle"
+            self._set(stage="plan", note="box moved: scanning the boxes, then planning again")
+            threading.Thread(target=SCAN.rescan_then_plan, daemon=True).start()
+            return "idle"
         if self.result == "retry":
             self.result = None
             t["empties"] += 1
             if t["empties"] >= MAX_EMPTY:
-                self._set("failed", error=f"{t['empties']} empty grasps in a row")
+                c = t.get("check") or {}
+                self._set("failed", error=f"{t['empties']} grasps not held in a row" + (f" (last check: {c.get('where')} {c.get('verdict')})" if c else ""))
                 return "idle"
-            self._set(stage="plan")
+            t["retrying"] = False
+            self._set(stage="plan", note=f"retry {t['empties']}/{MAX_EMPTY}: planning again")
             return "plan"
         self._set(stage="plan")
         return "plan" if first else "retry"
@@ -1384,6 +1707,8 @@ class Conductor:
     def stop(self):
         """POST /stop: stop the running task, no resume. Planning: the task fails, the arm stays held at init. Moving:
         exec_pick opens the gripper if closed, goes back to init and holds. No task running: nothing happens."""
+        if AUTO.on:   # Stop also ends Auto: no new order is sent until the page turns it on again
+            AUTO.set(False, "Stop pressed")
         t = self.task
         if t is None or t["state"] not in ("running", "waiting"):
             return "No task running: nothing to stop"
@@ -1407,6 +1732,108 @@ class Conductor:
 
 
 CONDUCT = Conductor()
+
+
+DISPLAY_READER = "http://127.0.0.1:8077"   # display_reader.py (code/real/s1_read_number): the order on the display
+
+
+class AutoMode:
+    """Auto: read the order on the display (display_reader.py) and send it as a task (the same as POST /task), again
+    and again. A read counts once the arm is free (no task, no plan, no scan, no Init pose, exec_pick at init or not
+    running); two reads in a row of the same (item, box) send it, unless it is the order of the last task and no other
+    order was read since (another order, or none, read twice in a row at any time). Off at start, off when the mode
+    changes and on Stop; in Real only the page turns it on."""
+    def __init__(self):
+        self.on, self.state, self.msg, self.order = False, "off", "", {}
+        self.prev_t, self.run_key, self.run_n, self.last_key, self.seen_other = None, None, 0, None, False
+        self.sent = 0
+
+    def set(self, on, why=""):
+        on = bool(on)
+        if on and not self.on:   # reads before this do not count
+            self.run_key, self.run_n = None, 0
+        self.on = on
+        self.state = "reading" if on else "off"
+        self.msg = why
+        print(time.strftime("%H:%M:%S"), "auto", "on" if on else "off", why, flush=True)
+        return ("Auto" if on else "Manual") + (f" ({why})" if why else "")
+
+    def free(self):
+        t = CONDUCT.task
+        if t and t["state"] in ("running", "waiting"):
+            return False, "task"
+        if SCAN.state == "running" or JOB.active():
+            return False, "busy"
+        if INIT.state not in ("idle", "released", "failed", "done"):
+            return False, "the Init pose holds (Release it)"
+        if EXEC.active() and EXEC.state != "waiting":
+            return False, "the arm is not at init" + (" (holding the item: Release)" if EXEC.state == "holding" else "")
+        b = busy_others(INIT) + [l for l in pgrep("ik_pick.py|pick_target.py|check_grasp.py") if "pgrep" not in l and "python" in (l.split(" ", 2) + [""])[1]]
+        if b:   # someone else's run (the task would be refused at once)
+            return False, "another job is running: " + b[0].split(" ", 2)[-1][:50]
+        return True, ""
+
+    def view(self):
+        o = self.order
+        return {"on": self.on, "state": self.state, "msg": self.msg, "sent": self.sent, "run": self.run_n,
+                "last": list(self.last_key) if self.last_key else None,
+                "order": {"item": o.get("item"), "item_en": ITEM_EN.get(o.get("item")), "box": o.get("box"), "stable": o.get("stable", 0),
+                          "text": o.get("text"), "error": o.get("error"), "src": o.get("src"),
+                          "age": round(time.time() - o["t"], 1) if o.get("t") else None} if o else None}
+
+    def run(self):
+        while True:
+            time.sleep(0.4)
+            try:
+                with urllib.request.urlopen(DISPLAY_READER + "/order", timeout=1.5) as r:
+                    self.order = json.load(r)
+            except Exception as e:
+                self.order = {"error": "display_reader is not answering (" + type(e).__name__ + ")"}
+                if self.on:
+                    self.state = "no reader"
+                continue
+            o = self.order
+            if o.get("t") == self.prev_t:
+                continue   # no new read
+            self.prev_t = o.get("t")
+            key = (o["item"], int(o["box"])) if o.get("item") and o.get("box") else None
+            if self.last_key and key != self.last_key and (o.get("stable") or 0) >= 2:
+                self.seen_other = True   # another order (or none) was shown since the last task
+            if not self.on:
+                continue
+            src = str(o.get("src") or "")
+            if not src.startswith(("USB camera", "head camera")):   # display_reader reads a test image file: send nothing
+                self.run_key, self.run_n = None, 0
+                self.state = f"TEST IMAGE ({src}): not sending"
+                continue
+            free, why = self.free()
+            if not free:
+                self.run_key, self.run_n = None, 0
+                self.state = "task" if why == "task" else "waiting: " + why
+                continue
+            self.run_n = self.run_n + 1 if key == self.run_key else 1
+            self.run_key = key
+            if key is None:
+                self.state = "reading"
+                continue
+            if key == self.last_key and not self.seen_other:
+                self.state = "same order as the last task: waiting for the display to change"
+                continue
+            if self.run_n < 2:
+                self.state = "reading"
+                continue
+            code, out = CONDUCT.post_task({"item": key[0], "box": str(key[1]), "source": "auto"}, place=False)
+            self.run_n, self.sent = 0, self.sent + 1
+            if code == 200 and out.get("error") and str(out["error"]).startswith("Refused"):   # did not start: the order is not used up
+                self.state = "reading"
+            else:
+                self.last_key, self.seen_other = key, False
+                self.state = "task" if code == 200 and out.get("state") == "running" else "reading"
+            self.msg = (f"sent task #{out.get('id')}" + (f": {out.get('error')}" if out.get("error") else "")) if code == 200 else "refused: " + str(out.get("error"))
+            print(time.strftime("%H:%M:%S"), "auto: display", o.get("text"), "->", key, self.msg, flush=True)
+
+
+AUTO = AutoMode()
 
 
 def set_task(body):

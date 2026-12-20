@@ -43,6 +43,7 @@ source .venv/bin/activate
 | [2-A. 商品の検出](../steps/2a-find-items.ja.md) | [sam3](https://github.com/facebookresearch/sam3)（重みは入っている） | `e5c4f02` |
 | [2-B. 箱の検出](../steps/2b-find-boxes.ja.md) | [pupil-apriltags](https://github.com/pupil-labs/apriltags) | 1.0.4 |
 | [3-A. 把持](../steps/3a-graspgenx.ja.md) | [graspgenx](https://github.com/NVlabs/GraspGenX)（重みは入っている） | `16349a5` |
+| [3-C. 上方向把持](../steps/3c-topdown.ja.md)（画面を読む・商品を選ぶ） | [anthropic](https://github.com/anthropics/anthropic-sdk-python)（Claude API は `ANTHROPIC_API_KEY`、Amazon Bedrock は `AWS_BEARER_TOKEN_BEDROCK`） | 2.23.0 |
 | [3-A](../steps/3a-graspgenx.ja.md)・[5. 腕の動き](../steps/5-place.ja.md) | [cuRobo](https://github.com/NVlabs/curobo) | `057a96f` |
 | [4. 把持の確認・ハンド](../steps/4-check.ja.md) | [Dex1-1 のハンドのサーバー](#5-dex1-1-のハンド) | |
 | [0-B. テレオペ](../steps/0b-teleop.ja.md#thor-で動かす) | [xr_teleoperate](https://github.com/unitreerobotics/xr_teleoperate)（`.conda-teleop`、Python 3.10） | `7e5026e` |

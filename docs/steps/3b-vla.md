@@ -26,8 +26,8 @@ It is in Thor's `.conda-lerobot` (Python 3.10, torch 2.14.1 CUDA 13, Pinocchio 3
 cd ~/humanoid-hack-tokyo-3-sorting/external/unitree_IL_lerobot
 export HF_LEROBOT_HOME=~/humanoid-hack-tokyo-3-sorting/records/lerobot
 PY=~/humanoid-hack-tokyo-3-sorting/.conda-lerobot/bin/python
-# convert (--raw-dir is the folder above the task folder)
-$PY unitree_lerobot/utils/convert_unitree_json_to_lerobot.py --raw-dir ~/humanoid-hack-tokyo-3-sorting/records --repo-id team/pick_bag --robot-type Unitree_G1_Dex1_Mono
+# convert (see Collecting data below; --push also uploads it)
+$PY ~/humanoid-hack-tokyo-3-sorting/code/real/s3b_grasp_vla/dataset_to_hub.py --raw-dir ~/humanoid-hack-tokyo-3-sorting/records --repo-id team/pick_bag
 # train: ACT (0.15 s per step on Thor, batch 8)
 ~/humanoid-hack-tokyo-3-sorting/.conda-lerobot/bin/lerobot-train --dataset.repo_id=team/pick_bag --policy.type=act --policy.push_to_hub=false --output_dir=<out>
 # train: SmolVLA (0.45 s per step on Thor, batch 8; head camera passed as camera1, the other two left empty)
@@ -41,6 +41,30 @@ G1_IFACE=enP2p1s0 $PY unitree_lerobot/eval_robot/eval_g1.py --policy.path=<out>/
 - The policy runs on Thor's GPU; PC2 only sends images with teleimager. No async inference
 - Checked without the G1: fake data in xr_teleoperate's recording format (4 episodes, 360 frames) converts; ACT trains 200 steps (0.15 s per step); inference on the recorded data runs at 30 Hz; `cam_high` (480×640) comes from a stand-in camera server
 - `eval_g1.py` on the real robot needs the G1. From reading the code, its robot path (`eval_policy`) does not match the current arguments of `setup_image_client` and `process_images_and_observations` in `make_robot.py` (it reads a tuple as a dict). If it fails, call them the way `run_robot` in the GR00T [run_g1.py](../../code/real/s3b_grasp_vla/gr00t/run_g1.py) does
+
+## Collecting data and uploading it to Hugging Face
+
+1. **Record** with the teleop command in [0-B](0b-teleop.md#running-it-on-thor), adding the recording options. `--task-goal` is the sentence the policy is trained with:
+
+   ```bash
+   ... --record --task-dir ~/humanoid-hack-tokyo-3-sorting/records --task-name pick_bag --task-goal "pick up the bag"
+   ```
+
+   After `r`, press `s` to start an episode and `s` again to save it. Each episode goes to `records/pick_bag/episode_XXXX/` (`data.json` and `colors/*.jpg`)
+2. **Check, convert and upload** with [s3b_grasp_vla/dataset_to_hub.py](../../code/real/s3b_grasp_vla/dataset_to_hub.py) (`.conda-lerobot`):
+
+   ```bash
+   cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-lerobot/lib
+   .conda-lerobot/bin/hf auth login                     # once, with a write token
+   .conda-lerobot/bin/python code/real/s3b_grasp_vla/dataset_to_hub.py --raw-dir records --repo-id <user or org>/pick_bag --check-only
+   .conda-lerobot/bin/python code/real/s3b_grasp_vla/dataset_to_hub.py --raw-dir records --repo-id <user or org>/pick_bag --push
+   ```
+
+- It checks every episode first and prints one line each: frames, length, task, the left gripper's range and how far the left arm moved. Episodes whose `data.json` is not complete (teleop quit before the second `s`), that are shorter than `--min-frames` (default 30, 1 s), or that lack a value or a head image are left out with the reason
+- The rest go through unitree_IL_lerobot's converter (robot_type `Unitree_G1_Dex1_Mono`, 30 fps, head image as AV1 video) into `records/lerobot/<repo-id>`. It rebuilds that folder from all passing episodes each time, then reads it back and checks the episode and frame counts
+- `--push` uploads it as a **private** dataset (`--public` for public). The upload replaces the Hub repo's files, so the Hub has what was converted last. If the repo already exists, its visibility is not changed
+- `--task <name>` takes only some task folders; `--tag` adds tags to the dataset card
+- Checked without the G1 (fake recordings, 5 episodes): 3 pass, an unsaved one and a 10-frame one are left out with the reason, and the 3 convert (270 frames) and read back. With `--push` they uploaded as a private dataset, and loading it from the Hub into an empty folder gave the same 3 episodes and 270 frames. Not yet checked: recordings from the real G1
 
 ## GR00T N1.6 ([Isaac-GR00T](https://github.com/NVIDIA/Isaac-GR00T) branch `gr00t_1d6`)
 

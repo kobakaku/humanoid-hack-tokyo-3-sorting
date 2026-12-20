@@ -119,6 +119,7 @@ def main():
     ap.add_argument("--min-z", type=float, default=None, help="pelvis-frame height under which points are ignored (items still in the basket)")
     ap.add_argument("--thr", type=int, default=THR)
     ap.add_argument("--min-column", type=float, default=MIN_COLUMN, help="column length above min_z needed to call the hand empty [m]")
+    ap.add_argument("--save-frame", help="npz: the frame this check used (rgb, depth, K, q), for the box check at the place")
     a = ap.parse_args()
     rgb = q = None
     try:
@@ -135,6 +136,8 @@ def main():
         if not a.frame:
             from real.camera import Camera
             rgb, depth, K, _ = Camera().read()
+        if a.save_frame:
+            np.savez(a.save_frame, rgb=rgb if rgb is not None else np.zeros((0,)), depth=depth, K=K, q=np.asarray(q, float))
         r = check(depth, K, q, below=a.below, min_z=a.min_z, half_w=a.half_w, thr=a.thr, rgb=rgb, save=a.save, min_column=a.min_column)
     except Exception as e:   # the caller reads one JSON line and decides; never a traceback instead of it
         r = {"held": None, "n": 0, "thr": a.thr, "visible": False, "tcp_px": [None, None], "tcp_cam_z": None, "why": repr(e)[:200]}
