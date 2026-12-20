@@ -37,26 +37,43 @@ ARM_NAMES = ["shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist_
 PRODUCT_MODEL = Path(os.environ.get("PRODUCT_MODEL", HERE.parents[2] / "records" / "products" / "model.npz"))
 LOOK_SURE = 0.9
 LOOK_MIN_PX = 1000        # smaller masks are slivers between products: the classifier reads them wrongly too often
+STRIP_LOW, STRIP_LONG, STRIP_SHORT = 0.06, 0.15, 0.08   # a strip: its middle this near the basket floor, at least this long, at most this wide [m]
 LOOK_ITEM = {"can": "pringles", "bag": "chips", "caramel": "caramel"}
 _LOOK = {}
 
 
-def name_by_look(rgb, obs, found, points):
+def name_by_look(rgb, obs, found, points, basket=None):
     """Rename the masks in `found` (dicts with mask, item, prompt) whose product the classifier reads otherwise with
-    LOOK_SURE or more, slivers left as they are; `points(mask, obs)` gives a mask's points. Returns how many were renamed."""
+    LOOK_SURE or more, slivers left as they are; `points(mask, obs)` gives a mask's points. Returns how many were renamed.
+    A mask SAM3 called a caramel box keeps that name (the classifier has seen too few of them, and none from the white
+    back). With `basket`: a long thin strip low in the basket is the far wall seen through the near one, not a product;
+    it gets the item "other" and is no target."""
     if "model" not in _LOOK:
         _LOOK["model"] = None
         if PRODUCT_MODEL.exists():
             from core.product_classifier import ProductModel
             m = ProductModel.load(PRODUCT_MODEL)
             _LOOK["model"] = m if m.head else None     # only a model that learned from head-camera pieces
-    if _LOOK["model"] is None or not found:
+    if not found:
         return 0
     pieces = [SimpleNamespace(mask=f["mask"], points=points(f["mask"], obs)) for f in found]
     renamed = 0
+    if basket is not None:
+        for f, pc in zip(found, pieces):
+            P = np.asarray(pc.points, float)
+            if len(P) < 50 or float(np.median(P[:, 2])) > float(basket["floor"]) + STRIP_LOW:
+                continue
+            xy = P[:, :2] - np.median(P[:, :2], 0)
+            _, V = np.linalg.eigh(np.cov(xy.T))
+            ext = [float(np.percentile(xy @ V[:, k], 98) - np.percentile(xy @ V[:, k], 2)) for k in (1, 0)]   # long, short
+            if ext[0] >= STRIP_LONG and ext[1] <= STRIP_SHORT:
+                f.update(item="other", prompt=f"{f['prompt']} > not a product (a low strip)")
+                renamed += 1
+    if _LOOK["model"] is None:
+        return renamed
     for f, (kind, p) in zip(found, _LOOK["model"].predict(rgb, pieces)):
         item = LOOK_ITEM.get(kind)
-        if item is not None and p >= LOOK_SURE and item != f["item"] and f["mask"].sum() >= LOOK_MIN_PX:
+        if item is not None and p >= LOOK_SURE and item != f["item"] and f["item"] not in ("caramel", "other") and f["mask"].sum() >= LOOK_MIN_PX:
             f.update(item=item, prompt=f"{f['prompt']} > {item}")
             renamed += 1
     return renamed
