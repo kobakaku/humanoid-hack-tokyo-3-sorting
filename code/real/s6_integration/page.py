@@ -93,6 +93,9 @@ body.real .strip{background:#fff4e8;padding:8px}
 .tile.done{background:#e8f6ec;color:#1a7f37;border-color:#b7e1c1}
 .tile.now{background:#2563eb;color:#fff;border-color:#2563eb}
 .tile.fail{background:#fdecec;color:#c62828;border-color:#f3b4b4}
+.tile.warn{background:#fff4e0;color:#b45309;border-color:#f5c983}
+.tile .sub{font-size:11px;font-weight:600;margin-top:2px}
+#gcheck{margin-top:4px;font-size:13px}
 .tile.plan{cursor:pointer}.tile.plan .lb:after{content:" ▾";font-size:11px;opacity:.7}
 .spin{display:inline-block;animation:sp 1s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
 #detail{margin-top:10px;color:#57606a;font-size:15px;min-height:22px}
@@ -123,9 +126,14 @@ table{border-collapse:collapse;width:100%;font-size:13px}td{padding:4px 6px;bord
 <div class="wrap">
 <div class="card row" id="top">
  <span class="seg"><button id="msim" onclick="setmode(1)">Sim</button><button id="mreal" onclick="setmode(0)">Real</button></span>
- <span class="row" style="gap:6px" title="sends the task like POST /task: it starts at once">
+ <span class="seg"><button id="mman" onclick="setauto(0)">Manual</button><button id="mauto" onclick="setauto(1)">Auto</button></span>
+ <span class="row" id="autobox" style="gap:8px;display:none"><img id="dispimg" style="height:44px;border-radius:6px;border:1px solid #ddd;background:#f3f3f3" alt="">
+  <span><span id="dispread" style="font-weight:700"></span><br><span id="autost" class="dim" style="font-size:13px"></span></span></span>
+ <span class="row" id="manbox" style="gap:6px" title="sends the task like POST /task: it starts at once">
   <select id="titem"></select> → <select id="tbox"><option value="1">box 1</option><option value="2">box 2</option><option value="3" selected>box 3</option><option value="4">box 4</option><option value="5">box 5</option><option value="6">box 6</option></select>
-  <button class="primary" id="bsend" onclick="send()">▶ Send</button></span>
+  <button class="primary" id="bsend" onclick="send()">▶ Send</button>
+  <a href="/display.jpg" target="_blank" title="display camera (USB, display_reader): to line the display up" style="display:flex;align-items:center;gap:4px;font-size:12px;color:#666;text-decoration:none">
+   <img id="dispcam" style="height:36px;border-radius:5px;border:1px solid #ddd;background:#f3f3f3" alt="">display camera</a></span>
  <span id="msg"></span>
  <span class="right dim"><span id="robot" class="fail"></span> <span id="boxes"></span></span>
 </div>
@@ -133,16 +141,17 @@ table{border-collapse:collapse;width:100%;font-size:13px}td{padding:4px 6px;bord
 <div class="card" id="prog">
  <div class="row"><span id="title"></span><span id="pill" class="pill"></span><button class="halt" id="bstop" style="display:none" onclick="stopt()" title="stops the robot and the task (no resume); the arm goes back to the init pose and holds">■ Stop</button></div>
  <div class="strip" id="strip"></div>
- <div id="detail"></div>
+ <div id="detail"></div><div id="gcheck"></div>
  <div id="verd" style="display:none;margin-top:8px" class="row"><span class="dim">Gripper check:</span><button onclick="call('/api/exec?do=held')">Held</button><button onclick="call('/api/exec?do=empty')">Empty</button></div>
  <div id="warn" style="display:none"></div>
  <div id="pdet"><div class="dim" style="font-size:13px;margin-bottom:4px">Plan details <span id="pname"></span></div><div class="chain" id="pchain"></div></div>
 </div>
 
 <div class="views">
- <div class="panel"><img id="head" src=""><span class="over" id="simimg">Image <select id="frame" onchange="call('/api/conduct?pick='+encodeURIComponent(this.value))" title="Sim: the recorded head frame the task plans from"></select></span></div>
+ <div class="panel"><img id="head" src=""><span class="over" id="simimg"><span title="Sim test of the place check: the boxes have moved this far (cm) from where the table had them">Box moved <input id="shx" size="3" value="0" style="width:3em;font-size:13px">,<input id="shy" size="3" value="0" style="width:3em;font-size:13px"> cm <button style="padding:1px 6px;font-size:12px" onclick="call('/api/conduct?simshift='+encodeURIComponent($('shx').value+','+$('shy').value))">Set</button></span> · Image <select id="frame" onchange="call('/api/conduct?pick='+encodeURIComponent(this.value))" title="Sim: the recorded head frame the task plans from"></select></span></div>
  <div class="panel"><iframe id="v3"></iframe></div>
 </div>
+<div class="card" id="mkcard" style="font-size:13px"><div class="dim" id="mkhead">Live markers</div><table id="mktab"></table></div>
 
 <div class="card row" id="bottom">
  <button id="binit" onclick="initf('start')">Init pose</button>
@@ -173,6 +182,9 @@ async function scanb(){
  const r=await (await fetch('/api/scan_boxes',{method:'POST'})).json();$('msg').textContent=r.result;clearTimeout(window._mt);window._mt=setTimeout(()=>$('msg').textContent='',5000);tick();}
 function send(){call('/api/conduct?send=1&item='+encodeURIComponent($('titem').value)+'&box='+$('tbox').value);}
 function initf(a){ if(a==='release' && window._exec && ['path','moving','waiting','holding','releasing','checking','turning','opening','ret_init','ret_path'].includes(window._exec)) return call('/api/exec?do=release'); call('/api/init?do='+a);}
+function setauto(on){
+ if(on && !window._sim && !confirm('Auto (Real): every order read on the display is sent as a task and moves the G1, one after another, until you press Manual or Stop. Stand clear of the arms and the waist. OK?')) return;
+ call('/api/auto?on='+on);}
 function setmode(sim){
  if(!sim && window._sim && !confirm('Real: from now on, every task that arrives moves the G1 (POST /task or Send). The arms go to the init pose, the waist turns to reach and to the box, the left arm grasps, carries and places, then returns to init and holds. Stand clear of the arms and the waist. OK?')) return;
  call('/api/mode?sim='+sim);}
@@ -205,6 +217,20 @@ async function tick(){
  document.body.classList.toggle('real',!C.sim);
  $('msim').className=C.sim?'on':''; $('mreal').className=C.sim?'':'on realon';
  $('simimg').style.display=C.sim?'':'none';
+ {const A=C.auto||{}, O=A.order||{};
+  $('mman').className=A.on?'':'on'; $('mauto').className=A.on?'on':'';
+  $('manbox').style.display=A.on?'none':''; $('autobox').style.display=A.on?'':'none';
+  if(!A.on && (!window._dc || Date.now()-window._dc>2000)){window._dc=Date.now(); $('dispcam').src='/api/display.jpg?'+Date.now();}
+  if(A.on){
+   const blind=!O.item && !O.error && (O.stable||0)>=3;   // no order read several times in a row: the display is not in view
+   const test=O.src && !/^USB camera|^head camera/.test(O.src);   // display_reader reads an image file: never an order
+   $('dispread').innerHTML=test?'<span style="color:#c62828;font-weight:800">TEST IMAGE: '+esc(O.src)+' (Auto sends nothing)</span>'
+    :blind?'<span style="color:#b45309">⚠ Display not visible (USB camera: '+O.stable+' reads in a row with no order)</span>'
+    :esc('Display: '+(O.item?(O.item+' → '+(O.box!=null?O.box+' 番':'?')+' ('+O.stable+' in a row)'):(O.error?'—':(O.text?'“'+O.text+'” (no order)':'nothing read'))));
+   const st={'reading':'reading the display','task':'task running','no reader':'display_reader is not answering'}[A.state]||A.state;
+   $('autost').textContent=st+(A.msg?' · '+A.msg:'')+(O.error?' · '+O.error:'');
+   if(!window._dt || Date.now()-window._dt>1500){window._dt=Date.now(); $('dispimg').src='/api/display.jpg?'+Date.now();}
+  }}
  if(!inited){inited=true;
   $('titem').innerHTML=C.items.map(x=>'<option value="'+esc(x[0])+'">'+esc(x[1])+'</option>').join('');
   $('frame').innerHTML=(C.frames||[]).map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join('');
@@ -218,19 +244,30 @@ async function tick(){
   if(document.activeElement!==$('tbox')) [...$('tbox').options].forEach(o=>{const t='box '+o.value+(B[o.value]?'':' (no position)'); if(o.textContent!==t) o.textContent=t;});   // only on change, never while open: a changed option closes the popup
   const L=r.low||{}; $('robot').textContent=(!C.sim && (L.age==null||L.age>2))?'Robot not connected ·':'';}
  // progress card
- {const p=$('pill'); $('title').textContent=K.id?(K.item_en||K.item)+' → box '+(K.box??'?'):'No task yet';
+ {const p=$('pill'); $('title').textContent=K.id?((['done','failed'].includes(K.state)?'Last task #'+K.id+': ':'')+(K.item_en||K.item)+' → box '+(K.box??'?')):'No task yet';
   const el=K.elapsed!=null?Math.round(K.elapsed)+' s':'';
   p.className='pill '+(K.state||''); p.style.display=K.id?'':'none';
-  p.textContent=K.state==='running'?'running'+(el?' · '+el:''):K.state==='done'?'done'+(el?' · '+el:''):K.state==='failed'?'failed'+(K.error?' · '+K.error.slice(0,80):''):(K.state||'');
+  const rt=(K.empties||K.retrying)?' · retry '+((K.empties||0)+(K.retrying?1:0))+'/'+(K.max_empty||3):'';
+  p.textContent=K.state==='running'?'running'+(el?' · '+el:'')+rt:K.state==='done'?'done'+(el?' · '+el:''):K.state==='failed'?'failed'+(K.error?' · '+K.error.slice(0,80):''):(K.state||'');
   p.title=K.error||'';
   const i=ST.findIndex(s=>s[0]===K.stage);
   $('strip').innerHTML=ST.map(([k,n,ic],j)=>{
    let c='', mk='';
    if(K.state==='done'){c='done';mk='✓';}
    else if(K.id && K.state!=='waiting'){ if(j<i){c='done';mk='✓';} else if(j===i){ if(K.state==='failed'){c='fail';mk='✕';} else {c='now';} } }
+   let sub='';
+   const G=K.check;
+   if(k==='check' && G && K.id){   // the grasp check's verdict: green only for held
+    const v=G.verdict||'?', vc=v==='held'?'done':v.startsWith('unknown')?'warn':'fail';
+    const nr=(K.empties||0)+(K.retrying?1:0), M=K.max_empty||3;
+    if(K.retrying || (K.state==='failed' && /not held/.test(K.error||''))){c=vc; mk=vc==='done'?'✓':vc==='warn'?'?':'✕'; sub=esc(v)+(K.state==='failed'?' → failed':' → retry '+nr+'/'+M);}
+    else if(c==='done' || (c==='now' && v!=='held')){ if(vc!=='done'){c=vc; mk=vc==='warn'?'?':'✕';} sub=esc(G.where+': '+v); }
+   }
    const icon=c==='now'?'<span class="spin">⏳</span>':ic;
-   return '<div class="tile '+c+(k==='plan'?' plan':'')+'"'+(k==='plan'?' onclick="pdet()" title="plan details"':'')+'><span class="mk">'+mk+'</span><div class="ic">'+icon+'</div><div class="lb">'+n+'</div></div>';}).join('');
-  $('detail').innerHTML=detail(C,K);
+   return '<div class="tile '+c+(k==='plan'?' plan':'')+'"'+(k==='plan'?' onclick="pdet()" title="plan details"':'')+'><span class="mk">'+mk+'</span><div class="ic">'+icon+'</div><div class="lb">'+n+'</div>'+(sub?'<div class="sub">'+sub+'</div>':'')+'</div>';}).join('');
+  {const G=K.check, g=$('gcheck'); if(G && K.id){const v=G.verdict||'', col=v==='held'?'ok':v.startsWith('unknown')?'':'fail';
+    g.innerHTML='<span class="'+col+'" style="'+(col===''?'color:#b45309':'')+'">'+esc(G.line)+'</span>';} else g.innerHTML='';}
+  $('detail').innerHTML=detail(C,K)+((C.place_check&&C.place_check.age<300&&K.id)?'<div class="dim" style="font-size:13px;margin-top:3px">Place check: '+esc(C.place_check.reply)+' · '+esc(C.place_check.info)+(C.place_check.exec?' → mover: '+esc(C.place_check.exec):'')+'</div>':'')+(K.note?'<div class="dim" style="font-size:13px">'+esc(K.note)+'</div>':'');
   $('bsend').disabled=K.state==='running';
   $('bstop').style.display=(K.state==='running'||K.state==='waiting')?'':'none';
   $('verd').style.display=C.exec==='checking'?'':'none';
@@ -238,6 +275,7 @@ async function tick(){
   $('warn').innerHTML=w.map(esc).join('<br>'); $('warn').style.display=w.length?'':'none';
   chain('pchain',C.pick_chain||[]); $('pname').textContent=C.shown?(m.target_name||''):'';}
  // camera
+ if(C.scan_img){ if(ver!==C.scan_img){ver=C.scan_img; $('head').src=C.scan_img;} } else
  {const v=!C.shown?'live':C.head_v;
   if(v!==ver){ver=v;if(v!=='live')$('head').src='/head.jpg?v='+encodeURIComponent(v);}
   if(v==='live')$('head').src='/live.jpg?'+Date.now();}
@@ -262,10 +300,17 @@ async function tick(){
  // history
  {const H=(C.scan||{}).history||[]; $('scans').innerHTML=H.length?'Box scans: '+H.map(h=>esc(h.name)+' '+h.images.map(i=>'<a target="_blank" href="/scans/'+encodeURIComponent(h.name)+'/'+encodeURIComponent(i)+'">'+esc(i.replace('scan_','').replace('.jpg','°'))+'</a>').join(' ')).join(' · '):'';}
  $('follow').textContent= r.follow ? 'History (latest)' : 'History (past run)';
- $('htab').innerHTML=(r.follow?'':'<tr onclick="sel(\'latest\')"><td colspan=5><a>back to latest</a></td></tr>')+r.list.map(a=>'<tr class="'+(a.name===r.current?'sel':'')+'" onclick="sel(\''+a.name+'\')"><td>'+esc(a.name)+'</td><td>'+esc(a.target)+'</td><td class="'+(a.status==='ok'?'ok':a.status==='fail'?'fail':'')+'">'+esc(a.status)+' '+esc(a.fail_stage||'')+'</td><td>'+esc((a.reason||'').slice(0,80))+'</td><td><a href="/files/'+a.name+'/" onclick="event.stopPropagation()">folder</a>'+(a.video?' <a href="/files/'+a.name+'/attempt.mp4" onclick="event.stopPropagation()">video</a>':'')+(a.sim_video||[]).map(v=>' <a href="/files/'+a.name+'/'+encodeURIComponent(v)+'" target="_blank" onclick="event.stopPropagation()">sim video</a>').join('')+'</td></tr>').join('');
+ $('htab').innerHTML=(r.follow?'':'<tr onclick="sel(\'latest\')"><td colspan=5><a>back to latest</a></td></tr>')+r.list.map(a=>'<tr class="'+(a.name===r.current?'sel':'')+'" onclick="sel(\''+a.name+'\')"><td>'+esc(a.name)+'</td><td>'+esc(a.target)+'</td><td class="'+(a.status==='ok'?'ok':a.status==='fail'?'fail':'')+'">'+esc(a.status)+' '+esc(a.fail_stage||'')+'</td><td>'+esc((a.reason||'').slice(0,80))+'</td><td><a href="/files/'+a.name+'/" onclick="event.stopPropagation()">folder</a>'+(a.video?' <a href="/files/'+a.name+'/attempt.mp4" onclick="event.stopPropagation()">video</a>':'')+(a.task_video||[]).map(v=>' <a href="/files/'+a.name+'/'+encodeURIComponent(v)+'" target="_blank" onclick="event.stopPropagation()"><b>task video</b></a>').join('')+(a.sim_video||[]).map(v=>' <a href="/files/'+a.name+'/'+encodeURIComponent(v)+'" target="_blank" onclick="event.stopPropagation()">sim video</a>').join('')+'</td></tr>').join('');
  }catch(e){console.log(e)}
 }
 setInterval(tick,500);tick();
+async function mk(){ try{
+ const r=await (await fetch('/api/markers')).json(), M=r.markers||[], f=v=>v?v.map(x=>x.toFixed(3)).join(' '):'-';
+ $('mkhead').textContent='Live markers (head camera, pelvis frame, m)'+(r.age==null?': none yet':' · '+r.age+' s ago'+(r.age>3?' (live image not shown, or camera stalled)':''));
+ $('mktab').innerHTML=M.length?'<tr><th>ID</th><th>Box</th><th>Marker x y z</th><th>Opening x y z</th><th>Err px</th><th>Ambiguity</th><th>Trusted</th></tr>'+
+  M.map(m=>'<tr><td>'+m.id+'</td><td>'+(m.box??'-')+'</td><td>'+f(m.marker)+'</td><td>'+f(m.opening)+'</td><td>'+m.err+'</td><td>'+m.ambiguity+'</td><td>'+(m.trusted?'yes':'<b>no</b>')+'</td></tr>').join(''):'<tr><td class="dim">no marker in the newest frame</td></tr>';
+ }catch(e){} }
+setInterval(mk,1000);mk();
 </script></body></html>"""
 
 
@@ -310,7 +355,17 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, PAGE.replace("__V3PORT__", str(ARGS.v3_port)).encode(), "text/html; charset=utf-8")
             if u.path == "/api/state":
                 return self._send(200, json.dumps(state(), default=str).encode(), "application/json")
-            if u.path in ("/api/init", "/api/exec", "/api/mode", "/api/conduct"):
+            if u.path == "/api/markers":   # the live camera's newest marker detection, for the page's table
+                body = {"age": round(time.time() - LIVE_MARKERS["t"], 1) if LIVE_MARKERS["t"] else None,
+                        "markers": LIVE_MARKERS.get("markers", [])}
+                return self._send(200, json.dumps(body, default=str).encode(), "application/json")
+            if u.path in ("/api/display.jpg", "/display.jpg"):   # display_reader's picture (it listens on 127.0.0.1 only)
+                try:
+                    with urllib.request.urlopen(DISPLAY_READER + "/display.jpg", timeout=2) as r:
+                        return self._send(200, r.read(), "image/jpeg")
+                except Exception:
+                    return self._send(503, b"no display picture", "text/plain")
+            if u.path in ("/api/init", "/api/exec", "/api/mode", "/api/conduct", "/api/auto"):
                 if not self._same_origin():  # only from a page served here
                     return self._send(403, json.dumps({"result": "use the page on this server"}).encode(), "application/json")
                 if u.path == "/api/mode":   # the Sim | Real switch
@@ -318,12 +373,22 @@ class H(BaseHTTPRequestHandler):
                     if sim != MODE["sim"] and (EXEC.active() or JOB.active() or CONDUCT.controls()):
                         r = "Refused: a run is up (Release first)"
                     else:
+                        if sim != MODE["sim"] and AUTO.on:
+                            AUTO.set(False, "the mode changed")
                         MODE["sim"] = sim
                         r = "Mode: " + ("Sim" if sim else "Real (every task that arrives moves the G1)")
+                elif u.path == "/api/auto":   # the Manual | Auto switch (off at start; Real only from here)
+                    r = AUTO.set(qs.get("on", ["0"])[0] == "1")
                 elif u.path == "/api/conduct":   # the page's Send (a task, as POST /task) and the Sim Image
                     if "send" in qs:   # Send: the same as POST /task (starts at once)
                         code, out = CONDUCT.post_task({"item": qs.get("item", [""])[0], "box": qs.get("box", [""])[0] or None, "source": "page"}, place=False)
                         r = (f"Task #{out['id']}: {out['state']}" + (f" ({out['error']})" if out.get("error") else "")) if code == 200 else "Refused: " + str(out.get("error"))
+                    elif "simshift" in qs:   # Sim test of the place check: the boxes have moved by dx, dy (cm)
+                        if not MODE["sim"]:
+                            r = "Refused: Sim only"
+                        else:
+                            dx, dy = (float(v) / 100 for v in (qs["simshift"][0].split(",") + ["0"])[:2])
+                            r = set_sim_shift(dx, dy)
                     elif "pick" in qs:   # the Image chosen for Sim
                         LAST_FRAME["name"] = Path(qs["pick"][0]).name or None
                         r = "Image: " + str(LAST_FRAME["name"])
@@ -400,6 +465,8 @@ _HEAD = {"sig": None, "jpg": b""}
 
 def show_result():
     """Head image: the plan's picture while planning / executing and for 60 s after; otherwise the live camera."""
+    if SCAN.state == "running" and not EXEC.sim:   # a Real box scan: the live camera, with its markers drawn
+        return False
     if SEL["name"] is not None or JOB.active() or EXEC.active():
         return True
     return JOB.state in ("done", "failed") and time.time() - JOB.t_state < 60
@@ -466,7 +533,8 @@ def state():
         m = read_meta(p)
         lst.append({"name": p.name, "target": m.get("target_name"), "status": m.get("status"), "stage": m.get("stage"),
                     "fail_stage": m.get("fail_stage"), "reason": m.get("reason"), "video": (p / "attempt.mp4").exists(),
-                    "sim_video": [f.name for f in sorted(p.glob("sim_*.mp4"))]})
+                    "sim_video": [f.name for f in sorted(p.glob("sim_*.mp4"))],
+                    "task_video": [f.name for f in sorted(p.glob("task_*.mp4"))]})
     low = {"age": None if LOW["q"] is None else round(time.time() - LOW["t"], 1), "hand": LOW["hand"],
            "waist": None if LOW["q"] is None else np.round(LOW["q"][12:15], 3).tolist()}
     others = busy_others(INIT, fresh=False)
@@ -487,7 +555,11 @@ def state():
            "others": others, "at_init": at_init, "sim": MODE["sim"], "exec_hold": CONDUCT.owns and not CONDUCT.controls(), "frame_pick": LAST_FRAME["name"] or newest_frame(),
            "sim_video": (EXEC.video if EXEC.video and Path(EXEC.video).exists() else None), "exec": EXEC.state, "exec_ready": EXEC.ready(),
            "frames": [f.stem for f in sorted((DATA / "frames").glob("*.npz"), key=lambda f: f.stat().st_mtime, reverse=True)[:30]],
-           "task": CONDUCT.view(), "boxes": boxes_view()["boxes"], "scan": SCAN.view(),
+           "task": CONDUCT.view(), "auto": AUTO.view(), "boxes": boxes_view()["boxes"], "scan": SCAN.view(), "scan_img": (f"/scans/{SCAN.dir.name}/{SCAN.images[-1]}" if SCAN.dir and SCAN.images and EXEC.sim
+                                     and (SCAN.state == "running" or time.time() - SCAN.t < 20) else None),
+           "live_markers": LIVE_MARKERS["ids"] if time.time() - LIVE_MARKERS["t"] < 3 else [],
+           "place_check": dict(PLACE.last, age=round(time.time() - PLACE.last["t"], 1)) if PLACE.last else None,
+           "sim_shift": SIM_BOX["shift"],
            "grip": {"state": GRIP.state, "result": GRIP.result, "age": time.time() - GRIP.t},
            "cycle": {"placed": EXEC.placed, "empty": EXEC.empty, "verdict": EXEC.verdict,
                      "check_v": (lambda f: f.stat().st_mtime if f else 0)(hand_check_file())},
@@ -510,6 +582,7 @@ def main():
     start_lowstate(ARGS.iface)
     load_state()
     start_livecam()
+    threading.Thread(target=AUTO.run, daemon=True).start()   # reads display_reader's order; sends only when Auto is on
     Scene3D(ARGS.v3_port)
     srv = ThreadingHTTPServer(("0.0.0.0", ARGS.port), H)
     print(f"g1replay viewer on :{ARGS.port} (3D on :{ARGS.v3_port}), watching {ROOT}", flush=True)

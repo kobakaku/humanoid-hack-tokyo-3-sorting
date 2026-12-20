@@ -8,8 +8,9 @@ Steps: SAM3 on every product's prompts (each mask goes to the product with the b
 for a box) -> the target's masks -> basket walls from a SAM3 "basket" mask -> GraspGenX on the top instance
 (chips: side grasps first) -> cuRobo with a time budget. Output: out/pick_<item>.json, out/pick_<item>.png, plan npz.
 """
-import argparse, json, sys, time
+import argparse, json, os, sys, time
 from pathlib import Path
+from types import SimpleNamespace
 import cv2
 import numpy as np
 
@@ -28,6 +29,76 @@ READY = np.array([-1.9223, 2.2, -1.7693, -0.9379, 1.7453, -0.05, -0.05])   # a r
 RIGHT_TUCK = {"right_shoulder_pitch_joint": 0.3, "right_shoulder_roll_joint": -0.25, "right_shoulder_yaw_joint": 0.0,
               "right_elbow_joint": 0.9, "right_wrist_roll_joint": 0.0, "right_wrist_pitch_joint": 0.0, "right_wrist_yaw_joint": 0.0}
 ARM_NAMES = ["shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist_roll", "wrist_pitch", "wrist_yaw"]
+
+
+# A classifier trained on head-camera pieces of the three products (core/product_classifier.py). SAM3 names a mask by
+# the prompt that scores best on it and takes a part-hidden caramel box for a snack bag; where the classifier is sure,
+# its product is taken instead. Without the model file the names stay SAM3's.
+PRODUCT_MODEL = Path(os.environ.get("PRODUCT_MODEL", HERE.parents[2] / "records" / "products" / "model.npz"))
+LOOK_SURE = 0.9
+LOOK_MIN_PX = 1000        # smaller masks are slivers between products: the classifier reads them wrongly too often
+LOOK_ITEM = {"can": "pringles", "bag": "chips", "caramel": "caramel"}
+_LOOK = {}
+
+
+def name_by_look(rgb, obs, found, points):
+    """Rename the masks in `found` (dicts with mask, item, prompt) whose product the classifier reads otherwise with
+    LOOK_SURE or more, slivers left as they are; `points(mask, obs)` gives a mask's points. Returns how many were renamed."""
+    if "model" not in _LOOK:
+        _LOOK["model"] = None
+        if PRODUCT_MODEL.exists():
+            from core.product_classifier import ProductModel
+            m = ProductModel.load(PRODUCT_MODEL)
+            _LOOK["model"] = m if m.head else None     # only a model that learned from head-camera pieces
+    if _LOOK["model"] is None or not found:
+        return 0
+    pieces = [SimpleNamespace(mask=f["mask"], points=points(f["mask"], obs)) for f in found]
+    renamed = 0
+    for f, (kind, p) in zip(found, _LOOK["model"].predict(rgb, pieces)):
+        item = LOOK_ITEM.get(kind)
+        if item is not None and p >= LOOK_SURE and item != f["item"] and f["mask"].sum() >= LOOK_MIN_PX:
+            f.update(item=item, prompt=f"{f['prompt']} > {item}")
+            renamed += 1
+    return renamed
+
+
+# How likely the left arm reaches an item, from where the item lies in the pelvis frame: fitted to the targets the planner
+# tried on the robot (which had an IK solution and which had none). The arm reaches best REACH_BEST ahead and left of the
+# pelvis; the score falls per metre nearer, further, to the right and to the left of that.
+REACH_BEST = (0.45, 0.03)                  # x, y [m]
+REACH_FALL = (23.3, 40.1, 15.7, 17.8)      # nearer, further, right, left [1/m]
+
+
+def reach_score(pc):
+    """Higher = the left arm is more likely to reach the item with points `pc` [N, 3] (pelvis frame)."""
+    x, y = np.median(pc[:, :2], 0)
+    dx, dy = x - REACH_BEST[0], y - REACH_BEST[1]
+    return float(-REACH_FALL[0] * max(-dx, 0) - REACH_FALL[1] * max(dx, 0) - REACH_FALL[2] * max(-dy, 0) - REACH_FALL[3] * max(dy, 0))
+
+
+# How far the held item reaches below the fingertips while it is carried: the carry and the place are made that much higher
+# (plus CARRY_OVER / PLACE_OVER), so that it clears the basket rim and the rim of the box. A bag hangs straight down from
+# where it is gripped; a can or a box keeps its place between the pads. Only part of an item may have been seen, so the
+# reach is never taken shorter than HANG[key][0], nor longer than the product is (HANG[key][1]).
+HANG = {"chips": (0.15, 0.21), "pringles": (0.08, 0.12), "caramel": (0.06, 0.09)}   # least, most [m]
+CARRY_OVER, PLACE_OVER = 0.08, 0.05     # free height over the basket rim / the box rim, under the hanging item [m]
+TCP_X, TIP_X = 0.111, 0.143             # gripper root -> point between the pads / end of the pads, along the approach [m]
+
+
+def hang_below(pc, T_root, key):
+    """How far the item with points `pc` [N, 3] reaches from the fingertips when gripped at T_root (4x4 root pose, z the
+    approach) and lifted [m]: the distance from the point between the pads to the item's farthest point, less the part of
+    the pads past that point."""
+    lo, hi = HANG.get(key, (0.15, 0.21))
+    tcp = T_root[:3, 3] + TCP_X * T_root[:3, 2]
+    far = float(np.percentile(np.linalg.norm(np.asarray(pc, float) - tcp, axis=1), 98)) if len(pc) else hi
+    return float(np.clip(far - (TIP_X - TCP_X), lo, hi))
+
+
+def clearances(hang):
+    """(carry_clear, place_clear): how high over the basket rim / over the box rim the fingertips go for an item that hangs
+    `hang` below them. 0.15 m gives the 0.23 / 0.20 used before; a can or a caramel box needs less, a bag held by its end more."""
+    return float(hang + CARRY_OVER), float(hang + PLACE_OVER)
 
 
 def product_key(name):
@@ -123,6 +194,7 @@ def run_item(a, name, q, qw, rgb, K, obs, T_base_cam, basket, t_basket, segment,
                         dup[0].update(mask=m, score=float(s), item=k, prompt=pr)
                     continue
                 found.append({"mask": m, "score": float(s), "item": k, "prompt": pr})
+    name_by_look(rgb, obs, found, segment.points)
     tm["sam3_s"] = time.time() - t
     res["basket"] = basket
     kern = np.ones((7, 7), np.uint8)

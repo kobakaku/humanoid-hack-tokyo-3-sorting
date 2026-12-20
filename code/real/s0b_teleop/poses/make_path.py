@@ -8,7 +8,7 @@ for when a box is in front of the robot.
 With --side 0 the left wrist (L_ee of xr_teleoperate's G1_29_ArmIK model; pelvis frame, waist at 0) moves in straight lines:
   1. straight up from where it is now to the height --top (or --lift above the higher of the two hand heights),
   2. in a straight line to the target wrist position (or to above it, then 3. straight down, if --top is higher).
-By default (--side 90 --top 0.20) the hand comes in from the side instead: 1. up and out to the left, to a point --side degrees to the
+By default (--side 60 --top 0.20) the hand comes in from the side instead: 1. up and out to the left, to a point --side degrees to the
 left of the target on a circle around the left shoulder (seen from above, at the target's distance from the
 shoulder), 2. along that circle to the target, its height going from --top to the target's (a sideways swing).
 Each point (every --step m) is solved by damped least squares on the 7 left-arm joints, warm-started from the
@@ -68,7 +68,7 @@ def main():
     p.add_argument("--damping", type=float, default=1e-2, help="IK damping: larger keeps joint changes between points smaller")
     p.add_argument("--pull", type=float, default=0.0, help="how strongly the elbow swivel is drawn to the saved joints on the way across")
     p.add_argument("--end-saved", action="store_true", help="finish with the saved joints themselves (the elbow may swing at the end)")
-    p.add_argument("--side", type=float, default=90.0, help="degrees around the shoulder to the left of the target to swing in from (0: straight up, then forward)")
+    p.add_argument("--side", type=float, default=60.0, help="degrees around the shoulder to the left of the target to swing in from (0: straight up, then forward)")
     p.add_argument("--right", choices=["target", "hold"], default="target", help="right arm: go to the saved pose along the path, or stay")
     p.add_argument("--speed", type=float, default=0.47, help="rad/s written into the path for goto_pose.py (0.47: about 10 s on the default path from the arms down)")
     p.add_argument("--step", type=float, default=0.02, help="m between path points")

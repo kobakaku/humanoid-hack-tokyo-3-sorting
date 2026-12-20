@@ -23,13 +23,14 @@ PULL_PER_STEP = 0.07      # horizontal move toward CARRY_XY per 4 cm of height i
 LIFT_STEP_JUMP = 0.7    # rad, largest joint change allowed over one 4 cm step
 CHECK_TO_Y = 0.10         # the check pose is moved toward this TCP y (torso frame): the middle of the head camera's image
 CHECK_IN_IMAGE = 0.7      # ... until this share of the checked volume is inside the image (hand_check needs 0.6)
-CHECK_COLUMN = 0.07       # the check pauses at the first lift mark >= check_m with this much column above min_z (hand_check
-                          # needs 0.06 to call an empty hand empty; a higher grasp needs a higher lift for it)
-LIFT_WANT = 0.40        # a plan that lifts this high is taken at once; under it up to 3 candidates are compared and the highest wins
-                        # (exec_pick pauses for the grasp check at 0.16 m, see check_shift)
+CHECK_COLUMN = 0.07       # the check pauses at a lift mark with this much column above min_z (the rim + a margin): the fingertips
+                          # about 0.12 above the rim (hand_check needs 0.06 to call an empty hand empty)
+LIFT_WANT = 0.40        # a plan that lifts this high, with a check the head camera can judge, is taken at once; else up to 3
+                        # candidates are compared
 MAX_JUMP = 1.2        # pre-grasp -> grasp: no joint moves more than this [rad]. Measured on the real basket: with the arm
                       # stretched, the 10 cm pre-grasp move takes 0.93-1.0 rad on the closest IK branch (0.6-0.7 for 6 cm)
 SPEED, DT = 0.6, 0.025  # interpolation: max joint speed [rad/s], step [s]
+PICK_BUDGET = 12.0      # one item's grasps are tried for at most this long [s]; then the next item gets its turn
 MAX_GRASPS = 128     # GraspGenX's best ones; one IK batch each for pre-grasp and grasp
 CLEAR = 0.005         # sphere-to-box clearance for the interpolated moves [m]
 
@@ -228,10 +229,11 @@ def check_shift(B, grasp, q_c, up_c, world, view, item_h=0.15, to_y=CHECK_TO_Y, 
 
 
 def pick(B, q_start, grasps, item_pc, world, planner=None, log=None, soft=False, turn_deg=0.0, item_h=0.15, ranked=False,
-         view=None, check_m=0.15):
+         view=None, check_m=0.0):
     """IK-first pick. Returns {"grasp", "approach", "reach", "lift", "mode"} (paths are (traj [T,7], dt, 0)) or None.
-    view(q) [7] -> hand_view.view() result: given, the lift's check pose (first lift mark >= check_m) is moved sideways into
-    the head camera's view when it is out of it (check_shift); "check_shift_m" in the result then says by how much.
+    view(q) [7] -> hand_view.view() result (min_z: the basket rim + a margin): given, the grasp check pauses at the lowest
+    lift mark (>= check_m above the grasp) the head camera can judge, or at one moved sideways into view (check_shift,
+    "check_shift_m"); "check_ok" False: nowhere, the check is at the top of the lift, and a candidate with check_ok wins.
     mode "ik": approach is a joint line from q_start; "curobo": the line hit something, cuRobo planned the approach."""
     t0 = time.time()
     grasps = grasps[:MAX_GRASPS]
@@ -255,8 +257,11 @@ def pick(B, q_start, grasps, item_pc, world, planner=None, log=None, soft=False,
     tried = 0
     why = []   # per tried candidate: why its joint-line path was rejected
     st["why"] = why
-    best = None   # (lift_m, out, st): the highest lift so far; a lift under LIFT_WANT hides the item from the head camera's check
+    best = None   # ((check_ok, lift_m), out, st): a check the head camera can judge first, then the highest lift
     for i in cand[:20]:
+        if time.time() - t0 > PICK_BUDGET:
+            why.append({"stopped": f"{PICK_BUDGET:g} s spent on this item"})
+            break
         tried += 1
         a = _line(q_start, f["q_pre"][i])
         h = {k: _hits(B.spheres(a), {k: v}) for k, v in world_item.items()}
@@ -339,30 +344,43 @@ def pick(B, q_start, grasps, item_pc, world, planner=None, log=None, soft=False,
         q_prev, n_pts, lift_m, stop, n_straight = rise(q_prev, parts, 1, marks, 0.0, LIFT_STEPS, np.zeros(2))
         off, check_i = np.zeros(2), -1
         st.pop("check_view", None); st.pop("check_shift_m", None)   # this candidate's own
+        check_ok = view is None   # without a view nothing is judged here
         if view is not None and lift_m >= LIFT - 1e-6:
-            # where the grasp check pauses: the first lift mark >= check_m with enough column above min_z, on the straight part
+            # where the grasp check pauses, judged against the rim (view's min_z), not the grasp: the lowest lift mark (straight
+            # or pulled in) with CHECK_COLUMN of column above min_z and CHECK_IN_IMAGE inside the image; else the lowest straight
+            # one with the column, moved sideways into the image; else the top of the lift (check_ok False)
             l0 = np.concatenate(parts)
             col = lambda v: v["column_z"][1] - v["column_z"][0]
-            kc = next((k for k, (up, ix) in enumerate(marks[:n_straight]) if up >= check_m - 1e-6 and col(view(l0[int(ix)])) >= CHECK_COLUMN), None)
-            if kc is None:
-                st["check_view"] = {"why": f"no straight lift mark from {check_m} m with {CHECK_COLUMN} m of column"}
+            vs = [view(l0[int(ix)]) for up, ix in marks]
+            seen = lambda v: col(v) >= CHECK_COLUMN and (v.get("in_image") or 0) >= CHECK_IN_IMAGE and bool(v.get("visible"))
+            kc = next((k for k, (up, ix) in enumerate(marks) if up >= check_m - 1e-6 and seen(vs[k])), None)
+            if kc is not None:
+                check_i, check_ok = int(marks[kc][1]), True
+                st["check_view"] = {"up": float(marks[kc][0]), "visible": True, "in_image": vs[kc].get("in_image"), "column": round(col(vs[kc]), 3)}
             else:
-                up_c, ic = float(marks[kc][0]), int(marks[kc][1])
-                check_i = ic
-                v = view(l0[ic])
-                st["check_view"] = {"up": up_c, "visible": bool(v.get("visible")), "in_image": v.get("in_image"), "why": v.get("why")}
-                if not v.get("visible") and (v.get("in_image") or 0) < CHECK_IN_IMAGE:   # outside the image (a short column is not fixed sideways)
+                ks = next((k for k, (up, ix) in enumerate(marks[:n_straight]) if up >= check_m - 1e-6 and col(vs[k]) >= CHECK_COLUMN), None)
+                if ks is not None:
+                    up_c, ic = float(marks[ks][0]), int(marks[ks][1])
+                    st["check_view"] = {"up": up_c, "visible": bool(vs[ks].get("visible")), "in_image": vs[ks].get("in_image"), "why": vs[ks].get("why")}
                     sh = check_shift(B, grasps[i], l0[ic], up_c, world, view, item_h)
                     st["check_view"]["shift"] = sh["why"] if sh.get("seg") is None else round(float(np.linalg.norm(sh["off"])), 3)
                     if sh.get("seg") is not None:
-                        parts2, marks2 = [l0[:ic + 1], sh["seg"][1:]], [list(m) for m in marks[:kc]]
+                        parts2, marks2 = [l0[:ic + 1], sh["seg"][1:]], [list(m) for m in marks[:ks]]
                         n2 = ic + len(sh["seg"])
                         marks2.append([up_c, n2 - 1])   # the check pause is at the shifted pose
                         r2 = rise(sh["seg"][-1], parts2, n2, marks2, up_c, tuple(u for u in LIFT_STEPS if u > up_c + 1e-6), sh["off"])
                         if r2[2] >= LIFT - 1e-6:
-                            parts, marks, off, check_i = parts2, marks2, sh["off"], n2 - 1
+                            parts, marks, off, check_i, check_ok = parts2, marks2, sh["off"], n2 - 1, True
                             q_prev, n_pts, lift_m, stop, _ = r2
                             st["check_shift_m"] = round(float(np.linalg.norm(off)), 3)
+                            st["check_view"]["visible"] = True
+                if not check_ok:   # nowhere seen: the top of the lift (exec_pick reads an unknown there as empty)
+                    check_i = int(marks[-1][1]) if marks else -1
+                    best_col = max((col(v) for v in vs), default=0.0)
+                    st["check_view"] = {**st.get("check_view", {}), "visible": False, "at": "top of the lift",
+                                        "why": f"no lift mark with {CHECK_COLUMN} m of column above the rim and {CHECK_IN_IMAGE:.0%} in the image "
+                                               f"(most column {best_col:.3f} m, most in the image {max((v.get('in_image') or 0) for v in vs):.2f})"}
+        st["check_ok"] = check_ok
         if lift_m < LIFT - 1e-6:
             why.append({"grasp": i, "lift": f"{stop} at {lift_m:.2f} m"})
             continue
@@ -381,19 +399,20 @@ def pick(B, q_start, grasps, item_pc, world, planner=None, log=None, soft=False,
         if log is not None:
             log.update(st)
         out = {"grasp": i, "approach": (a, DT, 0), "reach": (r, DT, 0), "lift": (l, DT, 0), "retreat": (ret, DT, 0), "mode": "ik",
-               "lift_marks": np.array(marks, float), "check_shift_m": st.get("check_shift_m", 0.0), "check_i": check_i}
+               "lift_marks": np.array(marks, float), "check_shift_m": st.get("check_shift_m", 0.0), "check_i": check_i, "check_ok": check_ok}
         if abs(turn_deg) > 1e-6:   # the waist turn after the lift (arm held at the lifted pose): clear of the basket?
             root = np.array(grasps[i], float)
             tcp = root[:3, 3] + grip.G["tcp_in_base"][0] * root[:3, 2] + [off[0], off[1], lift_m]
             payload = np.array([[tcp[0], tcp[1], tcp[2] - d, 0.04] for d in np.arange(0.0, item_h + 1e-6, 0.04)])   # the item hangs below the fingertips
             out["turn"] = turn_clear(B, q_up[0], world, turn_deg, payload)
             st["turn"] = out["turn"]
-        if best is None or lift_m > best[0]:
-            best = (lift_m, out, {k: v for k, v in st.items() if k != "why"})
+        if best is None or (check_ok, lift_m) > best[0]:   # a check the head camera can judge first, then the higher lift
+            best = ((check_ok, lift_m), out, {k: v for k, v in st.items() if k != "why"})
         st["n_planned"] = st.get("n_planned", 0) + 1
-        if lift_m >= LIFT_WANT - 1e-6 or st["n_planned"] >= 3:   # each further candidate costs an IK batch
+        if (check_ok and lift_m >= LIFT_WANT - 1e-6) or st["n_planned"] >= 3:   # each further candidate costs an IK batch
             break
-        why.append({"grasp": i, "lift": f"only {lift_m:.2f} m ({stop}); looking for a higher one"})
+        why.append({"grasp": i, "lift": f"only {lift_m:.2f} m ({stop}); looking for a higher one" if check_ok else
+                     f"{lift_m:.2f} m ({stop}), the check is not seen by the head camera; looking for another"})
     if best is not None:
         st.update(best[2]); st.update(tried=tried, plan_s=round(time.time() - t0, 2))
         if log is not None:

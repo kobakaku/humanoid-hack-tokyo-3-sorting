@@ -54,9 +54,15 @@ class Scene3D:
         self.live.update_cfg(np.array([self.qlive[n] for n in self.names]))
 
     def update_boxes(self):
-        """The box table: each box opening as a thin square at rim height; the current task's box in blue."""
+        """The box table: each box opening as a thin square at rim height, coloured by how fresh its measurement is
+        (green < 1 min, amber < 10 min, grey older), with its number and source; the task's box gets a blue post.
+        Markers the live camera sees now (LIVE_MARKERS, < 3 s) are small cyan squares where they were measured."""
         tb = CONDUCT.task["box"] if CONDUCT.task else None
-        sig = (tuple((k, tuple(v["xyz"])) for k, v in sorted(BOXES.items())), tb)
+        now = time.time()
+        fresh = lambda age: 0 if age < 60 else 1 if age < 600 else 2
+        live = LIVE_MARKERS["boxes"] if now - LIVE_MARKERS["t"] < 3 else {}
+        sig = (tuple((k, tuple(v["xyz"]), fresh(now - v["t"]), v.get("source")) for k, v in sorted(BOXES.items())), tb,
+               tuple((k, tuple(v)) for k, v in sorted(live.items())))
         if sig == getattr(self, "box_sig", None):
             return
         self.box_sig = sig
@@ -64,13 +70,19 @@ class Scene3D:
             h.remove()
         self.h_boxes = []
         sc = self.server.scene
+        cols = [(34, 160, 80), (230, 160, 40), (160, 166, 175)]
         for k, v in sorted(BOXES.items()):
             on = tb is not None and str(tb) == k
-            self.h_boxes.append(sc.add_box(f"/boxes/box{k}", dimensions=(0.18, 0.18, 0.012), position=tuple(v["xyz"]),
-                                           color=(37, 99, 235) if on else (160, 166, 175), opacity=0.75 if on else 0.35))
+            age = now - v["t"]
+            x, y, z = v["xyz"]
+            self.h_boxes.append(sc.add_box(f"/boxes/box{k}", dimensions=(0.18, 0.18, 0.012), position=(x, y, z),
+                                           color=cols[fresh(age)], opacity=0.8 if on else 0.5))
+            self.h_boxes.append(sc.add_label(f"/boxes/box{k}_label", f"box {k} · {v.get('source') or '?'}",
+                                             position=(x, y, z + 0.05)))
             if on:   # a post above the target box, so it reads from any angle
-                x, y, z = v["xyz"]
                 self.h_boxes.append(sc.add_line_segments(f"/boxes/box{k}_post", np.array([[[x, y, z], [x, y, z + 0.35]]]), (37, 99, 235), thickness=0.008))
+        for k, xyz in sorted(live.items()):
+            self.h_boxes.append(sc.add_box(f"/boxes/live{k}", dimensions=(0.08, 0.08, 0.02), position=tuple(xyz), color=(0, 200, 220), opacity=0.9))
 
     def update_item(self, it):
         """The simulated item as a box (orange while held). False: no change; None: none."""

@@ -15,6 +15,10 @@ import importlib
 import io
 import json
 import os
+
+# one OpenBLAS thread: numpy's many small products in the planner (core/shape_grasp.py) are 10x slower when a thread per
+# core fights the rest of Thor's load. Must be set before numpy loads (ik_pick.py sets it too, for a run outside this server).
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 import sys
 import threading
 import time
@@ -182,12 +186,14 @@ class H(BaseHTTPRequestHandler):
 
 
 def warm(frame):
-    """One plan on a saved frame at start (into a scratch folder) so the first real Plan is warm."""
+    """One short plan on a saved frame at start (into a scratch folder) so the first real Plan is warm: SAM3, the cuRobo IK
+    and its CUDA graph load here. As the conductor plans (shape grasps: GraspGenX is not loaded), one target, a short budget."""
     out = HERE / "plan_out" / "_warm"
     out.mkdir(parents=True, exist_ok=True)
     t = time.time()
     with open(out / "warm.log", "w") as f:
-        code = run(["--item", "ポテトチップス", "--frame", str(frame), "--out", str(out),
+        code = run(["--item", "ポテトチップス", "--frame", str(frame), "--out", str(out), "--soft", "--grasps", "shape",
+                    "--waist-deg", "-45", "--max-targets", "1", "--plan-budget", "5",
                     "--start-pose", str(Path.home() / "humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json")], f)
     print(f"warm-up exit {code}, {time.time() - t:.1f} s", flush=True)
 

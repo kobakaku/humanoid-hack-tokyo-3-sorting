@@ -43,6 +43,7 @@ source .venv/bin/activate
 | [2-A. Item detection](../steps/2a-find-items.md) | [sam3](https://github.com/facebookresearch/sam3) (weights included) | `e5c4f02` |
 | [2-B. Box detection](../steps/2b-find-boxes.md) | [pupil-apriltags](https://github.com/pupil-labs/apriltags) | 1.0.4 |
 | [3-A. Grasping](../steps/3a-graspgenx.md) | [graspgenx](https://github.com/NVlabs/GraspGenX) (weights included) | `16349a5` |
+| [3-C. Top-down grasp](../steps/3c-topdown.md) (read the screen, choose the item) | [anthropic](https://github.com/anthropics/anthropic-sdk-python) (Claude API with `ANTHROPIC_API_KEY`, or Amazon Bedrock with `AWS_BEARER_TOKEN_BEDROCK`) | 2.23.0 |
 | [3-A](../steps/3a-graspgenx.md), [5. Arm motion](../steps/5-place.md) | [cuRobo](https://github.com/NVlabs/curobo) | `057a96f` |
 | [4. Grasp check, hand](../steps/4-check.md) | [Dex1-1 hand server](#5-dex1-1-hand) | |
 | [0-B. Teleoperation](../steps/0b-teleop.md#running-it-on-thor) | [xr_teleoperate](https://github.com/unitreerobotics/xr_teleoperate) (`.conda-teleop`, Python 3.10) | `7e5026e` |
