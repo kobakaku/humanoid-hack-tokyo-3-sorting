@@ -26,6 +26,7 @@ flaps.add_argument(
 )
 parser.set_defaults(upright=True)
 parser.add_argument("--view", action="store_true")
+parser.add_argument("--riser", type=float, default=0.0, help="chair layouts: a carton this high under the basket [cm]")
 parser.add_argument(
     "--export-only",
     action="store_true",
@@ -127,6 +128,9 @@ if on_chair:
     footprints = []
     x, y, support = chair.furniture(world, layout, (ow, od))
     ow, od = od, ow
+    if args.riser:
+        block("basket_riser", (x, y, support + args.riser / 2), (ow - 6, od - 10, args.riser), ".65 .41 .21")
+        support += args.riser
     world.find("camera[@name='overview']").attrib.update(
         pos="1.6 -1.93 1.85", xyaxes=".85 .53 0 -.24 .39 .89", fovy="36"
     )

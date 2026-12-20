@@ -47,6 +47,7 @@ FIT_BOX_LONG = 0.055    # the long side of a caramel box must be seen over at le
 FIT_CAN_TILT = 45       # fitted grips on a can that come in this far from straight down, or further, come after the steeper ones [deg]
 BAG_TILT_FLAT = 55      # pinches on a bag that come in this far from straight down, or further, come a little later [deg]
 BAG_END = 0.025         # a pinch this near the end of what is seen of a bag, along its long side, comes later [m]
+PALM_CLEAR = 0.050      # free length between the pads behind their middle, up to the palm [m]
 FIT_SINK = 0.02         # a fingertip may have to push this far into a neighbour beside a fitted can or box [m]
 FIT_SIDE = 0.004        # free space wanted on each side of a fitted can or box between the open pads [m]
 PINCH_MIN_SOFT = 0.018  # least depth of a pinch on a bag or a small box [m]
@@ -308,6 +309,7 @@ def _fitted_rows(kind, R, c, pcs, rest, basket, c_all):
         lo, hi = float(np.percentile(t_seen, 5)), float(np.percentile(t_seen, 95))
         mid = (lo + hi) / 2
         slides = [(u, mid + t) for t in (0.0, -0.013, 0.013, -0.026, 0.026) if lo + FIT_END <= mid + t <= hi - FIT_END or t == 0.0]
+        slides += [(u, sgn * t) for sgn in (1, -1) for t in (0.012, 0.026) if all(abs(sgn * t - v) > 0.005 for _, v in slides)]
         # The can's widest line must lie well inside the pads: stopped 28 mm higher the pad tips reach only 4 mm past it,
         # and on the robot the can slid out of them as they closed (fingers ended at 0.7 and 0.04 rad, twice out of two).
         width, lifts = 2 * CAN_R, (0.0, 0.012)
@@ -343,6 +345,10 @@ def _fitted_rows(kind, R, c, pcs, rest, basket, c_all):
                 off = np.array([float((d * Rg[:, 0]).sum()), float((d * Rg[:, 1]).sum()), float((d * Rg[:, 2]).sum())]) * sl
                 for lift in lifts:
                     p = c + d * sl - a * lift
+                    if kind == "cylinder":   # how far the can reaches from the point between the pads back towards the palm
+                        au = float((a * u).sum())
+                        if abs(au) * CAN_H / 2 + np.sqrt(max(0.0, 1 - au * au)) * CAN_R + au * sl - lift > PALM_CLEAR:
+                            continue         # the palm would land on the can (a standing can gripped at its middle from above)
                     short = 0.0                                                 # how far a neighbour stops a fingertip short of its place [m]
                     if cols is not None:
                         x_, y_, z_ = cols[0] - off[0], cols[1] - off[1], cols[2] - off[2] + lift
