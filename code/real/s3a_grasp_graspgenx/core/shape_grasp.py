@@ -39,7 +39,8 @@ CAN_R, CAN_H = 0.0365, 0.117           # the Pringles can [m]
 CARAMEL = np.array([0.087, 0.045, 0.022])   # the caramel box [m]
 HEAD_CAM = np.array([0.05, 0.03, 0.47])  # about where the head camera is in the pelvis frame: the seen side of an item faces it [m]
 FIT_ON, FIT_SHARE, FIT_ERR = 0.006, 0.55, 0.004   # a point this near the fitted surface is on it; a fit needs this share of the points on it, this near [m]
-FIT_TILT, FIT_AZ = (15.0, 70.0), (-100.0, 70.0)   # approach directions tried on a fitted shape: from straight down [deg], heading [deg]
+FIT_OFF = 35.0          # a grip on a fitted shape comes in within this of a direction the arm reaches [deg]
+FIT_PUSH = 0.04         # ... and at most this far, ranked after the grips with free fingers [m]
 FIT_SINK = 0.02         # a fingertip may have to push this far into a neighbour beside a fitted can or box [m]
 FIT_SIDE = 0.004        # free space wanted on each side of a fitted can or box between the open pads [m]
 PINCH_MIN_SOFT = 0.018  # least depth of a pinch on a bag or a small box [m]
@@ -280,7 +281,10 @@ def fit_known(pc, kind, starts=40, iters=18):
 
 def _fitted_rows(kind, R, c, pcs, rest, basket, c_all):
     """Grasps on a can or a caramel box whose pose was fitted: the pads square to it, their middle on its middle.
-    A can is held across its axis anywhere round it; a box across its 45 mm or its 22 mm side. -> rows ("fit": True)."""
+    A can is held across its axis anywhere round it; a box across its 45 mm or its 22 mm side. The hand comes in along
+    the directions the left arm reaches (TILTS x AZS), each turned square to the closing direction. Where a neighbour
+    is in a finger's way the pads stop higher (they still hold the can at its widest line), or the finger pushes into
+    it a little (a bag gives way): such grips come after the free ones. -> rows ("fit": True)."""
     rows = []
     g2 = GAP_REAL / 2
     if rest is not None:   # only the neighbours near the item matter, and small arrays keep this quick beside the planner's other work
@@ -293,45 +297,54 @@ def _fitted_rows(kind, R, c, pcs, rest, basket, c_all):
         e2 = np.cross(u, e1)
         closings = [np.cos(a) * e1 + np.sin(a) * e2 for a in np.linspace(0, np.pi, 12, endpoint=False)]
         slides = [(u, t) for t in (0.0, -0.013, 0.013, -0.026, 0.026)]          # as far as the 64 mm pads stay on the 117 mm can
-        width, lifts = 2 * CAN_R, (0.0, 0.012)
+        width, lifts = 2 * CAN_R, (0.0, 0.012, 0.020, 0.028)                    # at 28 mm the pads still reach past the can's widest line
     else:
         closings = [R[:, 1], R[:, 2]]
         slides = [(R[:, 0], t) for t in (0.0, -0.025, 0.025)]
         width, lifts = None, (0.0, 0.008, 0.016)                                # a box lying flat is 22 mm high: the pads may hold its upper part
+    dirs = [(tilt, az, frame(tilt, az, 0.0)[:, 2]) for tilt in TILTS for az in AZS]
     for close in closings:
-        f1 = np.array([0, 0, -1.0]) + close[2] * close                          # the most downward direction square to the closing one
-        if np.linalg.norm(f1) < 0.3:
-            continue
-        f1 /= np.linalg.norm(f1)
-        f2 = np.cross(close, f1)
         w_ = width if width is not None else float(CARAMEL[1] if abs(close @ R[:, 1]) > 0.9 else CARAMEL[2])
         if w_ > GAP_REAL - 2 * FIT_SIDE:
             continue
-        for t in np.radians([0, -15, 15, -30, 30, -45, 45, -60, 60]):
-            a = np.cos(t) * f1 + np.sin(t) * f2
-            tilt = float(np.degrees(np.arccos(np.clip(-a[2], -1, 1))))
-            az = float(np.degrees(np.arctan2(a[1], a[0])))
-            if not (FIT_TILT[0] <= tilt <= FIT_TILT[1] and FIT_AZ[0] <= az <= FIT_AZ[1]):
-                continue                                                        # far from every direction the left arm reaches (the IK decides the rest)
+        seen = set()
+        for tilt, az, z in dirs:
+            a = z - (z @ close) * close                                         # a direction the arm reaches, turned square to the closing
+            la = float(np.sqrt((a * a).sum()))
+            if la < 0.5:
+                continue
+            a = a / la
+            if float((a * z).sum()) < np.cos(np.radians(FIT_OFF)) or a[2] > -0.3:
+                continue
+            key = tuple(np.round(a / 0.2).astype(int))
+            if key in seen:
+                continue
+            seen.add(key)
             Rg = np.column_stack([close, np.cross(a, close), a])
+            cols = None
+            if rest is not None and len(rest):                                  # the neighbours in each finger's column, measured from the item's middle
+                C = rest - c
+                cx, cy, cz = (C * Rg[:, 0]).sum(1), (C * Rg[:, 1]).sum(1), (C * Rg[:, 2]).sum(1)
+                cols = (cx, cy, cz)
             for d, sl in slides:
+                off = np.array([float((d * Rg[:, 0]).sum()), float((d * Rg[:, 1]).sum()), float((d * Rg[:, 2]).sum())]) * sl
                 for lift in lifts:
                     p = c + d * sl - a * lift
                     short = 0.0                                                 # how far a neighbour stops a fingertip short of its place [m]
-                    if rest is not None and len(rest):
-                        C = rest - p
-                        cx, cy, cz = (C * Rg[:, 0]).sum(1), (C * Rg[:, 1]).sum(1), (C * Rg[:, 2]).sum(1)
+                    if cols is not None:
+                        x_, y_, z_ = cols[0] - off[0], cols[1] - off[1], cols[2] - off[2] + lift
                         for sgn in (-1, 1):                                     # where each finger first meets a neighbour, as _measure does
-                            col = (np.abs(cy) < SLAB_Y) & (sgn * cx > g2 - 0.004) & (sgn * cx < g2 + FINGER_T) & (cz > -0.08)
+                            col = (np.abs(y_) < SLAB_Y) & (sgn * x_ > g2 - 0.004) & (sgn * x_ < g2 + FINGER_T) & (z_ > -0.08)
                             if col.sum() >= 4:
-                                short = max(short, PAD_HALF - float(np.percentile(cz[col], 3)))
-                    if short > FIT_SINK:
+                                short = max(short, PAD_HALF - float(np.percentile(z_[col], 3)))
+                    if short > FIT_PUSH:
                         continue
                     if _wall_margin(_hand_points(p, Rg), basket) < WALL_NEED:
                         continue
-                    sc = 1.5 - 3.0 * short - 2.0 * (abs(sl) + lift) + 0.15 * _arm_prior(tilt, az) + 0.05 * (1.0 - abs(close[2]))
-                    rows.append({"score": float(sc), "tilt": round(tilt), "az": round(az), "roll": 0.0, "e": float(PAD_HALF - lift), "w": float(w_), "tcp": p, "R": Rg,
-                                 "soft": False, "unknown": 0, "tier": 1, "fit": True})
+                    free = short <= FIT_SINK
+                    sc = (1.5 if free else 1.2) - 3.0 * short - 2.0 * (abs(sl) + lift) + 0.15 * _arm_prior(tilt, az) + 0.05 * (1.0 - abs(close[2])) + 0.05 * float((a * z).sum())
+                    rows.append({"score": float(sc), "tilt": tilt, "az": az, "roll": 0.0, "e": float(PAD_HALF - lift), "w": float(w_), "tcp": p, "R": Rg,
+                                 "soft": False, "unknown": 0, "tier": 1 if free else 2, "fit": True})
     return rows
 
 
