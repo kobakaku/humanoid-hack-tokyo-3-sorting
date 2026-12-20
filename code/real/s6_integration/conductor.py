@@ -1874,8 +1874,9 @@ CONDUCT = Conductor()
 
 
 APPROACH_PY = TEAM / "code/real/s0a_connect/approach_basket.py"   # walks to the basket by its markers (kobakaku, 2026-12-20)
-APPROACH_REACH = (0.50, 0.59)   # approach_basket.REACH: the far basket marker's x at which the hand reaches [m]
-APPROACH_SKIP_DY = 0.05         # the dry run sees the marker in reach and within this sideways: no walk [m]
+APPROACH_REACH = (0.50, 0.62)   # approach_basket.ACCEPT: the far basket marker's x at which no more walking is done [m]
+APPROACH_SKIP_DY = 0.10         # approach_basket.ACCEPT_DY: ... and within this sideways [m]
+APPROACH_TARGET, APPROACH_CLOSE = (0.55, 0.0), 0.08   # approach_basket --target and CLOSE: an error under this is done [m]
 APPROACH_NEAR = (0.70, 0.15)    # after walking, not in reach but the marker within x <= this and |y| <= this: plan anyway;
                                 # the plan decides whether the hand reaches (it fails with the arm not moved). Task #56: the gait
                                 # stopped at x 0.62 after 6 rounds (small steps hardly walk) [m]
@@ -1926,7 +1927,11 @@ class ApproachJob:
 
     @staticmethod
     def _in_reach(xy):
-        return xy is not None and APPROACH_REACH[0] <= xy[0] <= APPROACH_REACH[1] and abs(xy[1]) <= APPROACH_SKIP_DY
+        """approach_basket.good_enough: the same check, so the dry run and the walk end where approach_basket ends."""
+        if xy is None:
+            return False
+        return (np.hypot(xy[0] - APPROACH_TARGET[0], xy[1] - APPROACH_TARGET[1]) < APPROACH_CLOSE
+                or (APPROACH_REACH[0] <= xy[0] <= APPROACH_REACH[1] and abs(xy[1]) <= APPROACH_SKIP_DY))
 
     def run(self, t, sim):
         """-> (ok, why). Not ok: the task fails; nothing was walked unless why says so."""
@@ -1948,7 +1953,7 @@ class ApproachJob:
             return False, "no basket marker seen: nothing walked"
         if any("outside the trusted range" in l for l in out):
             return False, f"marker x {xy[0]:.2f}, y {xy[1]:+.2f} m is outside the trusted range: nothing walked"
-        if any("would not walk" in l for l in out) or self._in_reach(xy):
+        if any("would not walk" in l for l in out) or self._in_reach(xy):   # close enough: no walk
             return True, f"in reach (marker x {xy[0]:.2f}, y {xy[1]:+.2f} m): no walk"
         code, out = self._run(t, ["--go", "--page-task", str(t["id"])])
         walked = self._shift_boxes(out)
@@ -1961,7 +1966,7 @@ class ApproachJob:
         if bad:
             return False, bad[-1].strip()[:160] + moved
         xy = self._last_xy(out)
-        if any(l.strip().endswith("m: done") for l in out) or self._in_reach(xy):
+        if any(l.strip().endswith(": done") for l in out) or self._in_reach(xy):
             return True, f"walked to the basket (marker x {xy[0]:.2f}, y {xy[1]:+.2f} m){moved}"
         if xy is not None and xy[0] <= APPROACH_NEAR[0] and abs(xy[1]) <= APPROACH_NEAR[1]:
             return True, f"near the basket, not in reach (marker x {xy[0]:.2f}, y {xy[1]:+.2f} m): the plan decides{moved}"

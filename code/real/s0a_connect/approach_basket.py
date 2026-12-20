@@ -37,6 +37,9 @@ SPEED_MAX = 0.30              # [m/s]
 NEAR_MIN = 0.45               # ID 1 nearer than this: no step forward [m]
 BACK_MAX = 0.10               # at most this far back in all [m]
 REACH = (0.50, 0.59)          # ID 1 x at which the hand reaches the basket (measured 0.519 and 0.591 reach, 0.669 not; ~/basket_cal2) [m]
+ACCEPT, ACCEPT_DY = (0.50, 0.62), 0.10   # ID 1 within x ACCEPT and |y| <= ACCEPT_DY: done, the plan decides (tasks #56, #59) [m]
+CLOSE = 0.08                  # the error to --target (forward and sideways together) under this: done (smaller steps hardly walk) [m]
+STEP_MIN = 0.10               # a step is at least this (never more than the error itself): steps under 0.10 m hardly walk [m]
 ID_FAR, ID_NEAR = 1, 2        # basket markers: far wall, near wall
 ID2_TO_ID1 = np.array([0.30, 0.0, 0.0])   # ID 1 = ID 2 + this, in the pelvis frame (measured: 0.30 m apart front-back) [m]
 X_SANE, Y_SANE = (0.3, 1.6), 0.4   # a marker outside this is not trusted: stop [m]
@@ -51,7 +54,12 @@ def plan_step(xy, target, backed, gain=GAIN):
     ex, ey = xy[0] - target[0], xy[1] - target[1]   # marker farther than target -> walk forward; left -> walk left
     dx, dy = gain * ex, gain * ey
     why = []
-    n, cap = np.hypot(dx, dy), STEP_FAR if np.hypot(ex, ey) > FAR_ERR else STEP_MAX
+    n, e = np.hypot(dx, dy), np.hypot(ex, ey)
+    if 0 < n < STEP_MIN:   # GAIN of a small error: raised to STEP_MIN, at most the error itself
+        k = min(STEP_MIN, e) / n
+        dx, dy = dx * k, dy * k
+        why.append(f"raised to {min(STEP_MIN, e):.2f} m")
+    n, cap = np.hypot(dx, dy), STEP_FAR if e > FAR_ERR else STEP_MAX
     if n > cap:
         dx, dy = dx * cap / n, dy * cap / n
         why.append(f"capped to {cap} m")
@@ -91,6 +99,12 @@ def sane(xyz):
 
 def in_reach(x):
     return REACH[0] <= x <= REACH[1]
+
+
+def good_enough(xy, target, tol):
+    """No more walking: within --tol, or the error under CLOSE, or ID 1 within ACCEPT x and ACCEPT_DY sideways."""
+    e = np.hypot(xy[0] - target[0], xy[1] - target[1])
+    return e <= max(tol, CLOSE) or (ACCEPT[0] <= xy[0] <= ACCEPT[1] and abs(xy[1]) <= ACCEPT_DY)
 
 
 def frames_table(paths, target, tol):
@@ -243,8 +257,8 @@ def main():
                   f"error {x - target[0]:+.3f}, {y - target[1]:+.3f} m; {'in' if in_reach(x) else 'out of'} reach")
             if not sane(xyz):
                 print("outside the trusted range: would stop")
-            elif np.hypot(x - target[0], y - target[1]) <= a.tol:
-                print(f"within {a.tol} m: would not walk")
+            elif good_enough((x, y), target, a.tol):
+                print(f"close enough (error under {CLOSE} m, or x {ACCEPT[0]}..{ACCEPT[1]} and |y| <= {ACCEPT_DY} m): would not walk")
             else:
                 dx, dy, lim = plan_step((x, y), target, 0.0)
                 print(f"first step would be: {dx:+.3f} m forward, {dy:+.3f} m left at {a.speed:g} m/s "
@@ -279,8 +293,8 @@ def main():
             if not sane(xyz):
                 print("  outside the trusted range: stop")
                 break
-            if np.hypot(x - target[0], y - target[1]) <= a.tol:
-                print(f"  within {a.tol} m: done")
+            if good_enough((x, y), target, a.tol):
+                print(f"  close enough (error under {CLOSE} m, or x {ACCEPT[0]}..{ACCEPT[1]} and |y| <= {ACCEPT_DY} m): done")
                 break
             dx, dy, lim = plan_step((x, y), target, backed)
             if max(abs(dx), abs(dy)) < 0.005:
