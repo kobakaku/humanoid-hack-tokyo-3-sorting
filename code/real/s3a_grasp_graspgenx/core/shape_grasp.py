@@ -41,6 +41,9 @@ HEAD_CAM = np.array([0.05, 0.03, 0.47])  # about where the head camera is in the
 FIT_ON, FIT_SHARE, FIT_ERR = 0.006, 0.55, 0.004   # a point this near the fitted surface is on it; a fit needs this share of the points on it, this near [m]
 FIT_OFF = 35.0          # a grip on a fitted shape comes in within this of a direction the arm reaches [deg]
 FIT_PUSH = 0.04         # ... and at most this far, ranked after the grips with free fingers [m]
+FIT_MIN_POINTS = 1500   # with fewer points seen on it a can or a box is fitted wrong too often (simulated piles: 20 of 26 cans)
+FIT_END = 0.012         # a grip on a can stays this far inside the stretch of it that is seen, along its axis [m]
+FIT_BOX_LONG = 0.055    # the long side of a caramel box must be seen over at least this length for its fit to be used [m]
 FIT_SINK = 0.02         # a fingertip may have to push this far into a neighbour beside a fitted can or box [m]
 FIT_SIDE = 0.004        # free space wanted on each side of a fitted can or box between the open pads [m]
 PINCH_MIN_SOFT = 0.018  # least depth of a pinch on a bag or a small box [m]
@@ -296,7 +299,12 @@ def _fitted_rows(kind, R, c, pcs, rest, basket, c_all):
         e1 /= np.linalg.norm(e1)
         e2 = np.cross(u, e1)
         closings = [np.cos(a) * e1 + np.sin(a) * e2 for a in np.linspace(0, np.pi, 12, endpoint=False)]
-        slides = [(u, t) for t in (0.0, -0.013, 0.013, -0.026, 0.026)]          # as far as the 64 mm pads stay on the 117 mm can
+        # Along its axis a fitted can may sit wrong when only part of its side or an end is seen (it slides along the axis
+        # in the fit): the grip goes where the can is seen, at the middle of the seen stretch and a little to either side.
+        t_seen = (pcs - c) @ u
+        lo, hi = float(np.percentile(t_seen, 5)), float(np.percentile(t_seen, 95))
+        mid = (lo + hi) / 2
+        slides = [(u, mid + t) for t in (0.0, -0.013, 0.013, -0.026, 0.026) if lo + FIT_END <= mid + t <= hi - FIT_END or t == 0.0]
         width, lifts = 2 * CAN_R, (0.0, 0.012, 0.020, 0.028)                    # at 28 mm the pads still reach past the can's widest line
     else:
         closings = [R[:, 1], R[:, 2]]
@@ -342,7 +350,7 @@ def _fitted_rows(kind, R, c, pcs, rest, basket, c_all):
                     if _wall_margin(_hand_points(p, Rg), basket) < WALL_NEED:
                         continue
                     free = short <= FIT_SINK
-                    sc = (1.5 if free else 1.2) - 3.0 * short - 2.0 * (abs(sl) + lift) + 0.15 * _arm_prior(tilt, az) + 0.05 * (1.0 - abs(close[2])) + 0.05 * float((a * z).sum())
+                    sc = (1.5 if free else 1.2) - 3.0 * short - 2.0 * (abs(sl - slides[0][1]) + lift) + 0.15 * _arm_prior(tilt, az) + 0.05 * (1.0 - abs(close[2])) + 0.05 * float((a * z).sum())
                     rows.append({"score": float(sc), "tilt": tilt, "az": az, "roll": 0.0, "e": float(PAD_HALF - lift), "w": float(w_), "tcp": p, "R": Rg,
                                  "soft": False, "unknown": 0, "tier": 1 if free else 2, "fit": True})
     return rows
@@ -562,8 +570,12 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
     if n_tier1 < 24 and rest is not None:   # crowded: also the pinches that need the neighbours pushed 3 cm aside, ranked after the clean ones
         rows += scan(0.03, 0.010, 0.7)
     n_edge, n_give, pose, fit = 0, len(rows) - n_tier1, None, None
-    if hint in ("cylinder", "box"):   # the product is known: fit its shape and grip it square, in its middle
+    if hint in ("cylinder", "box") and len(pc) >= FIT_MIN_POINTS:   # the product is known: fit its shape and grip it square, in its middle
         fit = fit_known(pcs, hint)
+        if fit is not None and hint == "box":   # a box whose long side is not seen over most of its length is fitted the wrong way round too often
+            t_long = (pcs - fit[1]) @ fit[0][:, 0]
+            if float(np.percentile(t_long, 97) - np.percentile(t_long, 3)) < FIT_BOX_LONG:
+                fit = None
         if fit is not None:
             rows += _fitted_rows(hint, fit[0], fit[1], pcs, rest, basket, c_all)
     if D["kind"] == "bag":   # a bag is wider than the opening: bite a raised edge of its film before pressing into its face
@@ -587,7 +599,10 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
             break
     n_pinch = len(out)
     soft = D["kind"] == "bag" or n_pinch == 0
-    if soft and len(out) < n_max:   # press the open gripper into the top and close (ikpick.direct_grasps), reachable directions first
+    # press the open gripper into the top and close (ikpick.direct_grasps), reachable directions first. Only when nothing
+    # else was found on the item: pressed into a bag's face the pads held it in 9 % of the simulated tries, and another
+    # item is the better next try.
+    if soft and n_pinch == 0 and len(out) < n_max:
         c = np.array([*D["top_center"], D["top_z"] - push])
         press = [(tilt, az, roll) for tilt in (35, 45, 55, 25) for az in (-15, 0, -30, -45, 15) for roll in (0.0, 45.0, 90.0, -45.0)]
         press.sort(key=lambda t: -_arm_prior(t[0], t[1]))
