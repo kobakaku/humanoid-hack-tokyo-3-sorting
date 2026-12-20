@@ -185,6 +185,9 @@ def main():
                     "(the box rim for the check right before opening) [m]")
     ap.add_argument("--finger-items", default="pringles,caramel", help="--cycle: items whose Dex1-1 angle is a second check (comma separated "
                     "item keys); not for a bag that squashes flat")
+    ap.add_argument("--grip-squeeze", type=float, default=1.2, help="--cycle, --finger-items: while closing and holding, the Dex1-1 target is "
+                    "never more than this far past where the fingers are [rad], so they press with a limited force instead of the motor's "
+                    "full one (which dents a can); 0 = close fully as for a bag")
     ap.add_argument("--finger-empty-below", type=float, default=0.8, help="--cycle, --finger-items: a Dex1-1 angle below this [rad] (after the "
                     "close, and at each check) means the fingers closed on nothing (the real empty gripper closes to 0.49)")
     ap.add_argument("--grip-still", type=float, default=0.3, help="--cycle, --finger-items: the fingers have stopped when they move less than "
@@ -798,6 +801,10 @@ def main():
         held = f is not None and f >= a.finger_empty_below
         say(f"grip: {'no finger reading' if f is None else f'stopped at {f:.2f} rad'} after {dt:.1f} s -> {'held' if held else 'empty'}",
             "grip", angle=f, held=held)
+        if held and a.grip_squeeze > 0:   # hold it there with the limited force: every later HAND_CLOSED of this pick is this target
+            globals()["HAND_CLOSED"] = max(0.0, float(f) - a.grip_squeeze)
+            send(last["q"], HAND_CLOSED)
+            print(f"grip: held with the target {HAND_CLOSED:.2f} rad ({a.grip_squeeze:g} rad past the fingers)", flush=True)
         return held
 
     def release_open():
@@ -880,7 +887,17 @@ def main():
         say("approach"); play(pl["approach"], HAND_OPEN, pl["dts"]["approach"])
         say("reach"); play(pl["reach"], HAND_OPEN, pl["dts"]["reach"])
         t_close = time.monotonic()
-        say("close"); line(last["q"], last["q"], HAND_OPEN, HAND_CLOSED, dur=a.close_s)
+        globals()["HAND_CLOSED"] = 0.0   # a soft grip of the pick before may have raised it
+        say("close")
+        if a.cycle and uses_finger(pl) and a.grip_squeeze > 0:
+            # a can or a box: the same ramp, but the target stops --grip-squeeze past the measured fingers once they meet the item
+            n_close = max(1, int(round(a.close_s / period)))
+            for k_close in range(1, n_close + 1):
+                f_now = finger_now()
+                ramp = HAND_OPEN * (1.0 - k_close / n_close)
+                send(last["q"], ramp if f_now is None else max(ramp, f_now - a.grip_squeeze)); time.sleep(period)
+        else:
+            line(last["q"], last["q"], HAND_OPEN, HAND_CLOSED, dur=a.close_s)
         lift = pl["lift"]
         if a.cycle and uses_finger(pl) and not grip_held(pl, t_close):   # closed on nothing: open, back the way it came, retry
             phase("return")
