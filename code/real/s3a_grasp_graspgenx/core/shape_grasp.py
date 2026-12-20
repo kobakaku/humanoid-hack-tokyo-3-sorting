@@ -19,6 +19,8 @@ TCP = root + 0.111 * approach (core/gripper.py). Approach directions: leaning AW
 az) by `tilt` from straight down -- on the real basket the left arm with the waist upright solved only tilt 25-65,
 az about -45..0, never straight down.
 """
+import time
+
 import numpy as np
 
 from core import gripper as grip
@@ -37,7 +39,9 @@ EDGE_OFF = 25.0         # ... and a reachable approach direction lies within thi
 EDGE_NEAR = 0.035        # ... and its upper edge is within this of the place, along the approach [m]
 EDGE_ROOM = 0.03         # ... and what is seen just past that edge lies at least this far behind the film (room for the other pad) [m]
 EDGE_BITE = 0.040        # how far the pad tips go past the edge [m]
-EDGE_SEEDS = 160         # places on the bag where a raised film is looked for
+EDGE_LOCAL = 0.10        # only points this near a place are looked at [m]
+EDGE_BUDGET = 2.0        # the search stops after this long, with what it has [s]
+EDGE_SEEDS = 100         # places on the bag where a raised film is looked for
 SIDE_MARGIN = 0.005     # free space wanted on each side of the item between the open pads [m]
 BASKET_WALL = 0.016     # as pick_target.BASKET_WALL
 WALL_NEED = 0.024       # hand points this far inside the wall's inner face: planner wall box +5 mm, sphere radius up to 15 mm, clearance 5 mm
@@ -211,13 +215,20 @@ def _edge_bites(pcs, rest, basket, c_all, long_):
 
     A chips bag is wider than the opening everywhere but where its film stands up (the bag leans on something, or a
     corner sticks up). There the fingers close across the film (along its normal) and the hand comes in along the film,
-    in one of the directions the arm reaches. -> rows as shape_grasps makes them ("edge": True)."""
+    in one of the directions the arm reaches. -> rows as shape_grasps makes them ("edge": True).
+    Only the points within EDGE_LOCAL of a place are looked at, in plain arithmetic on small arrays: this runs beside the
+    planner's other work and must stay well under a second."""
     rows = []
     rng = np.random.default_rng(1)
     g2 = GAP_REAL / 2
-    all_pts = pcs if rest is None else np.concatenate([pcs, rest])
+    dirs = [(tilt, az, frame(tilt, az, 0.0)[:, 2]) for tilt in TILTS for az in AZS]
+    t_end = time.time() + EDGE_BUDGET
     for q in pcs[rng.choice(len(pcs), min(EDGE_SEEDS, len(pcs)), replace=False)]:
-        near = pcs[np.linalg.norm(pcs - q, axis=1) < 0.022]
+        if time.time() > t_end:
+            break
+        d_own = pcs - q
+        own = pcs[(d_own * d_own).sum(1) < EDGE_LOCAL ** 2]
+        near = own[((own - q) ** 2).sum(1) < 0.022 ** 2]
         if len(near) < 12:
             continue
         m = near.mean(0)
@@ -225,52 +236,67 @@ def _edge_bites(pcs, rest, basket, c_all, long_):
         n = vt[2] * (np.sign(vt[2][2]) or 1.0)            # the film's normal, on the side that is seen
         if sv[2] > 0.45 * sv[1] or n[2] > np.cos(np.radians(EDGE_LEAN)):
             continue                                      # not a film, or lying flat: nothing to bite
-        for tilt in TILTS:
-            for az in AZS:
-                z = frame(tilt, az, 0.0)[:, 2]            # a direction the arm reaches
-                a = z - (z @ n) * n                       # ... laid into the film
-                if np.linalg.norm(a) < 0.5:
+        if rest is None:
+            other = np.zeros((0, 3))
+        else:
+            d_o = rest - q
+            other = rest[(d_o * d_o).sum(1) < EDGE_LOCAL ** 2]
+        r_own, r_oth = own - m, other - m
+        seen = set()
+        for tilt, az, z in dirs:
+            a = z - (z @ n) * n                           # a direction the arm reaches, laid into the film
+            la = float(np.sqrt((a * a).sum()))
+            if la < 0.5:
+                continue
+            a = a / la
+            if float((a * z).sum()) < np.cos(np.radians(EDGE_OFF)):
+                continue
+            key = tuple(np.round(a / 0.15).astype(int))   # several reachable directions give nearly the same one in the film
+            if key in seen:
+                continue
+            seen.add(key)
+            side = np.cross(n, a)
+            t_own, s_own, n_own = (r_own * -a).sum(1), (r_own * side).sum(1), (r_own * n).sum(1)   # towards the palm, across, off the film
+            strip = (np.abs(n_own) < 0.015) & (np.abs(s_own) < SLAB_Y)
+            if strip.sum() < 8:
+                continue
+            above = float(np.percentile(t_own[strip], 95))
+            if above > EDGE_NEAR:
+                continue                                  # too far down the face: the other pad would have to go through the bag
+            # just past the film's upper edge: what the camera sees there must lie well behind the film (room for the other
+            # pad), and it must not be the bag itself going on (a fold or a step in its face is not an edge)
+            def past(t, s_, n_):
+                return (t > above + 0.003) & (t < above + 0.03) & (np.abs(s_) < SLAB_Y) & (np.abs(n_) < 0.12)
+            p_own = past(t_own, s_own, n_own)
+            t_oth, s_oth, n_oth = (r_oth * -a).sum(1), (r_oth * side).sum(1), (r_oth * n).sum(1)
+            p_oth = past(t_oth, s_oth, n_oth)
+            n_past = int(p_own.sum() + p_oth.sum())
+            if n_past < 6 or p_own.sum() > 0.5 * n_past:
+                continue
+            room = float(np.median(np.concatenate([-n_own[p_own], -n_oth[p_oth]])))
+            if room < EDGE_ROOM:
+                continue
+            E = m - a * above                             # the film's upper edge
+            p = E - n * 0.008 + a * (EDGE_BITE - PAD_HALF)   # the pad tips EDGE_BITE past the edge
+            for x in (n, -n):
+                R = np.column_stack([x, np.cross(a, x), a])
+                blocked = 0
+                for C in (own - p, other - p):            # what is seen where each finger goes
+                    cx, cy, cz = (C * R[:, 0]).sum(1), (C * R[:, 1]).sum(1), (C * R[:, 2]).sum(1)
+                    blocked += int(((np.abs(cy) < SLAB_Y) & (np.abs(cx) > g2 - 0.004) & (np.abs(cx) < g2 + FINGER_T)
+                                    & (cz > -PAD_HALF) & (cz < PAD_HALF - 0.012)).sum())
+                if blocked > 6:
                     continue
-                a /= np.linalg.norm(a)
-                if a @ z < np.cos(np.radians(EDGE_OFF)):
+                wall = _wall_margin(_hand_points(p, R), basket)
+                if wall < WALL_NEED:
                     continue
-                r = pcs - m                               # how far the film goes on from here, back towards the palm
-                strip = (np.abs(r @ n) < 0.015) & (np.abs(r @ np.cross(n, a)) < SLAB_Y)
-                if strip.sum() < 8:
-                    continue
-                above = float(np.percentile(r[strip] @ -a, 95))
-                if above > EDGE_NEAR:
-                    continue                              # too far down the face: the other pad would have to go through the bag
-                E = m - a * above                         # the film's upper edge
-                # behind that edge there must be room for the other pad: what the camera sees just past the edge lies well behind the film
-                rb = all_pts - E
-                past = (rb @ -a > 0.003) & (rb @ -a < 0.03) & (np.abs(rb @ np.cross(n, a)) < SLAB_Y) & (np.abs(rb @ n) < 0.12)
-                if past.sum() < 6 or float(np.median(rb[past] @ -n)) < EDGE_ROOM:
-                    continue
-                p = E - n * 0.008 + a * (EDGE_BITE - PAD_HALF)   # the pad tips EDGE_BITE past the edge
-                for x in (n, -n):
-                    R = np.column_stack([x, np.cross(a, x), a])
-                    L = (pcs - p) @ R
-                    B = None if rest is None else (rest - p) @ R
-                    blocked = 0
-                    for sgn in (-1, 1):                   # what is seen where each finger goes
-                        for C in (L, B):
-                            if C is not None:
-                                blocked += int(((np.abs(C[:, 1]) < SLAB_Y) & (sgn * C[:, 0] > g2 - 0.004) & (sgn * C[:, 0] < g2 + FINGER_T)
-                                                & (C[:, 2] > -PAD_HALF) & (C[:, 2] < PAD_HALF - 0.012)).sum())
-                    if blocked > 6:
-                        continue
-                    wall = _wall_margin(_hand_points(p, R), basket)
-                    if wall < WALL_NEED:
-                        continue
-                    held = EDGE_BITE                                            # film between the pads along the approach [m]
-                    s_hold = float(np.clip(float(np.median(rb[past] @ -n)) / 0.08, 0, 1))   # the more room behind the edge, the surer
-                    s_lean = float(np.clip((np.degrees(np.arccos(np.clip(n[2], -1, 1))) - EDGE_LEAN) / 40.0, 0, 1))
-                    s_cen = float(np.exp(-(np.linalg.norm(p[:2] - c_all) / max(0.35 * long_, 0.03)) ** 2))
-                    # above every pinch (1.0 at most): a pinch across a bag's face holds only a bulge of it
-                    sc = 1.0 + 0.20 * s_hold + 0.10 * s_lean + 0.05 * s_cen + 0.15 * _arm_prior(tilt, az) + 0.05 * float(a @ z)
-                    rows.append({"score": float(sc), "tilt": tilt, "az": az, "roll": 0.0, "e": float(held), "w": 0.0, "tcp": p, "R": R,
-                                 "soft": True, "unknown": 1, "tier": 1, "edge": True})
+                s_hold = float(np.clip(room / 0.08, 0, 1))                  # the more room behind the edge, the surer
+                s_lean = float(np.clip((np.degrees(np.arccos(np.clip(n[2], -1, 1))) - EDGE_LEAN) / 40.0, 0, 1))
+                s_cen = float(np.exp(-(np.linalg.norm(p[:2] - c_all) / max(0.35 * long_, 0.03)) ** 2))
+                # above every pinch (1.0 at most): a pinch across a bag's face holds only a bulge of it
+                sc = 1.0 + 0.20 * s_hold + 0.10 * s_lean + 0.05 * s_cen + 0.15 * _arm_prior(tilt, az) + 0.05 * float((a * z).sum())
+                rows.append({"score": float(sc), "tilt": tilt, "az": az, "roll": 0.0, "e": float(EDGE_BITE), "w": 0.0, "tcp": p, "R": R,
+                             "soft": True, "unknown": 1, "tier": 1, "edge": True})
     return rows
 
 
