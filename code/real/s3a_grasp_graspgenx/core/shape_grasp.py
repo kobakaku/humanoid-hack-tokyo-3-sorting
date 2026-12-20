@@ -568,14 +568,14 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
                         sc *= weight * 0.9 ** m["unknown"]
                         if D["kind"] == "bag" and m["e"] < BAG_PINCH_DEEP:   # a shallow pinch holds only the skin of a bag
                             sc *= 0.15
-                        if D["kind"] == "bag" and tilt >= BAG_TILT_FLAT:     # coming in this flat held in 48 % of the simulated tries, at 25 deg in 69 %
-                            sc *= 0.85
+                        if D["kind"] == "bag" and tilt >= 45:                # the flatter the hand comes in, the worse it held: 75 % at 25 deg, 47 % at 55
+                            sc *= 0.7 if tilt >= BAG_TILT_FLAT else 0.85
                         if pose is not None:   # held in simulated piles: both faces between the pads 68 %, the film pinched in its own plane 48 %
                             if pose["tilt_deg"] >= EDGE_LEAN:      # a bag lying flat offers no such grip: leave its pinches as they are
                                 if abs(float(R[:, 0] @ pose["normal"])) < 0.7:
                                     sc *= 0.7                      # the closing direction lies in the face: only the film is pinched
                                 if abs(float(R[:, 2] @ pose["normal"])) >= 0.7:
-                                    sc *= 0.7                      # coming down onto the face, not in along it
+                                    sc *= 0.4                      # coming down onto the face, not in along it (held 38 %, in along it 76 %)
                             t_long = float((p - pose["center"]) @ pose["long"])
                             if abs(t_long) > pose["seen_mm"][0] / 2000.0 - BAG_END:
                                 sc *= 0.7                          # at the very end of what is seen of the bag: it pulls out in the lift
