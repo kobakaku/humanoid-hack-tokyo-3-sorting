@@ -37,20 +37,8 @@ button:hover,summary:hover { color:var(--jade); background:var(--mint) }
 button:disabled { opacity:.6; cursor:default }
 .primary { background:var(--jade); border-color:transparent; color:white; padding-inline:24px }
 .primary:hover { background:var(--indigo); color:white }
-.stats,main,.pair,.filters,.gallery { display:grid; gap:18px }
-.stats { grid-template-columns:repeat(4,1fr); gap:0; margin-bottom:20px; border-radius:8px; overflow:hidden }
+main,.pair,.filters,.gallery { display:grid; gap:18px }
 .card { background:var(--paper); border:1px solid var(--line); border-radius:8px; padding:20px 22px; min-width:0; overflow-wrap:anywhere }
-.stat { position:relative; isolation:isolate; padding:15px 22px; color:var(--paper); font-size:13px; font-weight:600; letter-spacing:.025em }
-.stat strong { display:block; margin-top:4px; font:normal 36px/1.1 var(--display) }
-.stat::after { content:''; position:absolute; z-index:-1; inset:0 0 0 30%; opacity:.38; mask-image:linear-gradient(to right,transparent,black); background-position:right center }
-.stat:first-child { background:var(--indigo) }
-.stat:first-child::after { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='28'%3E%3Cpath d='M0 0a28 28 0 0 1 56 0M6 0a22 22 0 0 1 44 0M12 0a16 16 0 0 1 32 0M18 0a10 10 0 0 1 20 0' fill='none' stroke='%23e0eae1' transform='translate(0 28)'/%3E%3C/svg%3E") }
-.stat:nth-child(2) { background:var(--jade) }
-.stat:nth-child(2)::after { background-image:radial-gradient(circle at center,transparent 68%,#d2e6d7 69% 71%,transparent 72%),radial-gradient(circle at center,transparent 68%,#d2e6d7 69% 71%,transparent 72%); background-size:44px 44px; background-position:0 0,22px 22px }
-.stat:nth-child(3) { background:var(--ochre); color:#392f20 }
-.stat:nth-child(3)::after { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='42'%3E%3Cpath d='M0 0h48L24 42zM0 0l24 14L48 0M24 14v28M0 0v28l24 14 24-14V0M0 28l12-7m24 0 12 7' fill='none' stroke='%23805520'/%3E%3C/svg%3E") }
-.stat:last-child { background:var(--shu) }
-.stat:last-child::after { background-image:repeating-linear-gradient(120deg,transparent 0 7px,#ffddaf 7px 8px,transparent 8px 12px,#ffddaf 12px 13px,transparent 13px 20px) }
 main { grid-template-columns:clamp(300px,27vw,380px) minmax(0,1fr); align-items:start }
 aside.card { position:sticky; top:12px; padding:14px }
 .filters,.pair { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
@@ -91,13 +79,11 @@ canvas { display:block; width:100%; height:180px }
 .error { color:#aa2837 }
 [hidden],#status:empty { display:none!important }
 @media(max-width:800px) {
-  .stats { grid-template-columns:1fr 1fr; margin-bottom:14px }
   main { display:block }
   aside.card { position:static; margin-bottom:16px }
   nav { max-height:235px }
-  .card,.stat { padding:12px }
+  .card { padding:12px }
   .wrap { padding-block:14px }
-  .stat strong { font-size:26px }
 }
 @media(max-width:500px) { .pair { grid-template-columns:1fr } #sync { display:none } .brand { font-size:25px } }
 #diagnosis ul { padding-left:19px; margin:14px 0 18px; font-size:14px }
@@ -130,12 +116,6 @@ canvas { display:block; width:100%; height:180px }
   <div class="row"><small id="sync" role="status"></small><button id="refresh"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M14 2v5h-5M14 7a6 6 0 1 0-.5 4"/></svg>Refresh</button></div>
 </div></header>
 <div class="wrap">
-  <section class="stats" aria-label="All runs">
-    <div class="stat"><span id="scope">All runs</span><strong id="total">—</strong></div>
-    <div class="stat">Reviewed<strong id="reviewed">—</strong></div>
-    <div class="stat">Unreviewed<strong id="pending">—</strong></div>
-    <div class="stat" title="Successes divided by all manually reviewed runs, including partials">Manual success rate<strong id="rate">—</strong></div>
-  </section>
   <main>
     <aside class="card">
       <div class="row between"><h2>Runs</h2><small id="count"></small></div>
@@ -191,14 +171,8 @@ async function request(url, options={}) {
 }
 function renderList() {
   const query=$('search').value.trim().toLowerCase(), mode=$('mode').value.toLowerCase(), label=$('filter').value;
-  const scope=runs.filter(r=>(!mode || r.mode===mode) &&
+  const visible=runs.filter(r=>(!mode || r.mode===mode) && (!label || r.label.verdict===label) &&
     [r.id,r.task,r.robot,r.outcome,r.label.category,r.label.notes].join(' ').toLowerCase().includes(query));
-  const reviewed=scope.filter(r=>r.label.verdict!=='unreviewed').length;
-  const successes=scope.filter(r=>r.label.verdict==='success').length;
-  $('scope').textContent=(mode || query) ? 'Matching runs' : 'All runs';
-  $('total').textContent=scope.length; $('reviewed').textContent=reviewed; $('pending').textContent=scope.length-reviewed;
-  $('rate').textContent=reviewed ? (100*successes/reviewed).toFixed(1)+'%' : '—';
-  const visible=scope.filter(r=>!label || r.label.verdict===label);
   $('count').textContent=`${visible.length} of ${runs.length}`;
   const focused=document.activeElement.dataset.run;
   const buttons=visible.map(r=>{
