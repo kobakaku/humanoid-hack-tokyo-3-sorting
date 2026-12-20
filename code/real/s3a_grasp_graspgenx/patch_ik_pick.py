@@ -2,10 +2,11 @@
 checked out from the branch). Each change is an exact text replacement; a change whose old text is not there exactly
 once is left out and said so. The file is copied to <name>.bak-<time> before anything is written.
 
-  python patch_ik_pick.py <path to ik_pick.py> [--hang] [--look] [--hint] [--budget] [--dry]
+  python patch_ik_pick.py <path to ik_pick.py> [--hang] [--look] [--look-basket] [--hint] [--budget] [--dry]
 
 --hang  carry and place as high as the held item reaches below the fingertips (pick_target.hang_below / clearances)
 --look  name SAM3 masks by the head-camera product classifier (pick_target.name_by_look): a part-hidden caramel box is found
+--look-basket  an ik_pick.py that already names the masks: also give the naming the basket (the wall strips are then no targets)
 --hint  tell shape_grasps which product it is, also for the can and the caramel box (their known shapes are then fitted)
 --budget  core/ikpick.py next to it: stop trying the grasps of one item after PICK_BUDGET seconds and go on to the next item
 --dry   say what would change, write nothing
@@ -46,6 +47,9 @@ LOOK = [
         res["look_renamed"] = PT.name_by_look(rgb, obs, found, segment.points, basket)
         res["time"]["sam3_s"] = round(time.time() - t, 2)'''),
 ]
+LOOK_BASKET = [
+    ('PT.name_by_look(rgb, obs, found, segment.points)', 'PT.name_by_look(rgb, obs, found, segment.points, basket)'),
+]
 HINT = [
     ('hint={"chips": "bag"}.get(key)', 'hint={"chips": "bag", "pringles": "cylinder", "caramel": "box"}.get(key)'),
 ]
@@ -84,11 +88,11 @@ def patch(path, flag, changes, dry):
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    if len(args) != 1 or not ({"--hang", "--look", "--hint", "--budget"} & set(sys.argv)):
+    if len(args) != 1 or not ({"--hang", "--look", "--look-basket", "--hint", "--budget"} & set(sys.argv)):
         sys.exit(__doc__)
     path, dry = args[0], "--dry" in sys.argv
     core = os.path.join(os.path.dirname(os.path.abspath(path)), "core", "ikpick.py")
-    for flag, target, changes in (("--hang", path, HANG), ("--look", path, LOOK), ("--hint", path, HINT), ("--budget", core, BUDGET)):
+    for flag, target, changes in (("--hang", path, HANG), ("--look", path, LOOK), ("--look-basket", path, LOOK_BASKET), ("--hint", path, HINT), ("--budget", core, BUDGET)):
         if flag in sys.argv:
             print(patch(target, flag, changes, dry))
 
