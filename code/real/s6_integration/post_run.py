@@ -94,7 +94,7 @@ class Analyst:
         folder = self.root.parent / 'media' / run['id']
         cutoff = debug['cutoff']
         recording = self.data / 'tasks' / run['id'].removeprefix('g1-') / 'rec.jsonl'
-        key = [self.model, video.stat().st_mtime_ns, recording.stat().st_mtime_ns, len(run['samples']), cutoff]
+        key = ['independent-frames', self.model, video.stat().st_mtime_ns, recording.stat().st_mtime_ns, len(run['samples']), cutoff]
         try:
             saved = json.loads(path.read_text())
             if saved['key'] != key:
@@ -157,7 +157,7 @@ class Analyst:
             frames = visual.get('frames', [])
             if self.model and visual.get('motion') and len(frames) == 4 and self.idle():
                 try:
-                    visual['observation'] = basket_view(self.model, folder, frames)
+                    visual['observation'] = basket_view(self.model, folder, visual, self.idle)
                 except Exception:
                     logging.exception('Vision review unavailable; keeping the measured evidence')
             result = dict(key=key, visual=visual)

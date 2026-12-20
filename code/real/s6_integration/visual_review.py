@@ -128,23 +128,25 @@ def scan(video, samples, cutoff, destination, idle):
         cap.release()
 
 
-def basket_view(model, directory, frames):
-    """Only classify visible changes. Do not ask the model to infer causes or ordering."""
-    import cv2
-    import numpy as np
-    images = [cv2.imread(str(directory / f['name'])) for f in frames]
-    grid = np.vstack([np.hstack(images[:2]), np.hstack(images[2:])])
-    encoded = base64.b64encode(cv2.imencode('.jpg', grid)[1]).decode('ascii')
-    labels = {'displaced': 'The basket appears to move off its support.',
-              'present': 'The basket remains visible on its support.', 'unclear': ''}
-    prompt = ('Four head-camera views, in reading order. Compare the top left and bottom right. '
-              'Is the large plastic shopping basket with groceries still on the chair or stand? '
-              'Choose displaced if it was on the support and the support is now exposed with the basket mostly off it. '
-              'Choose present if still on the support. If the camera turned, view is blocked, or unsure, choose unclear.')
+def center_view(model, image):
+    """Classify each image independently. Use recording timestamps, not model-inferred order."""
+    encoded = base64.b64encode(image.read_bytes()).decode('ascii')
+    prompt = ('What occupies the center of the photo? Choose groceries for a large white plastic basket full of colorful snack bags, '
+              'cartons for a blue chair with exposed brown cardboard boxes in the middle, otherwise unclear. Ignore the extreme edges.')
     body = {'model': model, 'stream': False, 'options': {'temperature': 0, 'num_predict': 32},
             'messages': [{'role': 'user', 'content': prompt, 'images': [encoded]}],
-            'format': {'type': 'object', 'properties': {'basket': {'type': 'string', 'enum': list(labels)}}, 'required': ['basket']}}
+            'format': {'type': 'object', 'properties': {'center': {'type': 'string', 'enum': ['groceries', 'cartons', 'unclear']}}, 'required': ['center']}}
     req = Request('http://127.0.0.1:11434/api/chat', data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
     with urlopen(req, timeout=20) as response:
-        choice = json.loads(json.load(response)['message']['content'])['basket']
-    return labels[choice]
+        return json.loads(json.load(response)['message']['content'])['center']
+
+
+def basket_view(model, directory, visual, idle):
+    first, last = visual['frames'][0], visual['frames'][-1]
+    if not first['time'] < visual['at'] < last['time'] or (visual['peak'] or 0) < 10:
+        return ''
+    if center_view(model, directory / first['name']) != 'groceries' or not idle():
+        return ''
+    if center_view(model, directory / last['name']) == 'cartons':
+        return 'Possible basket displacement: the basket was centered before the movement. The chair and boxes are exposed afterward.'
+    return ''
