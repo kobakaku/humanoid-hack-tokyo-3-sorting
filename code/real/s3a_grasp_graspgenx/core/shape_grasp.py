@@ -623,6 +623,10 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
             break
     n_pinch = len(out)
     soft = D["kind"] == "bag" or n_pinch == 0
+    # A grip on a fitted can or box has the open fingers on both sides of the item, down to its middle: the planner's box
+    # around the item would block the pre-grasp of every such grip (on the robot: 47 of 48 "pre: no IK"), so the item is
+    # no obstacle for the hand then, as for a bag.
+    soft = soft or any(r.get("fit") for r in out)
     # press the open gripper into the top and close (ikpick.direct_grasps), reachable directions first. Only when nothing
     # else was found on the item: pressed into a bag's face the pads held it in 9 % of the simulated tries, and another
     # item is the better next try.
