@@ -44,6 +44,9 @@ FIT_PUSH = 0.04         # ... and at most this far, ranked after the grips with 
 FIT_MIN_POINTS = 1500   # with fewer points seen on it a can or a box is fitted wrong too often (simulated piles: 20 of 26 cans)
 FIT_END = 0.012         # a grip on a can stays this far inside the stretch of it that is seen, along its axis [m]
 FIT_BOX_LONG = 0.055    # the long side of a caramel box must be seen over at least this length for its fit to be used [m]
+FIT_CAN_TILT = 45       # fitted grips on a can that come in this far from straight down, or further, come after the steeper ones [deg]
+BAG_TILT_FLAT = 55      # pinches on a bag that come in this far from straight down, or further, come a little later [deg]
+BAG_END = 0.025         # a pinch this near the end of what is seen of a bag, along its long side, comes later [m]
 FIT_SINK = 0.02         # a fingertip may have to push this far into a neighbour beside a fitted can or box [m]
 FIT_SIDE = 0.004        # free space wanted on each side of a fitted can or box between the open pads [m]
 PINCH_MIN_SOFT = 0.018  # least depth of a pinch on a bag or a small box [m]
@@ -309,7 +312,7 @@ def _fitted_rows(kind, R, c, pcs, rest, basket, c_all):
     else:
         closings = [R[:, 1], R[:, 2]]
         slides = [(R[:, 0], t) for t in (0.0, -0.025, 0.025)]
-        width, lifts = None, (0.0, 0.008, 0.016)                                # a box lying flat is 22 mm high: the pads may hold its upper part
+        width, lifts = None, (0.0, 0.008)                                       # a box lying flat is 22 mm high: the pads may stop a little higher (at 16 mm it slipped out in the lift)
     dirs = [(tilt, az, frame(tilt, az, 0.0)[:, 2]) for tilt in TILTS for az in AZS]
     for close in closings:
         w_ = width if width is not None else float(CARAMEL[1] if abs(close @ R[:, 1]) > 0.9 else CARAMEL[2])
@@ -350,7 +353,9 @@ def _fitted_rows(kind, R, c, pcs, rest, basket, c_all):
                     if _wall_margin(_hand_points(p, Rg), basket) < WALL_NEED:
                         continue
                     free = short <= FIT_SINK
-                    sc = (1.5 if free else 1.2) - 3.0 * short - 2.0 * (abs(sl - slides[0][1]) + lift) + 0.15 * _arm_prior(tilt, az) + 0.05 * (1.0 - abs(close[2])) + 0.05 * float((a * z).sum())
+                    sc = (1.5 if free else 1.2) - 3.0 * short - 2.0 * (abs(sl - slides[0][1]) + (lift if kind == "box" else 0.0))
+                    if kind == "cylinder" and tilt >= FIT_CAN_TILT:             # held in simulated piles: 30 of 47 at 25-35 deg, 4 of 19 at 45 and more
+                        sc -= 0.25 + 0.15 * _arm_prior(tilt, az) + 0.05 * (1.0 - abs(close[2])) + 0.05 * float((a * z).sum())
                     rows.append({"score": float(sc), "tilt": tilt, "az": az, "roll": 0.0, "e": float(PAD_HALF - lift), "w": float(w_), "tcp": p, "R": Rg,
                                  "soft": False, "unknown": 0, "tier": 1 if free else 2, "fit": True})
     return rows
@@ -518,6 +523,7 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
     if rest is not None and len(rest) > 4000:
         rest = rest[rng.choice(len(rest), 4000, replace=False)]
     anchors = [(s0, _face(s0, pcs)) for s0 in _anchors(pc, D)]
+    pose = bag_pose(pcs, rest) if D["kind"] == "bag" else None   # how the bag lies: its pinches are ranked by it
 
     def scan(sink_, e_min, weight):
         rows = []
@@ -561,7 +567,20 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
                         sc = 0.40 * s_dep + 0.15 * s_w + 0.10 * s_cen + 0.10 * s_wall + 0.10 * s_flat + 0.15 * _arm_prior(tilt, az)
                         sc *= weight * 0.9 ** m["unknown"]
                         if D["kind"] == "bag" and m["e"] < BAG_PINCH_DEEP:   # a shallow pinch holds only the skin of a bag
-                            sc *= 0.3
+                            sc *= 0.15
+                        if D["kind"] == "bag" and tilt >= BAG_TILT_FLAT:     # coming in this flat held in 48 % of the simulated tries, at 25 deg in 69 %
+                            sc *= 0.85
+                        if pose is not None:   # held in simulated piles: both faces between the pads 68 %, the film pinched in its own plane 48 %
+                            if pose["tilt_deg"] >= EDGE_LEAN:      # a bag lying flat offers no such grip: leave its pinches as they are
+                                if abs(float(R[:, 0] @ pose["normal"])) < 0.7:
+                                    sc *= 0.7                      # the closing direction lies in the face: only the film is pinched
+                                if abs(float(R[:, 2] @ pose["normal"])) >= 0.7:
+                                    sc *= 0.7                      # coming down onto the face, not in along it
+                            t_long = float((p - pose["center"]) @ pose["long"])
+                            if abs(t_long) > pose["seen_mm"][0] / 2000.0 - BAG_END:
+                                sc *= 0.7                          # at the very end of what is seen of the bag: it pulls out in the lift
+                            if roll == 0.0:
+                                sc *= 0.85
                         rows.append({"score": float(sc), "tilt": tilt, "az": az, "roll": roll, "e": m["e"], "w": m["w"], "tcp": p, "R": R,
                                      "soft": False, "unknown": m["unknown"], "tier": 1 if weight == 1.0 else 2})
         return rows
@@ -569,7 +588,7 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
     n_tier1 = len(rows)
     if n_tier1 < 24 and rest is not None:   # crowded: also the pinches that need the neighbours pushed 3 cm aside, ranked after the clean ones
         rows += scan(0.03, 0.010, 0.7)
-    n_edge, n_give, pose, fit = 0, len(rows) - n_tier1, None, None
+    n_edge, n_give, fit = 0, len(rows) - n_tier1, None
     if hint in ("cylinder", "box") and len(pc) >= FIT_MIN_POINTS:   # the product is known: fit its shape and grip it square, in its middle
         fit = fit_known(pcs, hint)
         if fit is not None and hint == "box":   # a box whose long side is not seen over most of its length is fitted the wrong way round too often
@@ -579,7 +598,6 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
         if fit is not None:
             rows += _fitted_rows(hint, fit[0], fit[1], pcs, rest, basket, c_all)
     if D["kind"] == "bag":   # a bag is wider than the opening: bite a raised edge of its film before pressing into its face
-        pose = bag_pose(pcs, rest)
         edge = _edge_bites(pcs, rest, basket, c_all, D["long"], pose)
         n_edge = len(edge)
         rows += edge
@@ -602,7 +620,7 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
     # press the open gripper into the top and close (ikpick.direct_grasps), reachable directions first. Only when nothing
     # else was found on the item: pressed into a bag's face the pads held it in 9 % of the simulated tries, and another
     # item is the better next try.
-    if soft and n_pinch == 0 and len(out) < n_max:
+    if soft and n_pinch == 0 and D["kind"] != "bag" and len(out) < n_max:   # never on a bag: 0 of 38 held, 7 of 82 before
         c = np.array([*D["top_center"], D["top_z"] - push])
         press = [(tilt, az, roll) for tilt in (35, 45, 55, 25) for az in (-15, 0, -30, -45, 15) for roll in (0.0, 45.0, 90.0, -45.0)]
         press.sort(key=lambda t: -_arm_prior(t[0], t[1]))

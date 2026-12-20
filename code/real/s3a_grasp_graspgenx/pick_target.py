@@ -89,13 +89,15 @@ def name_by_look(rgb, obs, found, points, basket=None):
 # pelvis; the score falls per metre nearer, further, to the right and to the left of that.
 REACH_BEST = (0.45, 0.03)                  # x, y [m]
 REACH_FALL = (23.3, 40.1, 15.7, 17.8)      # nearer, further, right, left [1/m]
+REACH_FEW, REACH_SMALL = 1500, 4.0         # an item with fewer points than this comes after the well-seen ones (as if 10 to 25 cm further off)
 
 
 def reach_score(pc):
     """Higher = the left arm is more likely to reach the item with points `pc` [N, 3] (pelvis frame)."""
     x, y = np.median(pc[:, :2], 0)
     dx, dy = x - REACH_BEST[0], y - REACH_BEST[1]
-    return float(-REACH_FALL[0] * max(-dx, 0) - REACH_FALL[1] * max(dx, 0) - REACH_FALL[2] * max(-dy, 0) - REACH_FALL[3] * max(dy, 0))
+    small = REACH_SMALL if len(pc) < REACH_FEW else 0.0     # a sliver of an item (seen through the basket's lattice, or half hidden) is a poor first try
+    return float(-REACH_FALL[0] * max(-dx, 0) - REACH_FALL[1] * max(dx, 0) - REACH_FALL[2] * max(-dy, 0) - REACH_FALL[3] * max(dy, 0) - small)
 
 
 # How far the held item reaches below the fingertips while it is carried: the carry and the place are made that much higher
