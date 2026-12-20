@@ -5,13 +5,15 @@ step forward/back) in rounds until the gripper is over the target box opening, o
   python code/real/s5_place/detect_move_drop.py --box 4 --go    # sends (gantry, a person at the e-stop, FSM 501)
 
 --go sequence (Enter at each prompt goes on; "q" + Enter or Ctrl-C stops):
-  1. weight 0 -> 1 holding the measured arms; arms down -> init along --pre-path (skipped if already at init)
+  1. weight 0 -> 1 holding the measured arms; from any pose a slow joint line (--approach-speed) to the first point of
+     --pre-path (arms down), the path to init, then the left arm to --init-pose (the page's init, as exec_pick
+     --hold-pose). Already at init: only the last short move
   2. load: gripper opens to --open-to; Enter closes it on the item (--no-load: keep the gripper as it is)
   3. each round: markers in --frames head frames -> target opening (pelvis frame); pads centre from the measured
      joints; walk GAIN of the error, sideways and forward at once (as approach_basket.py), settle, look again.
      Ends within --tol, or after --rounds. Enter before the first walk (--confirm-each: before every walk)
   4. gripper opens if the pads are within --drop-tol of the opening (else Enter drops anyway), wait
-  5. walk back what was walked (--no-return: stay), then init -> arms down along --pre-path, weight 1 -> 0
+  5. walk back what was walked (--no-return: stay), then init -> arms down along --pre-path backwards, weight 1 -> 0
 Needs the walking service in FSM 501 (real/walk.py), as check_walk.py and approach_basket.py.
 Ctrl-C: walking stops, weight 1 -> 0 where the arm is.
 """
@@ -36,6 +38,7 @@ SAVED = HERE.parent / "s0b_teleop" / "poses" / "saved"
 LEFT = slice(0, 7)
 HAND_CLOSED, HAND_MAX = 0.0, 5.4
 PERIOD = 0.02
+END_TOL = 0.35                    # --init-pose may be this far from the end of --pre-path, as exec_pick --end-tol [rad]
 GAIN = 0.7                        # walk this share of the error each round
 STEP_MAX = 0.15                   # at most this far per round, near [m]
 STEP_FAR, FAR_ERR = 0.30, 0.25    # while the error is over FAR_ERR, at most STEP_FAR per round [m]
@@ -74,6 +77,97 @@ def walk_xy(loco, dx, dy, speed, tick):
     return T
 
 
+CARD_SAT, CARD_VAL, CARD_MIN_AREA = 50, 170, 1500   # white number cards: HSV saturation below, value above, px area
+BOX_H = 0.162                                       # box height: rim above the table [m]
+
+
+def _digit_shape(b):
+    ys, xs = np.nonzero(b)
+    if len(xs) == 0:
+        return None
+    import cv2
+    return cv2.resize(b[ys.min():ys.max() + 1, xs.min():xs.max() + 1].astype(np.float32), (24, 36), interpolation=cv2.INTER_AREA)
+
+
+def _templates():
+    import cv2
+    t = {}
+    for f in (cv2.FONT_HERSHEY_SIMPLEX, cv2.FONT_HERSHEY_DUPLEX):
+        for th in (10, 14, 18):
+            for n in range(1, BV.BOX_COUNT + 1):
+                img = np.zeros((200, 160), np.uint8)
+                cv2.putText(img, str(n), (20, 170), f, 6, 255, th)
+                t.setdefault(n, []).append(_digit_shape(img > 0))
+    return t
+
+
+def _digit_scores(gray):
+    """Template scores {n: corr} for the largest dark blob on a card crop, or None."""
+    import cv2
+    _, b = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    h, w = b.shape
+    b[:int(.08 * h)] = 0; b[h - int(.08 * h):] = 0; b[:, :int(.08 * w)] = 0; b[:, w - int(.08 * w):] = 0
+    n, lab, st, _ = cv2.connectedComponentsWithStats(b)
+    if n < 2:
+        return None
+    g = _digit_shape(lab == 1 + np.argmax(st[1:, cv2.CC_STAT_AREA]))
+    T = _digit_scores.T = getattr(_digit_scores, "T", None) or _templates()
+    return {d: max(float(np.corrcoef(g.ravel(), t.ravel())[0, 1]) for t in ts) for d, ts in T.items()}
+
+
+def number_cards(rgb, depth, K, q, inward, rim_dz):
+    """Boxes from their white number cards: {n: {"xyz": opening, "front": card centre, ...}} in the pelvis frame.
+    Numbers: the consecutive run (left to right, by 3D spacing) that best fits the digit templates."""
+    import cv2
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    m = ((hsv[..., 1] < CARD_SAT) & (hsv[..., 2] > CARD_VAL)).astype(np.uint8) * 255
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    Tc = BV.cam_pose(q)
+    K = np.asarray(K, float)
+
+    def up(u, v, z):
+        return (Tc @ np.array([(u - K[0, 2]) * z / K[0, 0], (v - K[1, 2]) * z / K[1, 1], z, 1.0]))[:3]
+    cards = []
+    for c in cs:
+        if cv2.contourArea(c) < CARD_MIN_AREA:
+            continue
+        x, y, w, h = cv2.boundingRect(c)
+        if not 0.8 < w / h < 2.5:
+            continue
+        dz = depth[y:y + h, x:x + w]
+        dz = dz[(dz > 0.1) & (dz < 3.0)]
+        sc = _digit_scores(gray[y:y + h, x:x + w])
+        if len(dz) < 50 or sc is None:
+            continue
+        z = float(np.median(dz))
+        cards.append({"c": up(x + w / 2, y + h / 2, z), "bottom": up(x + w / 2, y + h, z), "sc": sc, "px": [x, y, w, h]})
+    if not cards:
+        return {}
+    cards.sort(key=lambda k: -k["c"][1])   # robot's left to right
+    ys = np.array([k["c"][1] for k in cards])
+    pitch = float(np.median(-np.diff(ys))) if len(cards) > 1 else 0.17
+    pitch = pitch if 0.12 < pitch < 0.30 else 0.17
+    idx = np.round((ys[0] - ys) / pitch).astype(int)
+    best, n0 = -1e9, None
+    for s0 in range(1, BV.BOX_COUNT + 1):
+        if s0 + idx[-1] > BV.BOX_COUNT:
+            break
+        tot = sum(k["sc"][s0 + i] for k, i in zip(cards, idx))
+        if tot > best:
+            best, n0 = tot, s0
+    out = {}
+    for k, i in zip(cards, idx):
+        n = n0 + int(i)
+        top = k["sc"][n]
+        xyz = k["c"] + np.array([inward, 0.0, 0.0])
+        xyz[2] = k["bottom"][2] + BOX_H + rim_dz
+        out[n] = {"xyz": [round(float(v), 4) for v in xyz], "front": [round(float(v), 4) for v in k["c"]], "ok": True,
+                  "err": 0.0, "ambiguity": 0.0, "digit_score": round(top, 2), "px": k["px"]}
+    return out
+
+
 def plan_step(err, walked, max_fwd, max_side, gain=GAIN):
     """err: opening minus pads centre (x fwd, y left) [m]; walked: commanded so far. -> (dx, dy, what limited it)."""
     dx, dy = gain * err[0], gain * err[1]
@@ -99,8 +193,11 @@ def main():
     ap.add_argument("--box", type=int, required=True, help="target box 1..6")
     ap.add_argument("--go", action="store_true", help="send to the robot (else dry run)")
     ap.add_argument("--pre-path", default=str(SAVED / "path_init.json"), help="arms down -> init path")
+    ap.add_argument("--init-pose", default=str(SAVED / "init.json"), help="pose json: the left arm goes here after --pre-path")
     ap.add_argument("--path-speed", type=float, default=0.6, help="along --pre-path, largest joint [rad/s]")
-    ap.add_argument("--start-tol", type=float, default=0.15, help="arm must be this close to either end of --pre-path [rad]")
+    ap.add_argument("--start-tol", type=float, default=0.15, help="this close to init: no path [rad]")
+    ap.add_argument("--approach-speed", type=float, default=0.25, help="joint line to arms down, largest joint [rad/s]")
+    ap.add_argument("--approach-max", type=float, default=1.2, help="refuse if any joint is farther than this from arms down [rad]")
     ap.add_argument("--open-to", type=float, default=4.6, help="gripper angle for loading the item [rad]")
     ap.add_argument("--no-load", action="store_true", help="skip the load step")
     ap.add_argument("--frames", type=int, default=3, help="head frames to read markers from")
@@ -112,9 +209,14 @@ def main():
     ap.add_argument("--settle", type=float, default=1.0, help="hold still after each walk [s]")
     ap.add_argument("--drop-clear", type=float, default=0.12, help="pads centre must be this far above the rim [m]")
     ap.add_argument("--max-side", type=float, default=0.45, help="sideways in all [m]")
-    ap.add_argument("--max-fwd", type=float, default=0.15, help="forward or back in all [m]")
-    ap.add_argument("--box-offset", default="0,0,-0.08", help="opening from the marker centre, marker frame x,y,z [m]")
-    ap.add_argument("--rim-dz", type=float, default=-0.0415, help="rim height from the offset point, pelvis z [m]")
+    ap.add_argument("--max-fwd", type=float, default=0.25, help="forward or back in all [m]")
+    ap.add_argument("--marker-ahead", type=float, default=0.15, help="opening this far ahead of the marker, pelvis x [m]")
+    ap.add_argument("--rim-dz", type=float, default=0.16, help="rim height above the marker centre, pelvis z [m]")
+    ap.add_argument("--cards", choices=["auto", "on", "off"], default="auto",
+                    help="number cards instead of markers: auto = when no marker is read")
+    ap.add_argument("--card-inward", type=float, default=0.08, help="opening this far behind the card, pelvis x [m]")
+    ap.add_argument("--card-rim-dz", type=float, default=0.0, help="rim = card bottom + box height + this [m]")
+    ap.add_argument("--min-front", type=float, default=0.35, help="no forward step that brings a card nearer than this [m]")
     ap.add_argument("--no-return", action="store_true", help="do not walk back after the drop")
     ap.add_argument("--out", default=str(HERE / "out" / "drop_test"), help="frames and pictures go here")
     ap.add_argument("--iface", default="enP2p1s0")
@@ -148,8 +250,7 @@ def main():
         sys.exit("no rt/lowstate")
     time.sleep(0.3)
     cam = Camera()
-    off = [float(v) for v in a.box_offset.split(",")]
-    offsets = {k: {"offset": off, "rim_dz": a.rim_dz} for k in range(1, BV.BOX_COUNT + 1)}
+    offsets = {k: {"offset": [0.0, 0.0, 0.0], "rim_dz": a.rim_dz} for k in range(1, BV.BOX_COUNT + 1)}
     from real.s2b_find_boxes.marker_pose import MarkerPoser, draw
     poser = MarkerPoser()
 
@@ -161,6 +262,8 @@ def main():
         T = hv.gripper_base(q_left=q[15:22], qw=q[12:15])
         return T[:3, 3] + hv.TCP_X * T[:3, 0]
 
+    near = {"front": None}   # nearest card face x of the last look, for --min-front
+
     def look(tag, tick=None):
         """Markers in a.frames head frames -> (best box entries, target opening or None, why)."""
         import cv2
@@ -169,21 +272,34 @@ def main():
         while n < a.frames and time.monotonic() < t_end:
             rgb, depth, K, _ = cam.read()
             q = q29()
-            poses = poser.detect(rgb, K, depth)
-            for k, b in BV.boxes_from(poses, q, offsets).items():
+            poses = [] if a.cards == "on" else poser.detect(rgb, K, depth)
+            found = BV.boxes_from(poses, q, offsets)
+            for b in found.values():   # marker on the front flap; the opening is ahead of it
+                b["xyz"][0] = round(b["xyz"][0] + a.marker_ahead, 4)
+            if not found and a.cards != "off":
+                found = number_cards(rgb, depth, K, q, a.card_inward, a.card_rim_dz)
+                if found:
+                    near["front"] = min(b["front"][0] for b in found.values())
+            for k, b in found.items():
                 old = best.get(k)
                 if old is None or (b["ok"], -b["err"]) > (old["ok"], -old["err"]):
                     best[k] = b
             n += 1
             if n == a.frames:
                 img = draw(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), poses, np.asarray(K, np.float64))
+                for k, b in found.items():
+                    if "px" in b:
+                        x, y, w, h = b["px"]
+                        cv2.rectangle(img, (x, y), (x + w, y + h), (0, 255, 0), 2)
+                        cv2.putText(img, f"box {k} ({b['digit_score']})", (x, max(15, y - 5)), 0, 0.6, (0, 255, 0), 2)
                 cv2.imwrite(str(out / f"{tag}.jpg"), img)
                 np.savez_compressed(out / f"{tag}.npz", rgb=rgb, depth=depth, K=K, q=q)
             if tick:
                 tick()
         for k in sorted(best):
             b = best[k]
-            say(f"  box {k}: opening {b['xyz']}, err {b['err']} px, ambiguity {b['ambiguity']}" + ("" if b["ok"] else "  NOT TRUSTED"))
+            say(f"  box {k}: opening {b['xyz']}" + (f" (marker {b['marker']})" if "marker" in b else "") + (f" (card, front {b['front']}, digit {b['digit_score']})" if "front" in b else
+                f", err {b['err']} px, ambiguity {b['ambiguity']}") + ("" if b["ok"] else "  NOT TRUSTED"))
         if a.box in best and best[a.box]["ok"]:
             return best, np.array(best[a.box]["xyz"]), f"box {a.box} seen"
         xyz, why = BV.predict(best, a.box)
@@ -211,6 +327,9 @@ def main():
                 say(f"within {a.tol} m: would not walk, would open")
             else:
                 dx, dy, lim = plan_step(err, np.zeros(2), a.max_fwd, a.max_side)
+                if near["front"] is not None and dx > 0 and near["front"] - dx < a.min_front:
+                    dx = max(0.0, near["front"] - a.min_front)
+                    lim = (lim + "; " if lim else "") + f"forward cut to keep the cards {a.min_front} m ahead"
                 say(f"first step would be: {dx:+.3f} m forward, {dy:+.3f} m left at {a.speed:g} m/s"
                     f"{'; ' + lim if lim else ''}")
         say(f"pictures: {out}")
@@ -221,13 +340,20 @@ def main():
     pre = np.array(d["path"], float)[:, 15:29]
     if d.get("arms", "left") == "left":
         pre[:, 7:] = np.nan
+    hp = json.load(open(a.init_pose))
+    init_left = np.array(hp["left_arm_q_15_21"] if "left_arm_q_15_21" in hp else hp["q"][15:22], float)
+    path_end = np.where(np.isnan(pre[-1]), 0.0, pre[-1])
+    gap = float(np.abs(path_end[LEFT] - init_left).max())
+    if gap > END_TOL:
+        sys.exit(f"--init-pose is {gap:.2f} rad from the end of --pre-path (tolerance {END_TOL}): not sending")
     cur = s.measured_q(ARM_IDS)
-    sel0, sel1 = ~np.isnan(pre[0]), ~np.isnan(pre[-1])
+    sel0 = ~np.isnan(pre[0])
     e_down = float(np.abs(cur[sel0] - pre[0][sel0]).max())
-    e_init = float(np.abs(cur[sel1] - pre[-1][sel1]).max())
-    if min(e_down, e_init) > a.start_tol:
-        sys.exit(f"arm is {e_down:.2f} rad from arms-down and {e_init:.2f} rad from init (tolerance {a.start_tol}): not sending")
+    e_init = min(float(np.abs(cur[LEFT] - init_left).max()), float(np.abs(cur[LEFT] - path_end[LEFT]).max()))
     at_init = e_init <= a.start_tol
+    if not at_init and e_down > a.approach_max:
+        sys.exit(f"arm is {e_down:.2f} rad from arms-down (at most {a.approach_max}) and {e_init:.2f} rad from init: not sending")
+    say(f"arm {e_down:.2f} rad from arms-down, {e_init:.2f} rad from init")
     loco = real_walk.connect()
     why = real_walk.not_walking(loco)
     if why:
@@ -327,7 +453,15 @@ def main():
         s.engage()
         hold(2.2)
         if not at_init:
+            if e_down > 0.02:
+                say(f"slow joint line to arms down ({e_down:.2f} rad at {a.approach_speed} rad/s)")
+                sp, a.path_speed = a.path_speed, a.approach_speed
+                along(pre[:1])
+                a.path_speed = sp
+                hold(0.5)
             say("arms down -> init"); along(pre, float(np.clip(d.get("dex1_left_q") or a.open_to, 0, HAND_MAX)))
+        q = last["q"].copy(); q[LEFT] = init_left
+        say(f"left arm to {Path(a.init_pose).name} ({float(np.abs(last['q'][LEFT] - init_left).max()):.2f} rad)"); along([q])
         if not a.no_load:
             hand_to(a.open_to)
             ask("load: put the item between the pads, Enter closes the gripper (q quits)")
@@ -348,6 +482,9 @@ def main():
                 say(f"  within {a.tol} m: aligned")
                 break
             dx, dy, lim = plan_step(err, walked, a.max_fwd, a.max_side)
+            if near["front"] is not None and dx > 0 and near["front"] - dx < a.min_front:
+                dx = max(0.0, near["front"] - a.min_front)
+                lim = (lim + "; " if lim else "") + f"forward cut to keep the cards {a.min_front} m ahead"
             if max(abs(dx), abs(dy)) < 0.005:
                 say(f"  nothing left to walk within the limits ({lim})")
                 break
@@ -370,7 +507,7 @@ def main():
             ask("Enter walks back (q quits here)")
             walk_back()
         ask("Enter: arm back down, weight 0")
-        along(pre[::-1])
+        along(pre[::-1])   # the first point is the path end: a short joint line from --init-pose
     except (KeyboardInterrupt, Quit) as e:
         try:
             loco.StopMove()

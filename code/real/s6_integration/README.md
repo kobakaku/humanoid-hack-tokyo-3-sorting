@@ -4,7 +4,7 @@
 
 | ファイル | 中身 |
 |---|---|
-| `conductor.py` | タスクと箱の表、1 タスクの流れ（初期姿勢 → 計画 → つかむ → 確かめる → 運ぶ → 置く → 戻る）、Sim | Real、Init pose・Release・Check gripper の中身 |
+| `conductor.py` | タスクと箱の表、1 タスクの流れ（かごへ寄る → 計画 → 初期姿勢 → つかむ → 確かめる → 運ぶ → 置く → 戻る）、Sim | Real、Init pose・Release・Check gripper の中身 |
 | `page.py` | ページ（:8070）の HTML と HTTP。API（`/task`・`/boxes`・`/api/*`）の入口 |
 | `scene3d.py` | 3D（viser、:8071）。今の G1（Sim の間は sim の関節）と、計画した腕 |
 | `plan_server.py` | 常駐の計画サーバー（127.0.0.1:8075）。`s3a_grasp_graspgenx/ik_pick.py` をモデルを載せたまま呼ぶ |
@@ -28,10 +28,17 @@ bash plan_server.sh restart   # :8075。立ち上げに約 40 秒
 - ページの上の **Sim | Real** で、タスクが何を動かすかを決める。サーバーを立ち上げたときは必ず Sim（Real は残さない）。Real に切り替えるときは「これから来るタスクはすべて G1 を動かす」と確認が出る。動いている間は切り替えない
   - **Sim**：exec_pick `--sim --hold-pose init.json --wait-plan --cycle --sim-state logs/g1replay/sim_state.json` を流す。ロボットには何も送らない。Image で選んだ `frames/` の画像から計画する。3D の不透明な G1 は sim の関節（`sim_state.json`）に従い、品物を箱で出す（持っている間はオレンジ）。exec_pick が 1 タスクごとに作る動画（`sim video: <mp4>`、attempt のフォルダの `sim_*.mp4`）は、閉じてある履歴の行に「sim video」のリンクで出す
   - **Real**：ロボットが動く（確認のダイアログつき）。exec_pick `--wait-plan --cycle --go` を 1 本流す。初期姿勢に着くたびに頭カメラで撮る
-- どちらも、初期姿勢に着くたびに `--place <箱の点>` 付きで計画し、`plan <npz>` を渡す
+- タスクの最初の段は Approach（かごへ寄る）：`code/real/s0a_connect/approach_basket.py` を子プロセスで流し、出た行をページの段の下に出す
+  - Real：まず dry run（何も送らない）。かごのマーカー（ID 1）が x 0.50〜0.59 m・横 5 cm 以内なら歩かない。外なら `--go --page-task <タスク番号>` で歩く（`--page-task` は、このタスクを「ページが動いている」と数えないため）。マーカーが見えない・信頼できる範囲の外・歩きが断られた（FSM が 501 でない、ほかの送り手）ときは、腕を動かさずにタスクを `failed`（理由つき）。歩いた後に届く範囲の少し外（x 0.70 m・横 15 cm まで）で止まったときは、失敗にせず計画へ進み、届くかは計画が決める（計画が失敗すれば腕は動かない）。タスク #56 では 6 回歩いて x 0.62 m で止まった（近くの小さい一歩はほとんど進まない）
+  - 前のタスクの後や Init pose で、ページが腕を初期姿勢で持っているときは、Approach を飛ばす（approach_basket はほかの送り手がいると断るため。ロボットはそのタスクのときの場所に立っている）。寄り直すときは Release してから Send
+  - 歩いたら、箱の表の点をすべて、歩いた分だけ逆にずらす（`source` に `+ walk`）。歩いた分は、最初と最後に見たマーカーの差（測った値）に、最後に見た後の歩き（指令の値）を足したもの。回った分は入らないので、残ったずれは置く前の確認（8 cm まで合わせる、それより大きければ Scan からやり直す）で直す
+  - Stop：approach_basket に SIGINT（Ctrl-C と同じ。歩きを止めて腕を返す）
+  - Sim：dry run の行を出すだけで、歩かない（結果にかかわらず次へ）
+- どちらも、タスクの最初の計画は腕を動かす前に立てる：今の姿勢（腕を下ろしたまま）で頭カメラの画像を撮り（Sim は選んだ Image）、開始姿勢を初期姿勢（`--start-pose init.json`）にして `--place <箱の点>` 付きで計画する。計画ができてから初期姿勢へ動き、着いたらその `plan <npz>` をすぐ渡す。計画が 5 回続けて失敗したら、腕は動かさずにタスクを `failed`。計画中の Stop も腕は動かさずに `failed`（できた計画は送らない）。前のタスクのあと初期姿勢で保持しているときと、空振りのあとは、これまでどおり初期姿勢で撮って計画する
+- 撮る姿勢が違っても計画は同じ：腕を下ろしたときと初期姿勢で、頭カメラの画像に腕は入らない。初期姿勢へ動く間の腰の変わりは 0.022 rad まで（会場の Real タスク #42〜#48 の記録。exec_pick の腰の確認は 0.05 rad）
 - Sim の G1 も Real と同じ道を通る：タスクの初めに、sim の腕が今ある姿勢から `make_path.py init --from-pose`（ロボットなしで同じ道を作る）で初期姿勢への道を作り、exec_pick `--sim --pre-path` に渡す。sim の腕の最初の姿勢は、会場の G1 で測った腕を下ろした姿勢（`logs/g1replay/s0b/.../saved/path_init.json` の最初の点）
 - Scan boxes（`POST /api/scan_boxes`）：タスクがなく腕が初期姿勢で保持しているとき（exec_pick が動いていなければ先に初期姿勢へ）、`config/box_scan.yaml` の角度ごとに exec_pick の stdin に `scan <deg>` を送り、`scan: at <deg> (still)` を待つ。頭の画像と関節（Real は grab.py、Sim は選んだ Image）を Satwik の `s2b_find_boxes/marker_pose.py`（MarkerPoser。branch perception-base から写したもの、MarkerPose は同じフォルダの `marker_types.py`）にかけ、`real.g1_head` のカメラ姿勢で pelvis へ、`box_scan.yaml` の箱ごとのずれで箱の口へ直して箱の表に `source: scan` で書く。角度ごとに画像を取ったら `scan back`（`scan: back` まで待つ）。描いた画像は `logs/g1replay/scans/<時刻>/scan_<deg>.jpg`（ページの History から開ける）
-- 歩いて運ぶ（`config/carry_walk.yaml` の `enabled: true`）：持ち上げの確認のあと、品物をかごの縁より上に出し、0.10 m 下がって右へ 90° 回り、そこで保持する（置くのはしない）。`task: carried` でタスクは完了。Release で歩いて戻り、かごの上で開いて初期姿勢へ。`--place` は渡さない。詳しくは [6. 統合](../../../docs/steps/6-integration.ja.md#歩いて運ぶ)
+- 歩いて運ぶ（`config/carry_walk.yaml` の `enabled: true`）：持ち上げの確認のあと、品物をかごの縁より上に出し、0.10 m 下がって右へ 90° 回り、`task: carried` でページ上は完了する。Real では箱への投入動作が続く（`HHT_DROP_BOX=0` なら保持のみ）。`--place` は渡さない。詳しくは [6. 統合](../../../docs/steps/6-integration.ja.md#歩いて運ぶ)
 - 置く前の確認：exec_pick が箱の上で止まり `place check frame: <npz|sim|none>` と言うと、その画像（関節つき）でタスクの箱のマーカーを見て、箱の口と計画の置き場所の差を stdin に返す（`place ok`／`place offset dx dy`（pelvis、m）／`place unknown`。3 s 来なければ計画どおり）。3 cm まで計画どおり、8 cm まで置き場所を箱に合わせる、それより大きいと exec_pick が `task: retry box moved`（かごの上で放して初期姿勢へ）。そのときは初期姿勢で Scan boxes をしてから計画し直す（1 タスクで 2 回まで）。測った箱は表に `source: place check`。描いた画像は attempt の `place_markers.jpg`。Sim は画像の上の「Box moved dx, dy cm」で箱が動いたことにして試す
 - ライブ画像のマーカー：ページがライブ画像を出している間、約 2 Hz（1 枚 30 ms）でマーカーを探して描き、3D に今見えている箱を小さな水色の四角で出す。3D の箱の表は測ってからの時間で色を変える（1 分まで緑、10 分まで黄、それより古いと灰）
 - タスクの動画：タスクの間（始まりから done／failed まで）、約 5 Hz で頭カメラ（ライブ画像の jpg、Real だけ）・関節（rt/lowstate、Sim は sim state）・グリッパー（Dex1）と、stage・grasp check・place check・task の行を `logs/g1replay/tasks/<id>_<時刻>/rec.jsonl` と `head/` に記録する。終わると `render_task.py` を nice 15 の別プロセスで動かし、最後の attempt のフォルダに `task_<id>.mp4`（頭カメラ｜計った姿勢の 3D：かごの点群・箱・計画の手の道｜段・retry n/3・最後の確認の行）を作る。次のタスクは待たない。作れたら `head/` は消す（rec.jsonl は残す）。History の行の「task video」から開く
@@ -39,7 +46,7 @@ bash plan_server.sh restart   # :8075。立ち上げに約 40 秒
 - Stop：exec_pick の stdin に `stop`。グリッパーが閉じていればかごの上で開き、初期姿勢へ戻って保持し、`task: failed stopped (Stop)`。計画中はタスクを `failed` にするだけ（腕は初期姿勢のまま、届いた計画は送らない）
 - Release：Sim でも Real と同じ合図を送る（初期姿勢で待っている間は Enter、ほかの段は Ctrl-C）。Real は来た経路を戻って weight → 0、ほかの段はその場で weight → 0。Sim の戻り方は exec_pick `--sim` が sim の状態に書き、3D が run の終わりまでそれに従う
 - Init pose：Real は今までどおり（make_path → 3D にオレンジの線 → Move → goto_pose で保持 → Release で同じ道を戻る）。Sim はロボットに何も送らない：sim の腕から `make_path.py --from-pose` で道を作り、Move でその道を goto_pose と同じ速さで sim の状態に流す。Release で同じ道を戻る。作った道は `logs/g1replay/sim_path_init.json`（チームの `saved/` には残さない）
-- stage と終わりは exec_pick が出す行で決める：`stage: <init|pick|check|carry|place|return>`、`task: done <item>`（箱に置いて初期姿勢に戻った）→ `done`、`task: failed <理由>` → `failed`（箱の点がなくかごの上で放したときも）、`task: retry`（空振り）→ 同じタスクで計画し直す（3 回まで）。plan は初期姿勢で計画している間
+- stage と終わりは exec_pick が出す行で決める：`stage: <init|pick|check|carry|place|return>`、`task: done <item>`（箱に置いて初期姿勢に戻った）→ `done`、`task: failed <理由>` → `failed`（箱の点がなくかごの上で放したときも）、`task: retry`（空振り）→ 同じタスクで計画し直す（3 回まで）。plan は計画している間（タスクの最初は腕を動かす前）
 - 計画の失敗・送らなかった計画・断られた計画が 5 回続くと `failed`
 - 終わったら腕は初期姿勢で止めたまま、次のタスクを待つ（次のタスクはそこから計画する）
 - 始められないタスク（ロボットが別のことで動いている、Sim の画像がないなど）は、その場で `failed` にする

@@ -13,7 +13,7 @@ FAR_ERR (0.25 m), else at most STEP_MAX (0.15 m), at --speed (0.10 m/s at most),
 forward/back and sideways at once (Unitree's gait, LocoClient.SetVelocity), stops, waits --settle, and looks again.
 At most --rounds rounds (6; up to ROUNDS_MAX). Never forward once the marker is nearer than NEAR_MIN, nor so that it would come nearer; at most
 BACK_MAX back in all. The arms and the waist are held where they are over rt/arm_sdk the whole time (as check_walk.py).
---go refuses while the page (8070) runs a task, or while another program sends on rt/arm_sdk.
+--go refuses while the page (8070) runs a task (other than --page-task, the task whose Approach stage runs this), or while another program sends on rt/arm_sdk.
 """
 import argparse
 import subprocess
@@ -33,7 +33,7 @@ GAIN = 0.7                    # walk this share of the error each round
 STEP_MAX = 0.15               # at most this far per round, near [m]
 STEP_FAR, FAR_ERR = 0.30, 0.25   # while the error is over FAR_ERR, at most STEP_FAR per round (the farthest basket: ID 1 at 1.20 m) [m]
 ROUNDS_MAX = 8
-SPEED_MAX = 0.10              # [m/s]
+SPEED_MAX = 0.30              # [m/s]
 NEAR_MIN = 0.45               # ID 1 nearer than this: no step forward [m]
 BACK_MAX = 0.10               # at most this far back in all [m]
 REACH = (0.50, 0.59)          # ID 1 x at which the hand reaches the basket (measured 0.519 and 0.591 reach, 0.669 not; ~/basket_cal2) [m]
@@ -128,8 +128,8 @@ def frames_table(paths, target, tol):
               f"{r:<13}  {why}")
 
 
-def page_busy():
-    """The page's task state, if it is running one (else None). Unreachable page: None."""
+def page_busy(own=None):
+    """The page's task state, if it is running one other than task `own` (else None). Unreachable page: None."""
     import json
     import urllib.request
     req = urllib.request.Request(PAGE, headers={"Origin": "http://127.0.0.1:8070", "Referer": "http://127.0.0.1:8070/"})
@@ -137,7 +137,7 @@ def page_busy():
         t = json.load(urllib.request.urlopen(req, timeout=2))
     except Exception:
         return None
-    return f"task {t.get('id')} {t.get('state')} (stage {t.get('stage')})" if t.get("state") == "running" else None
+    return f"task {t.get('id')} {t.get('state')} (stage {t.get('stage')})" if t.get("state") == "running" and str(t.get("id")) != str(own) else None
 
 
 def walk_xy(loco, dx, dy, speed, tick):
@@ -165,10 +165,11 @@ def main():
     ap.add_argument("--frames", help="comma-separated saved frames (rgb, depth, K, q): print the table, send nothing")
     ap.add_argument("--target", default="0.55,0.0", help="ID 1 x,y in the pelvis frame to stop at [m]")
     ap.add_argument("--tol", type=float, default=0.02, help="done within this [m]")
-    ap.add_argument("--speed", type=float, default=0.10, help=f"[m/s], at most {SPEED_MAX}")
+    ap.add_argument("--speed", type=float, default=0.20, help=f"[m/s], at most {SPEED_MAX}")
     ap.add_argument("--rounds", type=int, default=6, help=f"at most {ROUNDS_MAX}")
     ap.add_argument("--settle", type=float, default=1.0, help="stand still this long after each step [s]")
     ap.add_argument("--iface", default="enP2p1s0")
+    ap.add_argument("--page-task", help="the page's task that runs this (its Approach stage): not counted as busy")
     a = ap.parse_args()
     target = tuple(float(v) for v in a.target.split(","))
     if len(target) != 2 or not in_reach(target[0]):
@@ -186,7 +187,7 @@ def main():
 
     s = None
     if a.go:
-        why = page_busy()
+        why = page_busy(a.page_task)
         if why:
             sys.exit(f"the page is running {why}: nothing sent")
         busy = subprocess.run(["pgrep", "-af", SENDERS], capture_output=True, text=True).stdout.strip()

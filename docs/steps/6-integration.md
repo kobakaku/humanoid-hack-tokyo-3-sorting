@@ -37,12 +37,12 @@ Each `tasks/*/rec.jsonl` becomes one run. New planner records link retries to th
 
 ## Carry with a walk
 
-Carry with a walk is disabled by default in `code/real/config/carry_walk.yaml`. Set `enabled: true` to walk and hold instead of planning a placement. The page reads it at the start of each run and passes `--carry-walk` to `exec_pick.py`.
+The venue configuration enables `--carry-walk` in `code/real/config/carry_walk.yaml`. In Real mode the conductor automatically requests a drop into the target box after the turn. Set `HHT_DROP_BOX=0` before starting the conductor for hold-only behavior. The page reads the walking configuration at the start of each run.
 
 1. After a passed lift check, the rest of the lift and the planned raise lift the item clear of the basket rim
 2. The G1 steps `back_m` (0.10 m) backwards, then turns `turn_deg` (−90: right) on the spot with Unitree's gait (`LocoClient`). The arm, waist and gripper are held, and the waist does not turn. The turn stops at the angle on the pelvis IMU, or at 1.3 times its time
-3. The arm holds there for the place, which is not done in this step. `task: carried <item>`, and the task shows as done
-4. **Release** walks back the same way (turn back, step forward), moves the arm back over the basket, opens there, goes back to init and lets go (weight 0). **Stop** during the walk does the same, then holds at init
+3. `task: carried <item>` marks the task done on the page. Motion can continue: the executor estimates the opening from box markers, walks to align the pads, then reports release or refuses and holds. A release does not confirm landing.
+4. In the carried hold without an automatic drop, **Release** walks back the same way, moves the arm back over the basket, opens there, goes back to init and lets go (weight 0).
 5. For Pringles and caramel, fingers that closed below 0.8 rad during the walk mean the item fell: the G1 walks back and the task is retried
 
 - Needs the walking service in FSM 501. In the FSM 802 that the remote's R2+A gives, it takes the velocity commands and does not walk. Switch with `python code/real/s0a_connect/set_fsm.py --go --fsm 501` (the robot stays standing; the pelvis sways a few degrees more than in 802). exec_pick refuses to start when the walking service does not answer or is not in FSM 501. If the service refuses a step part way, the arm holds the item where it is until Release

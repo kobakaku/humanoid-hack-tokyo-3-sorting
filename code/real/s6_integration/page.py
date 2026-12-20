@@ -197,7 +197,7 @@ function chain(id,steps){
  const mk={done:'✓ ',now:'<span class="spin">⏳</span> ',fail:'✕ ',todo:''};
  $(id).innerHTML=steps.map(s=>'<div class="step"><span class="chip '+s.state+'">'+mk[s.state]+esc(s.name)+'</span>'+(s.note?'<span class="note">'+esc(s.note)+'</span>':'')+(s.reason?'<span class="reason">'+esc(s.reason)+'</span>':'')+'</div>').join('');
 }
-const ST=[['init','Init','🏠'],['plan','Plan','🧭'],['pick','Pick','✋'],['check','Check','🔍'],['carry','Carry','➡️'],['place','Place','📦'],['return','Return','↩️']];
+const ST=[['approach','Approach','🚶'],['plan','Plan','🧭'],['init','Init','🏠'],['pick','Pick','✋'],['check','Check','🔍'],['carry','Carry','➡️'],['place','Place','📦'],['return','Return','↩️']];
 function detail(C,K){
  const ex=C.exec, ist=C.init, j=C.job;
  if(['frame','loading','planning'].includes(j)) return '<span class="spin">⏳</span> '+esc(C.now_pick||'Planning');
@@ -269,7 +269,7 @@ async function tick(){
    return '<div class="tile '+c+(k==='plan'?' plan':'')+'"'+(k==='plan'?' onclick="pdet()" title="plan details"':'')+'><span class="mk">'+mk+'</span><div class="ic">'+icon+'</div><div class="lb">'+n+'</div>'+(sub?'<div class="sub">'+sub+'</div>':'')+'</div>';}).join('');
   {const G=K.check, g=$('gcheck'); if(G && K.id){const v=G.verdict||'', col=v==='held'?'ok':v.startsWith('unknown')?'':'fail';
     g.innerHTML='<span class="'+col+'" style="'+(col===''?'color:#b45309':'')+'">'+esc(G.line)+'</span>';} else g.innerHTML='';}
-  $('detail').innerHTML=detail(C,K)+((C.place_check&&C.place_check.age<300&&K.id)?'<div class="dim" style="font-size:13px;margin-top:3px">Place check: '+esc(C.place_check.reply)+' · '+esc(C.place_check.info)+(C.place_check.exec?' → mover: '+esc(C.place_check.exec):'')+'</div>':'')+(K.note?'<div class="dim" style="font-size:13px">'+esc(K.note)+'</div>':'')+(K.side_step?'<div style="font-size:13px;margin-top:3px"><b>Side step: '+esc(K.side_step.action)+' '+(K.side_step.dy>=0?'+':'')+K.side_step.dy.toFixed(2)+' m'+(K.side_step.dy_total!=null&&Math.abs(K.side_step.dy_total-K.side_step.dy)>0.005?' (of '+K.side_step.dy_total.toFixed(2)+' m in all)':'')+'</b> · '+esc(K.side_step.reason)+' · seen '+esc(JSON.stringify(K.side_step.seen))+' in '+K.side_step.frames+' frames'+(K.side_step.image?' · <a target="_blank" href="/files/'+encodeURIComponent(K.side_step.image.split("/").slice(-2).join("/"))+'">picture</a>':'')+'</div>':'');
+  $('detail').innerHTML=detail(C,K)+((C.place_check&&C.place_check.age<300&&K.id)?'<div class="dim" style="font-size:13px;margin-top:3px">Place check: '+esc(C.place_check.reply)+' · '+esc(C.place_check.info)+(C.place_check.exec?' → mover: '+esc(C.place_check.exec):'')+'</div>':'')+(K.note?'<div class="dim" style="font-size:13px">'+esc(K.note)+'</div>':'')+((K.approach&&K.approach.length&&K.id)?'<div class="dim" style="font-size:12px;margin-top:3px;white-space:pre-wrap">Approach: '+esc(K.approach.slice(-3).join('\n'))+'</div>':'')+(K.side_step?'<div style="font-size:13px;margin-top:3px"><b>Side step: '+esc(K.side_step.action)+' '+(K.side_step.dy>=0?'+':'')+K.side_step.dy.toFixed(2)+' m'+(K.side_step.dy_total!=null&&Math.abs(K.side_step.dy_total-K.side_step.dy)>0.005?' (of '+K.side_step.dy_total.toFixed(2)+' m in all)':'')+'</b> · '+esc(K.side_step.reason)+' · seen '+esc(JSON.stringify(K.side_step.seen))+' in '+K.side_step.frames+' frames'+(K.side_step.image?' · <a target="_blank" href="/files/'+encodeURIComponent(K.side_step.image.split("/").slice(-2).join("/"))+'">picture</a>':'')+'</div>':'');
   $('bsend').disabled=K.state==='running';
   $('bstop').style.display=(K.state==='running'||K.state==='waiting')?'':'none';
   $('verd').style.display=C.exec==='checking'?'':'none';
@@ -310,7 +310,7 @@ async function mk(){ try{
  const r=await (await fetch('/api/markers')).json(), M=r.markers||[], f=v=>v?v.map(x=>x.toFixed(3)).join(' '):'-';
  $('mkhead').textContent='Live markers (head camera, pelvis frame, m)'+(r.age==null?': none yet':' · '+r.age+' s ago'+(r.age>3?' (live image not shown, or camera stalled)':''));
  $('mktab').innerHTML=M.length?'<tr><th>ID</th><th>Box</th><th>Marker x y z</th><th>Opening x y z</th><th>Err px</th><th>Ambiguity</th><th>Trusted</th></tr>'+
-  M.map(m=>'<tr><td>'+m.id+'</td><td>'+(m.box??'-')+'</td><td>'+f(m.marker)+'</td><td>'+f(m.opening)+'</td><td>'+m.err+'</td><td>'+m.ambiguity+'</td><td>'+(m.trusted?'yes':'<b>no</b>')+'</td></tr>').join(''):'<tr><td class="dim">no marker in the newest frame</td></tr>';
+  M.map(m=>'<tr><td>'+m.id+'</td><td>'+(m.box??(m.kind==='basket'?'basket':'-'))+'</td><td>'+f(m.marker)+'</td><td>'+f(m.opening)+'</td><td>'+m.err+'</td><td>'+m.ambiguity+'</td><td>'+(m.trusted?'yes':'<b>no</b>')+'</td></tr>').join(''):'<tr><td class="dim">no marker in the newest frame</td></tr>';
  }catch(e){} }
 setInterval(mk,1000);mk();
 </script></body></html>"""

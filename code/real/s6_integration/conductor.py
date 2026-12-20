@@ -50,7 +50,7 @@ MOVER = TEAM / "code/real/s5_place"                 # exec_pick.py; its grasp ch
 CARRY_WALK_CFG = TEAM / "code/real/config/carry_walk.yaml"   # carry: step back and turn the whole robot, then hold (no place)
 PY = TEAM / ".venv/bin/python"
 PY_TELEOP = TEAM / ".conda-teleop/bin/python"     # make_path needs casadi + pinocchio
-SENDERS = "web_teleop.py|teleop_hand_and_arm|hand.py|goto_pose.py|exec_pick.py"
+SENDERS = "web_teleop.py|teleop_hand_and_arm|hand.py|goto_pose.py|exec_pick.py|approach_basket.py"
 ITEMS = ["ポテトチップス", "プリングルズ", "ミルクキャラメル"]   # ik_pick's item names; chips first
 ITEM_EN = {"プリングルズ": "Pringles", "ポテトチップス": "Potato chips", "ミルクキャラメル": "Milk caramel"}
 BOX_DEFAULT = "0.43,0.03,0.24,0.28,0.0,-0.12"   # run_real4.sh
@@ -278,8 +278,10 @@ class PlanJob:
         self.box, self.out, self.attempt_dir, self.t_done, self.basket_none = None, None, None, 0, False
         self.extra, self.tcp, self.at_init = [], None, False
 
-    def start(self, item, box, at_init=False, frame=None):
-        """at_init: exec_pick --wait-plan holds the arm at init and waits for this plan (the frame is taken there)."""
+    def start(self, item, box, at_init=False, frame=None, pre=False):
+        """at_init: exec_pick --wait-plan holds the arm at init and waits for this plan (the frame is taken there).
+        pre: a task's first plan, before the arm moves (the frame is taken where the arm is now; the plan starts at
+        INIT_POSE as always); the conductor then moves to init and sends it (Conductor.preplan_done / _failed)."""
         if self.state in ("frame", "loading", "planning"):
             return "Already planning"
         if (EXEC.active() and not (at_init and EXEC.state == "waiting")) or INIT.state in ("moving", "releasing", "returning"):
@@ -297,7 +299,7 @@ class PlanJob:
                 return "Basket needs 6 numbers: cx,cy,lx,ly,rim,floor"
         self.item, self.box, self.reason, self.log = item, box, "", []
         self.out, self.attempt_dir, self.t_done, self.basket_none = None, None, 0, False
-        self.at_init, self.tcp = at_init, None
+        self.at_init, self.tcp, self.pre = at_init, None, pre
         self.saved = None
         if frame:   # plan from a recorded frame (no robot needed): plan only, or the Sim run; never the Real run
             if at_init and not EXEC.sim:
@@ -417,15 +419,21 @@ class PlanJob:
             logf.close()
             if code:
                 self._set("failed", f"ik_pick.py exit {code} (plan_out/{ts}.log)")
+                if self.pre:
+                    return CONDUCT.preplan_failed(self.reason)
                 return EXEC.plan_failed() if self.at_init else None
             SEL["name"] = None
             self.t_done = time.time()
             self._set("done")
+            if self.pre:   # planned before moving: now to init, then this plan
+                return CONDUCT.preplan_done()
             if EXEC.state == "waiting":   # exec_pick holds at init and waits: hand it this plan
                 EXEC.send_plan()
         except Exception as e:
             self._set("failed", repr(e)[:160])
-            if self.at_init:
+            if self.pre:
+                CONDUCT.preplan_failed(self.reason)
+            elif self.at_init:
                 EXEC.plan_failed()
 
     def active(self):
@@ -749,7 +757,9 @@ class ExecJob:
                 # does one pick: after it, the arm stays held at init until the next task.
                 act = CONDUCT.at_init(first) if CONDUCT.owns else ("plan" if first else "retry")
                 first = False
-                if act == "plan":
+                if act == "send":   # the task planned before moving: this plan goes now, no new frame
+                    self.send_plan()
+                elif act == "plan":
                     threading.Thread(target=self._plan_when_still, daemon=True).start()
                 elif act == "retry":
                     self.plan_failed()
@@ -891,8 +901,8 @@ def busy_others(flow, fresh=True):
         exe = (l.split(" ", 2) + [""])[1]
         if "python" not in exe and not re.search(SENDERS, exe):   # seen once: an ssh "bash -c ps … | grep -E '…goto_pose…'" counted as a sender
             continue
-        if "exec_pick.py" in l and "--go" not in l:
-            continue  # exec_pick without --go is a dry run
+        if ("exec_pick.py" in l or "approach_basket.py" in l) and "--go" not in l:
+            continue  # exec_pick / approach_basket without --go is a dry run
         out.append(l)
     return out
 
@@ -905,7 +915,7 @@ def live_marker(p, Tc):
     """One live MarkerPose for the page's table: camera and pelvis positions, box opening, trust.
     Not trusted: IPPE ambiguity above 0.6 (tilt may be flipped). A failed depth check is only reported: the held
     item in front of a marker gives a nearer depth."""
-    m = {"id": p.id, "box": p.box, "cam": [round(float(v), 3) for v in p.t], "err": round(float(p.reproj_err), 2),
+    m = {"id": p.id, "box": p.box, "kind": getattr(p, "kind", "box"), "cam": [round(float(v), 3) for v in p.t], "err": round(float(p.reproj_err), 2),
          "ambiguity": round(float(p.ambiguity), 2), "depth_ratio": None if p.depth_ratio is None else round(float(p.depth_ratio), 2),
          "trusted": bool(p.ambiguity <= 0.6), "depth_ok": p.depth_ok, "marker": None, "opening": None}
     if Tc is not None:
@@ -1102,6 +1112,7 @@ def side_step_decide(boxes, target):
     return step
 
 
+DROP_INTO_BOX = os.environ.get("HHT_DROP_BOX", "1") != "0"   # Real carried hold: exec_pick walks to the task's box and drops
 SIDE_LOOK_SETTLE, SIDE_LOOK_FOR, SIDE_LOOK_FRAMES = 1.5, 5.0, 3   # carried hold: wait, then up to this long for this many detections [s]
 MAX_BOX_MOVES = 2   # "task: retry box moved" this many times in one task, then failed
 SIM_BOX = {"shift": [0.0, 0.0], "base": {}}   # Sim test: the boxes have moved by shift (m) from where they were when it was set
@@ -1429,7 +1440,7 @@ class TaskRecorder:
 REC = TaskRecorder()
 
 
-TASK_STAGES = ("init", "plan", "pick", "check", "carry", "place", "return")   # exec_pick prints "stage: <name>" (all but plan)
+TASK_STAGES = ("approach", "plan", "init", "pick", "check", "carry", "place", "return")   # exec_pick prints "stage: <name>" (all but plan)
 
 
 class Conductor:
@@ -1441,6 +1452,8 @@ class Conductor:
         self.task, self.next_id, self.lock = None, 1, threading.Lock()
         self.result = None   # "retry" after exec_pick's "task: retry" (empty grasp)
         self.owns = False    # the running exec_pick was started (or taken over) by a task: its "at init" goes through at_init
+        self.preplanned = False   # the task's first plan is made (before moving): sent at the first "at init"
+        self.pre_frame = None
 
     # ---- API
     def post_task(self, body, place=None):
@@ -1492,7 +1505,8 @@ class Conductor:
                 "state": t["state"], "stage": t["stage"], "error": t["error"], "source": t["source"], "note": t["note"],
                 "age": round(now - t["t"], 1), "elapsed": round((t["t_end"] or now) - t["t_start"], 1) if t["t_start"] else None,
                 "empties": t["empties"], "plan_fails": t["plan_fails"], "max_empty": MAX_EMPTY,
-                "check": t.get("check"), "retrying": t.get("retrying", False), "side_step": t.get("side_step")}
+                "check": t.get("check"), "retrying": t.get("retrying", False), "side_step": t.get("side_step"),
+                "approach": t.get("approach")}
 
     def _side_step_look(self, task, attempt):
         """At the carried hold: the box markers in live head frames taken after the walk settled, and the side step
@@ -1598,15 +1612,70 @@ class Conductor:
             return "Task started: planning at init"
         if EXEC.active():
             return "Refused: the robot is moving"
-        t["t_start"] = time.time()
-        self._set("running", "init")   # before EXEC.plan: its _read may already call at_init()
+        # plan first, from a frame taken where the arm is now (the plan starts at INIT_POSE, as at init); the arm moves to
+        # init only once a plan is made (preplan_done), and a task whose plans all fail never moves
+        why = EXEC.ready()   # the robot checks (lowstate, Dex1, other senders) before planning, not after a minute of it
+        if why:
+            self._set("waiting", error="Refused: " + why)
+            return "Refused: " + why
+        if JOB.active() or APPROACH.active():
+            return "Refused: a plan or an approach is running"
+        self.preplanned, self.pre_frame = False, frame
+        EXEC.item, EXEC.avoid = t["item"], []
+        t["t_start"], t["approach"] = time.time(), None
         self.owns = True
-        r = EXEC.plan(t["item"], None, sim_frame=frame)
+        self._set("running", "approach", note="approach: looking at the basket marker")
+        threading.Thread(target=self._approach_then_plan, args=(t, frame, sim), daemon=True).start()
+        return "Task started: approach the basket, then plan (the arm stays down), then init"
+
+    def _approach_then_plan(self, t, frame, sim):
+        """Approach (approach_basket.py; Sim: its dry run only), then the first plan from where the arm is."""
+        try:
+            ok, why = APPROACH.run(t, sim)
+        except Exception as e:
+            ok, why = False, repr(e)[:160]
+        if self.task is not t or not self.controls():   # stopped meanwhile
+            return
+        if not ok:
+            return self._set("failed", error="approach: " + why + " (the arm did not move)")
+        self._set(stage="plan", note="approach: " + why + "; planning first: the arm moves to init once the plan is made")
+        r = JOB.start(t["item"], None, at_init=False, frame=frame, pre=True)
+        if not r.startswith("Planning"):
+            self._set("failed", error="could not plan: " + r)
+
+    def preplan_done(self):
+        """The task's first plan is made: move to init (exec_pick --wait-plan); at_init sends this plan there."""
+        t = self.task
+        if not self.controls():   # stopped while planning: the arm never moved
+            print(time.strftime("%H:%M:%S"), "plan not used: the task has ended (the arm did not move)", flush=True)
+            return
+        self.preplanned = True
+        self._set(stage="init", note="")
+        r = EXEC.plan(t["item"], None, sim_frame=self.pre_frame)
+        print(time.strftime("%H:%M:%S"), "planned first -> init:", r, flush=True)
         if not (r.startswith("Moving") or r.startswith("Sim:")):
-            t["t_start"], self.owns = None, False
-            self._set("waiting", error=r)
-            return r
-        return "Task started: " + r
+            self.preplanned = False
+            self._set("failed", error="planned, but could not move to init: " + r)
+
+    def preplan_failed(self, why=""):
+        """The first plan (before moving) failed: plan again from a new frame, the arm still where it was; after
+        MAX_PLAN_FAIL the task fails without having moved."""
+        t = self.task
+        if not self.controls():
+            return
+        t["plan_fails"] += 1
+        if t["plan_fails"] >= MAX_PLAN_FAIL:
+            return self._set("failed", error=f"{t['plan_fails']} plans failed in a row, the arm did not move ({why or JOB.reason})"[:200])
+        self._set(note=f"plan {t['plan_fails']} failed: planning again (the arm has not moved)")
+
+        def later():
+            time.sleep(3)
+            if self.controls() and not JOB.active() and not EXEC.active():
+                r = JOB.start(t["item"], None, at_init=False, frame=self.pre_frame, pre=True)
+                print(time.strftime("%H:%M:%S"), "plan again (before moving) ->", r, flush=True)
+                if not r.startswith("Planning"):
+                    self._set("failed", error="could not plan again: " + r)
+        threading.Thread(target=later, daemon=True).start()
 
     # ---- hooks from ExecJob / PlanJob
     def controls(self):
@@ -1648,8 +1717,16 @@ class Conductor:
             self.task["check"] = {"where": where.strip(), "verdict": verdict, "line": line[:200], "t": time.time()}
             self._save()
         elif line.startswith("task: carried"):   # --carry-walk: stepped back and turned, holding the item for the place
-            self._set("done", "carry", note="carried: holding the item after the walk (Release walks back and lets go over the basket)")
-            threading.Thread(target=self._side_step_look, args=(self.task, EXEC.sent_attempt), daemon=True).start()
+            box = self.task.get("box")
+            drop = DROP_INTO_BOX and not MODE["sim"] and box is not None and EXEC.p is not None and EXEC.p.poll() is None
+            self._set("done", "carry", note=f"carried: walking to box {box} to drop it" if drop else
+                      "carried: holding the item after the walk (Release walks back and lets go over the basket)")
+            if drop:   # exec_pick looks at the markers and walks itself (s5_place/drop_box.py)
+                print(time.strftime("%H:%M:%S"), f"carried: -> drop {box}", flush=True)
+                EXEC.p.stdin.write(f"drop {int(box)}\n")
+                EXEC.p.stdin.flush()
+            else:
+                threading.Thread(target=self._side_step_look, args=(self.task, EXEC.sent_attempt), daemon=True).start()
         elif line.startswith("task: retry box moved"):   # the place check found the box elsewhere: scan, then plan again
             self.result = "retry_box"
         elif line.startswith("task: retry"):   # empty (or unknown at lift) grasp: back to init, then plan again (MAX_EMPTY)
@@ -1662,6 +1739,10 @@ class Conductor:
         t = self.task
         if not self.controls():   # done / failed: the arm stays held at init until the next task
             return "idle"
+        if first and self.preplanned:   # planned before the arm moved: send that plan now
+            self.preplanned = False
+            self._set(stage="plan")
+            return "send"
         if self.result == "retry_box":
             self.result = None
             t["box_moves"] = t.get("box_moves", 0) + 1
@@ -1715,6 +1796,13 @@ class Conductor:
         if t["state"] == "waiting":
             self._set("failed", error="stopped: Stop pressed")
             return f"Task #{t['id']} stopped (it had not started)"
+        if t["stage"] == "approach":   # approach_basket gets SIGINT (as Ctrl-C): it stops the gait and gives the arms back
+            sent = APPROACH.stop()
+            self._set("failed", error="stopped: Stop pressed" + (" (approach: walking stopped)" if sent else ""))
+            return f"Task #{t['id']} stopped while approaching" + (": the walk is stopped" if sent else "")
+        if not EXEC.active() and t["stage"] == "plan":   # planning first: the arm has not moved; the plan is not used
+            self._set("failed", error="stopped: Stop pressed")
+            return f"Task #{t['id']} stopped while planning (the arm did not move)"
         if EXEC.state == "path":   # making the init path, exec_pick not started: nothing sent yet
             EXEC.cancel = True
             self._set("failed", error="stopped: Stop pressed")
@@ -1732,6 +1820,131 @@ class Conductor:
 
 
 CONDUCT = Conductor()
+
+
+APPROACH_PY = TEAM / "code/real/s0a_connect/approach_basket.py"   # walks to the basket by its markers (kobakaku, 2026-12-20)
+APPROACH_REACH = (0.50, 0.59)   # approach_basket.REACH: the far basket marker's x at which the hand reaches [m]
+APPROACH_SKIP_DY = 0.05         # the dry run sees the marker in reach and within this sideways: no walk [m]
+APPROACH_NEAR = (0.70, 0.15)    # after walking, not in reach but the marker within x <= this and |y| <= this: plan anyway;
+                                # the plan decides whether the hand reaches (it fails with the arm not moved). Task #56: the gait
+                                # stopped at x 0.62 after 6 rounds (small steps hardly walk) [m]
+_MARKER_RE = re.compile(r"marker (?:at )?x (-?[\d.]+), y ([+-]?[\d.]+)")
+_WALK_RE = re.compile(r"^\s*walk ([+-][\d.]+) m forward, ([+-][\d.]+) m left")
+
+
+class ApproachJob:
+    """The task's first stage: approach_basket.py. Real: its dry run; in reach -> no walk; else --go (walks, holds the
+    arms where they are), then the box table is moved by the walk. Sim: the dry run only (shown), never walks."""
+
+    def __init__(self):
+        self.p = None
+
+    def active(self):
+        return self.p is not None and self.p.poll() is None
+
+    def stop(self):
+        if self.active():
+            self.p.send_signal(signal.SIGINT)
+            return True
+        return False
+
+    def _run(self, t, args):
+        cmd = [str(PY), "-u", str(APPROACH_PY)] + args
+        print(time.strftime("%H:%M:%S"), "approach:", " ".join(cmd[2:]), flush=True)
+        self.p = subprocess.Popen(cmd, cwd=str(TEAM), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        out = []
+        for line in self.p.stdout:
+            line = line.rstrip()
+            if not line.strip():
+                continue
+            out.append(line)
+            print("approach:", line, flush=True)
+            REC.event("approach", line)
+            t["approach"] = ((t.get("approach") or []) + [line.strip()])[-6:]   # the page shows these lines
+        code = self.p.wait()
+        return code, out
+
+    @staticmethod
+    def _last_xy(out):
+        xy = None
+        for l in out:
+            m = _MARKER_RE.search(l)
+            if m:
+                xy = (float(m.group(1)), float(m.group(2)))
+        return xy
+
+    @staticmethod
+    def _in_reach(xy):
+        return xy is not None and APPROACH_REACH[0] <= xy[0] <= APPROACH_REACH[1] and abs(xy[1]) <= APPROACH_SKIP_DY
+
+    def run(self, t, sim):
+        """-> (ok, why). Not ok: the task fails; nothing was walked unless why says so."""
+        stopped = lambda: CONDUCT.task is not t or not CONDUCT.controls()
+        if not sim and (INIT.state in ("confirm", "holding") or (EXEC.p is not None and EXEC.p.poll() is None)):
+            # the page holds the arm at init (approach_basket would refuse another sender): the robot stands where the
+            # last task / the Init pose left it, so no approach
+            t["approach"] = ["skipped: the arm is held at init (no walk; Release first to approach)"]
+            return True, "skipped (the arm is held at init)"
+        code, out = self._run(t, [])
+        if stopped():
+            return False, "stopped"
+        xy = self._last_xy(out)
+        if sim:
+            return True, "Sim: dry run only (" + (f"marker x {xy[0]:.2f}, y {xy[1]:+.2f} m" if xy else "no marker") + ")"
+        if code:   # refused (sys.exit): the reason is in the last lines
+            return False, (" / ".join(l.strip() for l in out[-2:]) if out else f"dry run exit {code}")[:200]
+        if xy is None:
+            return False, "no basket marker seen: nothing walked"
+        if any("outside the trusted range" in l for l in out):
+            return False, f"marker x {xy[0]:.2f}, y {xy[1]:+.2f} m is outside the trusted range: nothing walked"
+        if any("would not walk" in l for l in out) or self._in_reach(xy):
+            return True, f"in reach (marker x {xy[0]:.2f}, y {xy[1]:+.2f} m): no walk"
+        code, out = self._run(t, ["--go", "--page-task", str(t["id"])])
+        walked = self._shift_boxes(out)
+        moved = f"; walked {walked[0]:+.2f}, {walked[1]:+.2f} m" if walked is not None else ""
+        if code:
+            return False, (" / ".join(l.strip() for l in out[-2:]) if out else f"exit {code}")[:200] + moved
+        if any("Ctrl-C" in l for l in out) or stopped():
+            return False, "stopped" + moved
+        bad = [l for l in out if "refused the step" in l or "no basket marker seen" in l or "outside the trusted range" in l]
+        if bad:
+            return False, bad[-1].strip()[:160] + moved
+        xy = self._last_xy(out)
+        if any(l.strip().endswith("m: done") for l in out) or self._in_reach(xy):
+            return True, f"walked to the basket (marker x {xy[0]:.2f}, y {xy[1]:+.2f} m){moved}"
+        if xy is not None and xy[0] <= APPROACH_NEAR[0] and abs(xy[1]) <= APPROACH_NEAR[1]:
+            return True, f"near the basket, not in reach (marker x {xy[0]:.2f}, y {xy[1]:+.2f} m): the plan decides{moved}"
+        return False, (f"not in reach after walking (marker x {xy[0]:.2f}, y {xy[1]:+.2f} m)" if xy else "marker lost") + moved
+
+    @staticmethod
+    def _shift_boxes(out):
+        """The robot walked d (pelvis frame at the start): the basket marker moved by -d in the pelvis frame; the boxes
+        stand still, so each box xyz moves by -d too. d from the marker first seen and last seen (measured), plus the
+        commanded steps after the last look. -> d (x, y) or None if nothing was walked."""
+        first, last, after, any_walk = None, None, np.zeros(2), False
+        for l in out:
+            m, w = _MARKER_RE.search(l), _WALK_RE.search(l)
+            if m and l.lstrip().startswith(("round", "after")):
+                xy = np.array([float(m.group(1)), float(m.group(2))])
+                first = xy if first is None else first
+                last, after = xy, np.zeros(2)
+            elif w:
+                after += (float(w.group(1)), float(w.group(2)))
+                any_walk = True
+        if not any_walk or first is None:
+            return None
+        d = (first - last) + after
+        if BOXES:
+            for k, b in BOXES.items():
+                b["xyz"] = [round(b["xyz"][0] - float(d[0]), 4), round(b["xyz"][1] - float(d[1]), 4), b["xyz"][2]]
+                b["source"] = (b.get("source", "") + " + walk")[:60]
+            save_json(BOXES_FILE, BOXES)
+            print(time.strftime("%H:%M:%S"), f"boxes moved by the walk ({-d[0]:+.3f}, {-d[1]:+.3f}) m:",
+                  {k: v["xyz"] for k, v in BOXES.items()}, flush=True)
+        return d
+
+
+APPROACH = ApproachJob()
 
 
 DISPLAY_READER = "http://127.0.0.1:8077"   # display_reader.py (code/real/s1_read_number): the order on the display

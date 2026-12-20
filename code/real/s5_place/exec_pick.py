@@ -39,12 +39,14 @@ the way back instead of dropping the weight: open the gripper if it is closed, t
 joints go to --sim-state (sim.py says the format) and to live.json; after each task a MuJoCo video is rendered and
 "sim video: <mp4>" is printed when it is written.
 """
-import argparse, json, queue, shlex, sys, threading, time, subprocess
+import argparse, json, os, queue, shlex, sys, threading, time, subprocess
 from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # code/: real.*
 from real import walk as real_walk   # --carry-walk: the step and the turn (LocoClient)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import drop_box as DB  # noqa: E402
 LEFT = slice(0, 7)
 HAND_OPEN, HAND_CLOSED = 5.0, 0.0   # Dex1-1 rad: 0 closed, 5.4 open (arm_sdk.py)
 HAND_MAX = 5.4                      # the Dex1-1 open limit: the release over the box
@@ -185,6 +187,9 @@ def main():
                     "(the box rim for the check right before opening) [m]")
     ap.add_argument("--finger-items", default="pringles,caramel", help="--cycle: items whose Dex1-1 angle is a second check (comma separated "
                     "item keys); not for a bag that squashes flat")
+    ap.add_argument("--grip-squeeze", type=float, default=1.2, help="--cycle, --finger-items: while closing and holding, the Dex1-1 target is "
+                    "never more than this far past where the fingers are [rad], so they press with a limited force instead of the motor's "
+                    "full one (which dents a can); 0 = close fully as for a bag")
     ap.add_argument("--finger-empty-below", type=float, default=0.8, help="--cycle, --finger-items: a Dex1-1 angle below this [rad] (after the "
                     "close, and at each check) means the fingers closed on nothing (the real empty gripper closes to 0.49)")
     ap.add_argument("--grip-still", type=float, default=0.3, help="--cycle, --finger-items: the fingers have stopped when they move less than "
@@ -539,12 +544,41 @@ def main():
     def walk_back(what):
         """Undo rec["walked"] in reverse order: the turn back, then the step the other way."""
         steps, rec["walked"] = list(rec.get("walked") or []), []
+        defer = rec.pop("defer", None)   # walked after the drop, undone last: kept in the robot's current frame
         for kind, done in steps[::-1]:
             if kind == "turn":
                 walk(0.0, -done, what)
+                if defer is not None:
+                    c, sn = np.cos(done), np.sin(done)
+                    defer = np.array([c * defer[0] - sn * defer[1], sn * defer[0] + c * defer[1]])
+            elif kind == "xy":
+                walk_xy(-done[0], -done[1], what)
             else:
                 walk(-done, 0.0, what)
+        if defer is not None and np.hypot(*defer) > 0.005:
+            walk_xy(-defer[0], -defer[1], what)
         rec["walked"] = []
+
+    def walk_xy(dx, dy, what):
+        """Forward dx and left dy at once (drop_box.walk_xy), in pieces of at most STEP_FAR, arm held; adds to rec["walked"]."""
+        n = max(1, int(np.ceil(max(abs(dx), abs(dy)) / DB.STEP_FAR - 1e-9)))
+        for _ in range(n):
+            px, py = dx / n, dy / n
+            T = max(abs(px), abs(py)) / DB.SPEED
+            if T < 0.05:
+                continue
+            say(f"{what}: walk {px:+.3f} m forward, {py:+.3f} m left ({T:.1f} s{', sim: not moving' if a.sim else ''})", "walk",
+                kind="xy", dx=round(px, 3), dy=round(py, 3))
+            t0 = time.monotonic()
+            try:
+                if a.sim:
+                    hold_still(T)
+                else:
+                    DB.walk_xy(loco, px, py, DB.SPEED, lambda: (send(last["q"], last["h"]), time.sleep(period)))
+            finally:
+                f = min(1.0, (time.monotonic() - t0) / T)
+                rec["walked"].append(("xy", (px * f, py * f)))
+            hold_still(a.walk_settle)
 
     # stdin: one reader thread. Plans are loaded and checked there, so the 50 Hz hold loop never waits on a file.
     inbox = queue.Queue()
@@ -798,6 +832,10 @@ def main():
         held = f is not None and f >= a.finger_empty_below
         say(f"grip: {'no finger reading' if f is None else f'stopped at {f:.2f} rad'} after {dt:.1f} s -> {'held' if held else 'empty'}",
             "grip", angle=f, held=held)
+        if held and a.grip_squeeze > 0:   # hold it there with the limited force: every later HAND_CLOSED of this pick is this target
+            globals()["HAND_CLOSED"] = max(0.0, float(f) - a.grip_squeeze)
+            send(last["q"], HAND_CLOSED)
+            print(f"grip: held with the target {HAND_CLOSED:.2f} rad ({a.grip_squeeze:g} rad past the fingers)", flush=True)
         return held
 
     def release_open():
@@ -880,7 +918,17 @@ def main():
         say("approach"); play(pl["approach"], HAND_OPEN, pl["dts"]["approach"])
         say("reach"); play(pl["reach"], HAND_OPEN, pl["dts"]["reach"])
         t_close = time.monotonic()
-        say("close"); line(last["q"], last["q"], HAND_OPEN, HAND_CLOSED, dur=a.close_s)
+        globals()["HAND_CLOSED"] = 0.0   # a soft grip of the pick before may have raised it
+        say("close")
+        if a.cycle and uses_finger(pl) and a.grip_squeeze > 0:
+            # a can or a box: the same ramp, but the target stops --grip-squeeze past the measured fingers once they meet the item
+            n_close = max(1, int(round(a.close_s / period)))
+            for k_close in range(1, n_close + 1):
+                f_now = finger_now()
+                ramp = HAND_OPEN * (1.0 - k_close / n_close)
+                send(last["q"], ramp if f_now is None else max(ramp, f_now - a.grip_squeeze)); time.sleep(period)
+        else:
+            line(last["q"], last["q"], HAND_OPEN, HAND_CLOSED, dur=a.close_s)
         lift = pl["lift"]
         if a.cycle and uses_finger(pl) and not grip_held(pl, t_close):   # closed on nothing: open, back the way it came, retry
             phase("return")
@@ -1035,26 +1083,138 @@ def main():
         what = f"back {back_m:.2f} m, {'right' if turn < 0 else 'left'} {abs(np.degrees(turn)):.0f} deg"
         say(f"carry: done ({what}); holding for the place", "carried", back=back_m, turn_deg=round(float(np.degrees(turn)), 1))
         print(f"task: carried {pl.get('item') or ''}".rstrip(), flush=True); ev("task", result="carried", item=pl.get("item"))
-        wait_enter("holding; Enter (Release) walks back, opens over the basket and goes back to init; Stop walks back and holds at init")
+        while True:
+            box = wait_enter("holding; Enter (Release) walks back, opens over the basket and goes back to init; drop N walks to "
+                             "box N and drops; Stop walks back and holds at init", drops=True)
+            if box is None or drop_into_box(box):
+                break
         rec["going_back"] = True
         phase("return")
-        home_over_basket(pl, lift, i_chk, i_hist_chk, "walking back")
+        if rec["placed"]:   # arms already down by the waist
+            say("walking back"); walk_back("back")
+            ry = float(pl.get("reach_yaw") or 0.0)
+            if abs(ry) > 1e-6:
+                say("turning back"); turn_waist(-ry)
+        else:
+            home_over_basket(pl, lift, i_chk, i_hist_chk, "walking back")
         rec["going_back"] = False
         return "carried"
 
-    def wait_enter(text):
+    def drop_into_box(box):
+        """From the carried hold: look-and-walk rounds until the pads are over box's opening, open, arms down by the waist
+        (--pre-path backwards). False (still holding, nothing opened) when refused."""
+        if a.sim and not os.environ.get("DROP_SIM_XYZ"):
+            say("drop: no camera in sim; still holding", "drop refused"); return False
+        if pre is None:
+            say("drop: needs --pre-path for the arms-down pose; still holding", "drop refused"); return False
+        q29 = lambda: s.measured_q(list(range(29)))  # noqa: E731
+        tick = lambda: (send(last["q"], last["h"]), time.sleep(period))  # noqa: E731
+        if a.sim:
+            sim_xyz = np.array([float(v) for v in os.environ["DROP_SIM_XYZ"].split(",")])
+            look = lambda: ({}, sim_xyz - np.array(sum((np.array(d) for k, d in rec["walked"] if k == "xy"), np.zeros(2)).tolist() + [0.0]),  # noqa: E731
+                            "sim", None)
+        else:
+            if rec.get("looker") is None:
+                rec["looker"] = DB.in_thread(lambda: DB.Looker(q29), tick)
+            look = lambda: DB.in_thread(lambda: rec["looker"].look(box), tick)  # noqa: E731
+        phase("place")
+        walked0 = len(rec["walked"])
+        walked = np.zeros(2)
+        err = None
+        for r in range(1, DB.ROUNDS + 1):
+            _, xyz, why, front = look()
+            if xyz is None:
+                say(f"drop: {why}; still holding", "drop refused", why=why)
+                return back_from_drop(walked0)
+            tcp = DB.pads(q29())
+            err, above = np.array([xyz[0] - tcp[0], xyz[1] - tcp[1]]), float(tcp[2] - xyz[2])
+            say(f"drop round {r}: {why}; opening {np.round(xyz, 3).tolist()}, pads {np.round(tcp, 3).tolist()}: "
+                f"error {err[0]:+.3f} forward, {err[1]:+.3f} left, pads {above:.2f} m above the rim", "drop look",
+                err=np.round(err, 3).tolist(), above=round(above, 3))
+            if above < DB.CLEAR:
+                say(f"drop: pads only {above:.2f} m above the rim (needs {DB.CLEAR}); still holding", "drop refused")
+                return back_from_drop(walked0)
+            if np.hypot(*err) <= DB.TOL:
+                break
+            dx, dy, lim = DB.plan_step(err, walked, DB.MAX_FWD, DB.MAX_SIDE)
+            dx, lim = DB.limit_front(dx, front, lim)
+            if max(abs(dx), abs(dy)) < 0.005:
+                say(f"drop: nothing left to walk within the limits ({lim})")
+                break
+            if lim:
+                print(f"drop: {lim}", flush=True)
+            walk_xy(dx, dy, "drop")
+            walked += (dx, dy)
+        else:
+            _, xyz, why, _ = look()
+            if xyz is not None:
+                tcp = DB.pads(q29())
+                err = np.array([xyz[0] - tcp[0], xyz[1] - tcp[1]])
+        if err is None or np.hypot(*err) > DB.DROP_TOL:
+            say(f"drop: pads {'?' if err is None else f'{np.hypot(*err):.3f}'} m from the opening (over {DB.DROP_TOL}); still holding",
+                "drop refused")
+            return back_from_drop(walked0)
+        rec["watch"] = None
+        release_open()
+        hold_still(1.0)   # the item falls into the box
+        rec["placed"] = True
+        say("drop: released over the box", "placed")
+        for d in DB.BACK_AFTER_DROP:   # away from the table before the arms come down; walked back last (walk_back)
+            T = d / DB.SPEED
+            say(f"drop: step back {d:.2f} m ({T:.1f} s{', sim: not moving' if a.sim else ''})", "walk", kind="back", amount=-d)
+            t0 = time.monotonic()
+            try:
+                if a.sim:
+                    hold_still(T)
+                else:
+                    DB.walk_xy(loco, -d, 0.0, DB.SPEED, lambda: (send(last["q"], last["h"]), time.sleep(period)))
+            finally:
+                rec["defer"] = rec.get("defer", np.zeros(2)) + (-d * min(1.0, (time.monotonic() - t0) / T), 0.0)
+            hold_still(a.walk_settle)
+        say("drop: arms down")
+        tgt = last["q"].copy(); tgt[LEFT] = pre[-1][LEFT]
+        tgt = np.where(np.isnan(tgt), last["q"], tgt)
+        line(last["q"].copy(), tgt, last["h"], last["h"], speed=a.line_speed)
+        along(pre[::-1], last["h"])
+        rec["at_low"] = True
+        return True
+
+    def back_from_drop(walked0):
+        """A refused drop: walk back the drop's own steps (the carry walk stays) and keep holding."""
+        steps = rec["walked"][walked0:]
+        del rec["walked"][walked0:]
+        for kind, done in steps[::-1]:
+            walk_xy(-done[0], -done[1], "drop back")
+            del rec["walked"][walked0:]
+        return False
+
+    def wait_enter(text, drops=False):
         """Hold the arm where it is until an empty line (Release). A "stop" line raises Stopped (through send).
+        drops=True: a "drop N" line (also one sent during the motion before) ends it too: -> N; Release -> None.
         --sim: this Release takes the same way back as on the robot, not sim_back (which opens where the hand is)."""
-        while take() is not None:   # lines typed during the motion are dropped: only an Enter after "holding" releases
-            pass
+        def drop_no(m):
+            if drops and m and m[0] == "other" and m[1].split()[0] == "drop":
+                try:
+                    return int(m[1].split()[1])
+                except (IndexError, ValueError):
+                    print("drop: expected drop N (box number)", flush=True)
+            return None
+        early = None
+        while (m := take()) is not None:   # lines typed during the motion are dropped: only an Enter after "holding" releases
+            early = drop_no(m) or early
         say(text, "holding")
+        if early is not None:
+            return early
         while True:
             m = take()
             if m and m[0] == "enter":
                 rec["sim_stop"] = False
-                return
+                return None
+            if drop_no(m) is not None:
+                return drop_no(m)
             if m:
-                print("holding: only an empty line (Release) or stop is read now", flush=True)
+                print("holding: only an empty line (Release), drop N or stop is read now" if drops else
+                      "holding: only an empty line (Release) or stop is read now", flush=True)
             if a.sim and rec.get("sim_stop"):   # the reader marks a Release in a task for sim_back: the Enter is read above
                 time.sleep(period)
                 continue
@@ -1284,6 +1444,8 @@ def main():
                 elif res == "stopped":
                     task_end(False, "stopped (Stop)")
                 elif res in ("carried", "walk refused"):   # task line already printed; the Release that ended the hold ends the run
+                    if res == "carried" and rec["placed"]:
+                        task_end(True)
                     rec["in_task"] = False
                     phase("init")
                     say(f"cycle done: {res} (Release: back the same way, then weight 0)", "cycle done", result=res)
@@ -1320,11 +1482,14 @@ def main():
                 task_end(False, f"dropped during {rec['drop_stage']}")
             elif res == "stopped":
                 task_end(False, "stopped (Stop)")
-            elif res in ("carried", "walk refused"):
-                pass   # task line already printed
+            elif res in ("carried", "walk refused"):   # task line already printed
+                if res == "carried" and rec["placed"]:
+                    task_end(True)
             else:
                 task_end(rec["placed"], "" if rec["placed"] else "no place target or place skipped: dropped over the basket")
-        if pre is not None:
+        if pre is not None and rec.get("at_low"):
+            say("arms already down by the waist")
+        elif pre is not None:
             rec["sim_back"] = True   # --sim: already the way back (a Ctrl-C now ends at once)
             say("returning the same way"); along(pre[::-1], last["h"])
             if a.sim:
