@@ -28,6 +28,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 SPOT_R = 0.045          # the place looked at: this far around the point between the pads at the grasp [m]
+SPOT_ABOVE, SPOT_BELOW = 0.06, 0.30   # the pile is looked for this far above and below the point between the pads [m]
 SPOT_UP = 0.02          # points higher than this above the old surface are the hand or what it holds, not the pile [m]
 SPOT_MIN = 80           # depth readings needed on the place, before and now
 DOWN, SAME = 0.012, 0.005   # the surface went down by more than DOWN: taken; by less than SAME: still there [m]
@@ -41,8 +42,8 @@ def spot_check(before, depth, K, T_base_cam, p_grasp, r=SPOT_R):
         z = d[v, u].astype(float)
         return np.stack([(u - k[0, 2]) * z / k[0, 0], (v - k[1, 2]) * z / k[1, 1], z], 1) @ T[:3, :3].T + T[:3, 3]
 
-    def near(P):
-        return P[np.hypot(P[:, 0] - p_grasp[0], P[:, 1] - p_grasp[1]) < r]
+    def near(P):   # the pile around the grasp: not the arm above it (at the start pose it hangs over the basket), not the floor
+        return P[(np.hypot(P[:, 0] - p_grasp[0], P[:, 1] - p_grasp[1]) < r) & (P[:, 2] < p_grasp[2] + SPOT_ABOVE) & (P[:, 2] > p_grasp[2] - SPOT_BELOW)]
 
     old = near(cloud(before["depth"], before["K"], before["T_base_cam"]))
     out = {"n_before": int(len(old))}
