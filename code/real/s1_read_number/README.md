@@ -4,7 +4,7 @@
 
 `send_task.py` reads the display's order ("product → box number") and sends it to the conductor (`code/real/s6_integration/` on `main`, see its `TASK_API.md`) as `POST /task`. The conductor finds the boxes itself ("Scan boxes" on its page); with `--boxes` this program also sends where the numbered boxes stand as `POST /boxes`, which overwrites the conductor's own scan. It reads the head camera and the conductor's state only; it never commands the robot.
 
-The reading itself is the sort loop's perception in `../s6_integration/`: `perceive_vlm.read_order` for the display (needs the LLM), and `perceive_geometry.find_boxes`, `perceive_vlm.read_box_numbers` and `perceive_geometry.number_in_row` for the boxes.
+The reading itself is the sort loop's perception in `../s6_integration/`: `perceive_display.read` for the display (called by `perceive_vlm.read_order`: the LLM copies the screen's text and says where the screen is, then reads the screen again cut out and enlarged if a part is missing; EasyOCR in Japanese and English on Thor when the LLM is not set or does not answer, `DISPLAY_OCR=0` turns it off; the product and the number come only from the copied text, a digit marked as the box such as "→ 4番" first, never the digits of 53g or 12粒), and `perceive_geometry.find_boxes`, `perceive_vlm.read_box_numbers` and `perceive_geometry.number_in_row` for the boxes.
 
 ## Run (Thor)
 

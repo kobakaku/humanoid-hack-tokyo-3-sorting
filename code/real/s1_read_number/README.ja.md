@@ -6,7 +6,7 @@
 
 読み取りには、`../s6_integration/` にある自動の仕組みの認識を使います。
 
-- 表示: `perceive_vlm.read_order`（LLM が要る）
+- 表示: `perceive_display.read`（`perceive_vlm.read_order` から呼ばれる）。まず LLM が画面の文字を写して画面の位置を答え、足りなければ画面だけを切り出して拡大し、もう一度読ませます。LLM が無いか答えないときは Thor の EasyOCR（日本語＋英語）で読みます（`DISPLAY_OCR=0` で止まります）。商品名と番号は、写した文字からだけ決めます（「→ 4番」の数字が優先、53g や 12粒 の数字は使いません）
 - 箱: `perceive_geometry.find_boxes`、`perceive_vlm.read_box_numbers`、`perceive_geometry.number_in_row`
 
 ## 動かし方（Thor）

@@ -9,7 +9,7 @@ only sent if all of it keeps clear of the basket, the boxes and the robot's own 
   sort_loop.py --orders can:3 --replay frames/ # no robot: recorded frames, to check the logic
   sort_loop.py --stage carry --go              # first check on the robot: arm to the carry posture and back
 
---orders: product:box pairs, product one of can, bag, caramel. Without --orders the display is read (perceive_vlm).
+--orders: product:box pairs, product one of can, bag, caramel. Without --orders the display is read (perceive_display).
 Ctrl-C stops the motion where it is; the arms are given back to Unitree's controller when the program ends.
 """
 import argparse
@@ -22,6 +22,7 @@ import numpy as np
 import grasp as grasping
 import motion
 import perceive_geometry as geometry
+import perceive_display as display
 import perceive_held
 import perceive_sam as sam
 import perceive_vlm as vlm
@@ -62,6 +63,9 @@ BASKET_ROOM = 0.28        # the robot does not walk to a place closer than this 
 BASKET_SIZE = None        # find_basket tries the event's basket at its known size first, then a carton, then the outline
 MAX_OPENING = 0.55        # a basket opening longer than this is a wrong measurement [m]
 LOOK_SETTLE = 0.8         # stand still this long before a picture of the basket [s]
+STABLE_READS = 2          # the same order read this many times in a row is the order: a slide caught mid-change or a glare is not
+READS_PER_LOOK = 4        # readings tried from one waist yaw before the next yaw is tried
+REDO_AFTER = 30.0         # the judge moves the slide on only when the item is in the box: an order still shown this long after it was done is done again [s]
 USE_SAM = False           # outlines from SAM3 (set by --sam): bags came out in many small pieces on the real pile
 SAM_TIMEOUT = 5.0         # longest wait for the SAM3 server on Thor [s]
 MARKER_SIZE = 0.075       # side of the printed ArUco markers on the boxes (DICT_4X4_50, id = box number) [m]
@@ -85,6 +89,7 @@ class Sorter:
         self.walked = False         # the feet moved since the boxes were last measured
         self.lip = None             # how far the table sticks out in front of the near row of boxes, once measured [m]
         self.trip = []              # walks made towards the table since the robot left the basket: (dx, dy, dyaw)
+        self.display_xy = None      # where the display was last read (base frame, moved with each walk) [m]
         q = robot.q()
         self.q7, self.waist, self.hand = q[LEFT_ARM].copy(), np.array([q[12], q[14]]), motion.HAND_OPEN
         self.planner = motion.Planner(arm, motion.world_of(self.scene), q)
@@ -158,6 +163,8 @@ class Sorter:
             self.scene.basket.center, self.scene.basket.yaw = moved(self.scene.basket.center), self.scene.basket.yaw - dyaw
         for b in self.scene.boxes:
             b.center, b.yaw = moved(b.center), b.yaw - dyaw
+        if self.display_xy is not None:
+            self.display_xy = moved(self.display_xy)
         self._replan()
 
     def stand_for(self, xy, want, go, payload=None):
@@ -959,20 +966,59 @@ class Sorter:
         parts = ", ".join(f"{k} {v:.0f} s" for k, v in sorted(self.spent.items(), key=lambda kv: -kv[1]))
         self._print(f"{done} done; time spent: {parts}")
 
-    def run_display(self, go, seconds, display_yaw):
-        """Read the display, do the order, look at the display again, until the time is up. The same number never comes twice in a row."""
+    def display_yaws(self, given):
+        """Waist yaws to look at the display from: towards where it was last read first (it moves in the base frame
+        with every walk), then the given yaws."""
+        yaws = []
+        if self.display_xy is not None:
+            az = float(np.arctan2(self.display_xy[1], self.display_xy[0]))
+            yaws.append(float(np.clip(az, -WAIST_COVERS, WAIST_COVERS)))
+        return yaws + [y for y in given if all(abs(y - z) > 0.05 for z in yaws)]
+
+    def read_display(self, go, given_yaws):
+        """(kind, number) on the display, read the same STABLE_READS times in a row; (None, None) if not."""
+        for yaw in self.display_yaws(given_yaws):
+            try:
+                self.face(yaw, go, name="look at the display")
+            except motion.Rejected as e:
+                self.log(f"  cannot turn to {np.degrees(yaw):+.0f} deg to look at the display: {e}")
+                continue
+            last, seen = None, 0
+            for _ in range(READS_PER_LOOK):
+                frame = self.robot.frame()
+                r = display.read(frame.rgb)
+                if not r.ok:
+                    last, seen = None, 0
+                    continue
+                if r.screen is not None:
+                    self.display_xy = display.screen_point(frame, r.screen)[:2]
+                seen = seen + 1 if (r.kind, r.number) == last else 1
+                last = (r.kind, r.number)
+                if seen >= STABLE_READS:
+                    self.log(f"display ({r.source}): '{r.text}' -> {r.kind} to box {r.number}")
+                    return last
+            self.log(f"  display not read from {np.degrees(yaw):+.0f} deg" + (f" (last: '{r.text}')" if r.text else ""))
+        return None, None
+
+    def run_display(self, go, seconds, display_yaws, redo_after=REDO_AFTER):
+        """Read the display, do the order, look at the display again, until the time is up. The same number never
+        comes twice in a row, so a number equal to the last one done means the slide has not moved on yet; if it
+        still shows after redo_after seconds, the judge did not count it and it is done again (0: never)."""
         end = time.time() + seconds
         self.start(go)
-        done, last = 0, None
+        done, last, done_at = 0, None, 0.0
         while time.time() < end and self.left() >= ORDER_TIME:
-            self.face(display_yaw, go, name="look at the display")
-            kind, number = vlm.read_order(self.robot.frame().rgb)
-            if kind is None or number is None or number == last:
+            kind, number = self.read_display(go, display_yaws)
+            if kind is None or number is None:
                 self.robot.hold(1.0, self.q7, self.waist, self.hand)
                 continue
-            self.log(f"display: {kind} -> {number}")
+            if number == last:
+                if not redo_after or time.time() - done_at < redo_after:
+                    self.robot.hold(1.0, self.q7, self.waist, self.hand)
+                    continue
+                self.log(f"display still shows {kind} -> {number} {time.time() - done_at:.0f} s after it was done: doing it again")
             if self.one(kind, number, go):
-                done, last = done + 1, number
+                done, last, done_at = done + 1, number, time.time()
         self.finish(go)
         self.report(done)
         return done
@@ -1060,7 +1106,8 @@ def main():
     ap.add_argument("--no-walk", action="store_true", help="never move the feet (only what the waist and arm reach)")
     ap.add_argument("--minutes", type=float, default=5.0, help="time allowed (also with --orders); without --orders: follow the display this long")
     ap.add_argument("--start-on-enter", action="store_true", help="the clock starts when Enter is pressed (at the judge's signal), not at the first motion")
-    ap.add_argument("--display-yaw", type=float, default=0.0, help="waist yaw that faces the display, deg")
+    ap.add_argument("--display-yaw", default="0", help="waist yaws to look for the display from, deg, tried in order (e.g. -20,20)")
+    ap.add_argument("--redo-after", type=float, default=REDO_AFTER, help="an order still shown this long after it was done is done again, s (0: never)")
     ap.add_argument("--stage", choices=["all", "carry", "pick"], default="all",
                     help="carry: only raise the arm to the carry posture, wait for Enter, and take it back; "
                          "pick: take the first order's item, turn to its box and measure it, then let it go over the basket again")
@@ -1096,6 +1143,9 @@ def main():
         robot.engage()
     if a.start_on_enter and a.go and not a.replay:
         input("Enter starts the clock. ")
+    if not orders and a.stage == "all":
+        print("display: OCR fallback " + ("ready" if display.warm_up() else "not available") +
+              ", LLM " + ("set" if vlm.vlm_ready() else "not set (VLM_BASE_URL, VLM_MODEL)"))
     sorter.deadline = sorter.now() + 60 * a.minutes
     try:
         if a.stage == "carry":
@@ -1112,7 +1162,8 @@ def main():
             done = sorter.run(orders, go)
             print(f"{done} of {len(orders)} orders done" + ("" if go else " (plan only: nothing was sent)"))
         else:
-            print(f"{sorter.run_display(go, 60 * a.minutes, np.radians(a.display_yaw))} orders done")
+            yaws = [np.radians(float(v)) for v in a.display_yaw.split(",")]
+            print(f"{sorter.run_display(go, 60 * a.minutes, yaws, a.redo_after)} orders done")
     except (Stopped, motion.Rejected) as e:
         print(f"stopped: {e}")
         wait_for_person(a)

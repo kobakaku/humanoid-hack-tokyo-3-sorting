@@ -3,7 +3,7 @@
 Positions come from perceive_geometry.py; this module only puts names and numbers on what was found there.
 Each reader asks a vision LLM behind an OpenAI-compatible endpoint when VLM_BASE_URL is set, and falls back to
 a reader that needs no network (digit shapes for the box labels, colour and size for the items) when the endpoint
-is not set, late or wrong. The display has no fallback: without the LLM `read_order` returns (None, None).
+is not set, late or wrong. The display is read in perceive_display.py (LLM first, EasyOCR when the LLM is not there).
 
   VLM_BASE_URL   e.g. https://<pod>-8000.proxy.runpod.net/v1 (empty: no LLM)
   VLM_MODEL      model name served there
@@ -17,7 +17,6 @@ import json
 import os
 import re
 import sys
-import unicodedata
 import urllib.request
 from pathlib import Path
 
@@ -66,12 +65,12 @@ def _jpeg_url(rgb, long_side=768):
     return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
 
 
-def ask_text(images, prompt, max_tokens=200, timeout=None):
+def ask_text(images, prompt, max_tokens=200, timeout=None, long_side=768):
     """Send pictures and a question; return the answer's text, or None on any failure (also when it takes
-    longer than `timeout` seconds, VLM_TIMEOUT if not given)."""
+    longer than `timeout` seconds, VLM_TIMEOUT if not given). Pictures are shrunk to `long_side` pixels at most."""
     if not vlm_ready():
         return None
-    content = [{"type": "image_url", "image_url": {"url": _jpeg_url(im)}} for im in images]
+    content = [{"type": "image_url", "image_url": {"url": _jpeg_url(im, long_side)}} for im in images]
     content.append({"type": "text", "text": prompt})
     body = {"model": MODEL, "temperature": 0, "max_tokens": max_tokens,
             "messages": [{"role": "user", "content": content}]}
@@ -86,9 +85,9 @@ def ask_text(images, prompt, max_tokens=200, timeout=None):
         return None
 
 
-def ask(images, prompt, max_tokens=200):
+def ask(images, prompt, max_tokens=200, long_side=768):
     """Send pictures and a question; return the JSON object in the answer, or None on any failure."""
-    text = ask_text(images, prompt + "\nAnswer with one JSON object and nothing else.", max_tokens)
+    text = ask_text(images, prompt + "\nAnswer with one JSON object and nothing else.", max_tokens, long_side=long_side)
     try:
         return json.loads(text[text.index("{"):text.rindex("}") + 1])
     except (TypeError, ValueError) as e:
@@ -121,25 +120,9 @@ def _number(value):
 # ---------- the order on the display ----------
 
 def read_order(rgb):
-    """(kind, number) shown on the display, each None when it cannot be read.
-
-    The model only copies the text of the display; the product and the number are taken from that text here,
-    so that the items lying in view cannot stand in for a product name that is not written anywhere.
-    """
-    a = ask([rgb], "The picture is from a robot's head camera. Somewhere there may be a sign or a screen that shows one "
-                   "line of text: a product name, an arrow and a box number, for example 'ポテトチップス → 4'. "
-                   "Copy that line exactly as written. Do not use the number labels stuck on the cardboard boxes, "
-                   "the print on the products, or what the products look like. "
-                   'Give {"text": "<the line>"} or {"text": null} if there is no such sign.')
-    text = a.get("text") if a else None
-    if not isinstance(text, str):
-        return None, None
-    kinds = [k for k, names in PRODUCT_NAMES.items() if any(n.lower() in text.lower() for n in names[:-1])]
-    digits = [int(c) for c in unicodedata.normalize("NFKC", text) if c.isdigit() and int(c) in NUMBERS]
-    # a line that names no product, or more than one, is not the order
-    if len(kinds) != 1:
-        return None, None
-    return kinds[0], digits[-1] if digits else None
+    """(kind, number) shown on the display, each None when it cannot be read (perceive_display.py)."""
+    import perceive_display
+    return perceive_display.read_order(rgb)
 
 
 # ---------- the numbers on the boxes ----------
