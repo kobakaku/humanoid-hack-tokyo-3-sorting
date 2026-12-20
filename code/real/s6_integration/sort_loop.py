@@ -58,6 +58,7 @@ ORDER_TIME = 70.0         # no new order with less time than this left [s]
 PLACE_TIME = 25.0         # no place into a box with less time than this left: the item goes back into the basket [s]
 PER_ROW = 3               # boxes in one row on the table
 BOXES = 6                 # boxes on the table, numbered from 1
+BASKET_ROOM = 0.55        # the robot does not walk to a place closer than this to the middle of the basket [m]
 BASKET_SIZE = None        # find_basket tries the event's basket at its known size first, then a carton, then the outline
 MAX_OPENING = 0.55        # a basket opening longer than this is a wrong measurement [m]
 LOOK_SETTLE = 0.8         # stand still this long before a picture of the basket [s]
@@ -77,6 +78,8 @@ class Sorter:
         self.basket_yaw, self.box_yaws = basket_yaw, box_yaws
         self.scene = Scene()
         self.guessed = set()             # box numbers not read yet: their box in the map is only a place to go and look
+        self.sought = None               # where that place is: (number of the read box next to it, side of that box)
+        self.empty = set()               # such places where the robot stood and read no number
         self.rest = None            # arm and waist where the program found them
         self.recorder = None        # record_episodes.Recorder: each grasp is kept as a demonstration
         self.walked = False         # the feet moved since the boxes were last measured
@@ -205,7 +208,7 @@ class Sorter:
                 if old is None:
                     self.scene.boxes.append(box)
                 elif old.number is None and number is not None:
-                    self.scene.boxes[self.scene.boxes.index(old)] = box
+                    self.scene.boxes = [box if b is old else b for b in self.scene.boxes]
             self.log(f"  yaw {np.degrees(yaw):.0f} deg: boxes {[b.number for b in boxes]}")
         filled = geometry.number_in_row(self.scene.boxes)    # boxes whose label was hidden take their number from the row
         if filled:
@@ -574,16 +577,31 @@ class Sorter:
             self.log(f"  the number of box {number} has not been read yet: going to look for it near {np.round(box.center, 3)}")
         return box
 
+    def _unread(self, read):
+        """The boxes seen without a number that stand next to a read box at its height: only those are boxes on the
+        table for sure (the basket and other things can look like a box)."""
+        small, large = min(min(r.size) for r in read), max(max(r.size) for r in read)
+        gap = lambda b: min(np.linalg.norm(b.center - r.center) for r in read)
+        level = lambda b: min(abs(b.rim_z - r.rim_z) for r in read) < 0.05
+        return [b for b in self.scene.boxes if b.number is None and level(b) and 0.7 * small < gap(b) < 1.3 * large]
+
+    def _room(self, stance):
+        """True if the robot can stand at this place without stepping into the basket."""
+        basket = self.scene.basket
+        return basket is None or np.linalg.norm(np.asarray(stance) - basket.center) > BASKET_ROOM
+
     def _guess_box(self, number):
         """Where to look for a box whose number has not been read. The boxes stand in no known order, so this says only
         where an unread box is, not which one: a box that was seen without its number, else the free place next to the
-        read boxes that is nearest to their middle, the row behind them first."""
+        read boxes that is nearest to their middle, the row behind them first. A row holds PER_ROW boxes; places where
+        the robot stood and read nothing are left out."""
         read = [b for b in self.scene.boxes if b.number is not None and b.number not in self.guessed]
         if not read:
             raise motion.Rejected(f"box {number} cannot be looked for: no box number has been read")
         free = lambda p: all(np.linalg.norm(p - r.center) > 0.7 * min(r.size) for r in read)
         like = lambda b, p: Box(number=number, center=np.array(p, float), yaw=b.yaw, size=b.size.copy(), rim_z=b.rim_z, floor_z=b.floor_z)
-        blank = [b for b in self.scene.boxes if b.number is None and free(b.center)]
+        blank = self._unread(read)
+        self.sought = None
         if blank:
             b = min(blank, key=lambda b: np.hypot(*b.center))
             return like(b, b.center)
@@ -594,12 +612,18 @@ class Sorter:
             deep = deep if r.center @ deep > 0 else -deep           # away from the robot
             along = np.array([deep[1], -deep[0]])
             wide, long = r.size + 2 * geometry.BOX_WALL
+            full = sum(abs((o.center - r.center) @ deep) < long / 2 for o in read) >= PER_ROW     # every box of this row is read
             for side, step in enumerate((deep * long, along * wide, -along * wide)):
+                if (side == 0 and BOXES <= PER_ROW) or (side > 0 and full) or (r.number, side) in self.empty:
+                    continue
+                if not self._room(r.center + step - deep * (long / 2 + BOX_DIST)):     # no box where the basket stands
+                    continue
                 if free(r.center + step):
-                    spots.append((round(float(np.linalg.norm(r.center + step - middle)), 2), side > 0, len(spots), r, step))
+                    spots.append((round(float(np.linalg.norm(r.center + step - middle)), 2), side > 0, len(spots), r, step, side))
         if not spots:
             raise motion.Rejected(f"box {number} cannot be looked for: there is no free place next to the boxes that were read")
-        _, _, _, r, step = min(spots, key=lambda t: t[:3])
+        _, _, _, r, step, side = min(spots, key=lambda t: t[:3])
+        self.sought = (r.number, side)
         return like(r, r.center + step)
 
     def _check_spacing(self, number):
@@ -625,11 +649,18 @@ class Sorter:
             return self._check_spacing(number)
         deep = np.array([-np.sin(box.yaw), np.cos(box.yaw)])
         along = np.array([deep[1], -deep[0]])
-        front = min(b.center @ deep for b in self.scene.boxes)
-        near = min((b for b in self.scene.boxes if b.center @ deep < front + 0.05), key=lambda b: abs((b.center - box.center) @ along))
+        numbered = [b for b in self.scene.boxes if b.number is not None]
+        front = min(b.center @ deep for b in numbered)
+        near = min((b for b in numbered if b.center @ deep < front + 0.05), key=lambda b: abs((b.center - box.center) @ along))
         face = near.center - deep * near.size[1] / 2                # the label side of the box in front
-        yaw = float(np.clip(np.arctan2(face[1], face[0]), *motion.YAW_RANGE))
-        for lean in LOOK_LEANS:
+        yaws = [float(np.clip(np.arctan2(face[1], face[0]), *motion.YAW_RANGE))]
+        read = [b for b in numbered if b.number not in self.guessed]
+        if read:                                                    # the wanted box may be out of view to the side: a read box close by fixes the map too
+            b = min(read, key=lambda b: np.hypot(*b.center))
+            yaw = float(np.clip(np.arctan2(b.center[1], b.center[0]), *motion.YAW_RANGE))
+            if abs(yaw - yaws[0]) > 0.25:
+                yaws.append(yaw)
+        for yaw, lean in [(y, l) for y in yaws for l in LOOK_LEANS]:
             try:
                 turn = self.planner.turn(self.q7, self.waist, np.array([yaw, lean]), motion.HAND_CLOSED, payload, name="look at the boxes")
             except motion.Rejected:
@@ -659,7 +690,7 @@ class Sorter:
             return False
         box = next(b for b in self.scene.boxes if b.number == number)
         gap = lambda p: min(np.linalg.norm(p - r.center) for r in read)
-        blank = [b for b in self.scene.boxes if b.number is None and 0.7 * min(b.size) < gap(b.center) < 1.3 * max(b.size)]
+        blank = self._unread(read)
         if len(blank) == 1:
             b = blank[0]
             box.center, box.yaw, box.size, box.rim_z, box.floor_z = b.center, b.yaw, b.size, b.rim_z, b.floor_z
@@ -724,11 +755,8 @@ class Sorter:
         if self._only_one_left(number):
             self.guessed.discard(number)
         elif number in self.guessed:            # still not read: look where an unread box can be, as seen from here
-            try:
-                again = self._guess_box(number)
-                self.scene.boxes = [b for b in self.scene.boxes if b.number != number] + [again]
-            except motion.Rejected:
-                pass
+            self.scene.boxes = [b for b in self.scene.boxes if b.number != number]
+            self.scene.boxes.append(self._guess_box(number))
         now = next(b for b in self.scene.boxes if b.number == number)
         self.log(f"  boxes measured again from {', '.join(str(b.number) for b in seen)}: box {number} at {now.center.round(3)}"
                  + (f", {np.linalg.norm(now.center - before) * 1000:.0f} mm from where the others put it" if number not in self.guessed else ", its own number still not read"))
@@ -737,7 +765,7 @@ class Sorter:
     def _table_lip(self, frame):
         """How far the table reaches out in front of the near row of boxes, from the points seen below the boxes.
         The boxes do not stand at a fixed place on the table, so this is measured whenever the table front is in view."""
-        boxes = [b for b in self.scene.boxes if b.number not in self.guessed]
+        boxes = [b for b in self.scene.boxes if b.number is not None and b.number not in self.guessed]
         if not boxes:
             return
         b0 = boxes[0]
@@ -767,13 +795,16 @@ class Sorter:
             step = (-TURN_ROOM if not self.trip else 0.0, 0.0, float(np.clip(az, -TURN_MAX, TURN_MAX)))
         else:
             lip = TABLE_LIP if self.lip is None else max(self.lip, LIP_MIN)
-            edge = min(b.center @ deep - b.size[1] / 2 for b in self.scene.boxes) - lip
+            edge = min(b.center @ deep - b.size[1] / 2 for b in self.scene.boxes if b.number is not None) - lip
             to = None
             for _ in range(3):                                       # the room left for the walk's own error depends on its length
                 n = 0.0 if to is None else float(np.linalg.norm(to))
                 dist = max(BOX_DIST, box.center @ deep - (edge - TOES - FOOT_GAP - WALK_ERROR * min(n, LAST_STEP)))
                 to = box.center - deep * dist
             if np.linalg.norm(to) < STANCE_OK:
+                return False
+            if not self._room(to):
+                self.log(f"  not walking to the place in front of box {box.number}: the basket stands there")
                 return False
             n = np.linalg.norm(to)
             if n > LAST_STEP + 0.05:                                 # stop short, measure, and only then go up to the table
@@ -813,6 +844,8 @@ class Sorter:
                         raise
                     self.log(f"  cannot place in box {number} from here ({str(e).split(' | ')[0]}): stepping closer")
                     if not self._walk_to_box(box, payload, go):
+                        if number in self.guessed and self.sought:  # stood in front of the place and read no number there
+                            self.empty.add(self.sought)
                         raise
                     box = self._measure_box(number, payload, go)
             if go:

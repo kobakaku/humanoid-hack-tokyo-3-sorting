@@ -59,6 +59,8 @@ LAYOUT = {
     "box_body": 0.162,                     # height of the box body
     "box_flap": 0.083,                     # standing flaps above the body
     "box_numbers": [3, 2, 1, 6, 5, 4],     # near row left to right, then far row. 3 and 2 are seen; the rest is assumed
+    "boxes_per_row": 3,                    # 6 = all boxes in one row along the table front
+    "box_gap": 0.0,                        # free space between two boxes of a row
     "label_size": [0.11, 0.095],
     "label_height": 0.09,                  # label centre above the case top
     "marker_size": 0.0,                    # edge of the black square of an ArUco marker (DICT_4X4_50, ID = box number) on every box, 0 = none
@@ -181,7 +183,7 @@ def _marker_png(number):
 
 
 def _case_and_boxes(scene, world, L, files):
-    """Case with two rows of three open boxes. Returns {number: (centre xy, yaw of the label side)}."""
+    """Case with the open boxes on it, in rows of `boxes_per_row`. Returns {number: (centre xy, yaw of the label side)}."""
     th = np.radians(L["case_depth_axis_deg"])
     ud, ur = np.array([np.cos(th), np.sin(th)]), np.array([np.sin(th), -np.cos(th)])   # depth axis, row axis (robot's left to right)
     c0 = np.array(L["box_corner"])
@@ -209,8 +211,8 @@ def _case_and_boxes(scene, world, L, files):
     card = ".66 .49 .30 1"
     out = {}
     for k, number in enumerate(L["box_numbers"]):
-        i, j = k % 3, k // 3
-        c = c0 + ur * (i + 0.5) * w + ud * (j + 0.5) * dp
+        i, j = k % L["boxes_per_row"], k // L["boxes_per_row"]
+        c = c0 + ur * ((i + 0.5) * w + i * L["box_gap"]) + ud * (j + 0.5) * dp
         name = f"box{number}"
         _box(world, name + "_floor", (*c, top + t / 2), (dp, w, t), card, rot, solref=".004 1", priority="1")
         for s in (-1, 1):
