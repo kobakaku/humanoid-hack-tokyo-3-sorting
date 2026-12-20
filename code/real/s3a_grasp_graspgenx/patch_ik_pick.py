@@ -2,12 +2,13 @@
 checked out from the branch). Each change is an exact text replacement; a change whose old text is not there exactly
 once is left out and said so. The file is copied to <name>.bak-<time> before anything is written.
 
-  python patch_ik_pick.py <path to ik_pick.py> [--hang] [--look] [--look-basket] [--hint] [--budget] [--dry]
+  python patch_ik_pick.py <path to ik_pick.py> [--hang] [--look] [--look-basket] [--hint] [--soft-grip] [--budget] [--dry]
 
 --hang  carry and place as high as the held item reaches below the fingertips (pick_target.hang_below / clearances)
 --look  name SAM3 masks by the head-camera product classifier (pick_target.name_by_look): a part-hidden caramel box is found
 --look-basket  an ik_pick.py that already names the masks: also give the naming the basket (the wall strips are then no targets)
 --hint  tell shape_grasps which product it is, also for the can and the caramel box (their known shapes are then fitted)
+--soft-grip  ../s5_place/exec_pick.py: close on a can or a box with a limited force (the target stays --grip-squeeze past the fingers)
 --budget  core/ikpick.py next to it: stop trying the grasps of one item after PICK_BUDGET seconds and go on to the next item
 --dry   say what would change, write nothing
 Needs pick_target.py (and for --look core/product_classifier.py) from the same branch next to it.
@@ -53,6 +54,43 @@ LOOK_BASKET = [
 HINT = [
     ('hint={"chips": "bag"}.get(key)', 'hint={"chips": "bag", "pringles": "cylinder", "caramel": "box"}.get(key)'),
 ]
+SOFT_GRIP = [
+    ('''    ap.add_argument("--finger-empty-below", type=float, default=0.8,''',
+     '''    ap.add_argument("--grip-squeeze", type=float, default=1.2, help="--cycle, --finger-items: while closing and holding, the Dex1-1 target is "
+                    "never more than this far past where the fingers are [rad], so they press with a limited force instead of the motor's "
+                    "full one (which dents a can); 0 = close fully as for a bag")
+    ap.add_argument("--finger-empty-below", type=float, default=0.8,'''),
+    ('''        held = f is not None and f >= a.finger_empty_below
+        say(f"grip: {'no finger reading' if f is None else f'stopped at {f:.2f} rad'} after {dt:.1f} s -> {'held' if held else 'empty'}",
+            "grip", angle=f, held=held)
+        return held
+''',
+     '''        held = f is not None and f >= a.finger_empty_below
+        say(f"grip: {'no finger reading' if f is None else f'stopped at {f:.2f} rad'} after {dt:.1f} s -> {'held' if held else 'empty'}",
+            "grip", angle=f, held=held)
+        if held and a.grip_squeeze > 0:   # hold it there with the limited force: every later HAND_CLOSED of this pick is this target
+            globals()["HAND_CLOSED"] = max(0.0, float(f) - a.grip_squeeze)
+            send(last["q"], HAND_CLOSED)
+            print(f"grip: held with the target {HAND_CLOSED:.2f} rad ({a.grip_squeeze:g} rad past the fingers)", flush=True)
+        return held
+'''),
+    ('''        t_close = time.monotonic()
+        say("close"); line(last["q"], last["q"], HAND_OPEN, HAND_CLOSED, dur=a.close_s)
+''',
+     '''        t_close = time.monotonic()
+        globals()["HAND_CLOSED"] = 0.0   # a soft grip of the pick before may have raised it
+        say("close")
+        if a.cycle and uses_finger(pl) and a.grip_squeeze > 0:
+            # a can or a box: the same ramp, but the target stops --grip-squeeze past the measured fingers once they meet the item
+            n_close = max(1, int(round(a.close_s / period)))
+            for k_close in range(1, n_close + 1):
+                f_now = finger_now()
+                ramp = HAND_OPEN * (1.0 - k_close / n_close)
+                send(last["q"], ramp if f_now is None else max(ramp, f_now - a.grip_squeeze)); time.sleep(period)
+        else:
+            line(last["q"], last["q"], HAND_OPEN, HAND_CLOSED, dur=a.close_s)
+'''),
+]
 BUDGET = [
     ("MAX_GRASPS = 128 ", "PICK_BUDGET = 12.0      # one item's grasps are tried for at most this long [s]; then the next item gets its turn\nMAX_GRASPS = 128 "),
     ('''    for i in cand[:20]:
@@ -88,11 +126,12 @@ def patch(path, flag, changes, dry):
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    if len(args) != 1 or not ({"--hang", "--look", "--look-basket", "--hint", "--budget"} & set(sys.argv)):
+    if len(args) != 1 or not ({"--hang", "--look", "--look-basket", "--hint", "--soft-grip", "--budget"} & set(sys.argv)):
         sys.exit(__doc__)
     path, dry = args[0], "--dry" in sys.argv
     core = os.path.join(os.path.dirname(os.path.abspath(path)), "core", "ikpick.py")
-    for flag, target, changes in (("--hang", path, HANG), ("--look", path, LOOK), ("--look-basket", path, LOOK_BASKET), ("--hint", path, HINT), ("--budget", core, BUDGET)):
+    mover = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(path))), "s5_place", "exec_pick.py")
+    for flag, target, changes in (("--hang", path, HANG), ("--look", path, LOOK), ("--look-basket", path, LOOK_BASKET), ("--hint", path, HINT), ("--soft-grip", mover, SOFT_GRIP), ("--budget", core, BUDGET)):
         if flag in sys.argv:
             print(patch(target, flag, changes, dry))
 
