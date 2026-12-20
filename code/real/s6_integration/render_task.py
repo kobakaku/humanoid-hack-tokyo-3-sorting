@@ -38,7 +38,7 @@ def read(task_dir):
             info = r["task"]
         elif any(k in r for k in ("line", "note", "end")):
             events.append(r)
-        else:
+        elif "plan" not in r and "side_step" not in r:
             samples.append(r)
     return info, samples, events
 

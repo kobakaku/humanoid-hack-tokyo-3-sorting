@@ -165,6 +165,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}td{padding:4px 6px;bord
  <a id="hcl" href="/hand_check.png" target="_blank" style="display:none"><img id="hc" title="gripper check (click: full size)"></a>
  <span id="bcount" class="dim" style="font-size:13px"></span>
  <span style="margin-left:auto"></span>
+ <a href="http://127.0.0.1:8078/" title="Run review via the Thor SSH tunnel" target="_blank" rel="noopener">RoboTrail ↗</a>
  <button id="bhist" onclick="hist()">History ▸</button>
 </div>
 <div class="card" id="hist"><div class="dim" style="font-size:13px;margin-bottom:6px"><span id="follow"></span> · <a id="v3link" target="_blank">open 3D in a new tab</a></div><div id="scans" style="font-size:13px;margin-bottom:6px"></div><table id="htab"></table></div>

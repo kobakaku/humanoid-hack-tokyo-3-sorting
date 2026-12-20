@@ -12,9 +12,22 @@
 
 ![states](../images/states.svg)
 
+## Review runs in RoboTrail
+
+On Thor, start the [RoboTrail](../../packages/robotrail/README.md) observer from the checkout containing the adapter. `--data` points to the live checkout even if you run from a separate worktree.
+
+```sh
+T=/home/user/humanoid-hack-tokyo-3-sorting
+"$T/.venv/bin/python" -B code/real/s6_integration/run_review.py --data "$T/logs/g1replay"
+```
+
+From your laptop, run `ssh -N -L 8078:127.0.0.1:8078 user@<Thor-IP>`. Open the RoboTrail link on either dashboard or http://127.0.0.1:8078. Stop the observer with Ctrl-C; it never sends robot commands. No additional dependencies are needed in Thor's `.venv`.
+
+Each `tasks/*/rec.jsonl` becomes one run. New planner records link retries to their attempt folders. Older recordings may only identify the last render folder via `video.txt`. Images and video appear when available. An observed working-tree fingerprint is not proof of the code already loaded by a running process. Inspect the timeline for later recovery events, then label the actual result. Neither `carried` nor a gripper release proves delivery. Reviews and generated overlays stay in `logs/robotrail/`; keep the original recordings for playback.
+
 ## Carry with a walk
 
-Carry with a walk is enabled by default in `code/real/config/carry_walk.yaml`. Set `enabled: false` to plan a placement instead. The page reads it at the start of each run and passes `--carry-walk` to `exec_pick.py`.
+Carry with a walk is disabled by default in `code/real/config/carry_walk.yaml`. Set `enabled: true` to walk and hold instead of planning a placement. The page reads it at the start of each run and passes `--carry-walk` to `exec_pick.py`.
 
 1. After a passed lift check, the rest of the lift and the planned raise lift the item clear of the basket rim
 2. The G1 steps `back_m` (0.10 m) backwards, then turns `turn_deg` (−90: right) on the spot with Unitree's gait (`LocoClient`). The arm, waist and gripper are held, and the waist does not turn. The turn stops at the angle on the pelvis IMU, or at 1.3 times its time

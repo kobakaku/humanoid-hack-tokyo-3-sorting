@@ -12,9 +12,22 @@
 
 ![状態遷移](../images/states.svg)
 
+## RoboTrail で実行を確認する
+
+Thor で、連携スクリプトが入っている作業ツリーから [RoboTrail](../../packages/robotrail/README.ja.md) を起動する。別の作業ツリーで起動する場合も、`--data` には実機側の記録先を指定する。
+
+```sh
+T=/home/user/humanoid-hack-tokyo-3-sorting
+"$T/.venv/bin/python" -B code/real/s6_integration/run_review.py --data "$T/logs/g1replay"
+```
+
+手元の PC で `ssh -N -L 8078:127.0.0.1:8078 user@<Thor-IP>` を実行し、どちらかのダッシュボードの RoboTrail リンクか http://127.0.0.1:8078 を開く。Ctrl-C で終了する。ロボットへの指令は送らない。Thor の `.venv` に追加パッケージは不要。
+
+`tasks/*/rec.jsonl` ごとに 1 件の実行を表示する。新しい記録では再試行ごとに計画フォルダを紐付ける。古い記録では `video.txt` から最後の描画先しか分からない場合がある。画像や動画は準備ができ次第表示する。観測時の作業ツリーのハッシュは、実行中のプロセスが既に読み込んだコードと同一とは限らない。復帰動作も時系列で確認し、実際の結果を手動で記録する。`carried` や指を開いた記録だけでは箱への投入を確認できない。評価と重ね描き画像は `logs/robotrail/` に保存する。再生には元の記録を残しておく。
+
 ## 歩いて運ぶ
 
-`code/real/config/carry_walk.yaml` では既定で歩いて運ぶ設定になっている。箱に置く動作を計画するには `enabled: false` にする。ページは run を始めるたびにこれを読み、`exec_pick.py` に `--carry-walk` を渡す。
+`code/real/config/carry_walk.yaml` では既定で歩行はオフ。箱に置く動作の代わりに歩いて保持するには `enabled: true` にする。ページは run を始めるたびにこれを読み、`exec_pick.py` に `--carry-walk` を渡す。
 
 1. つかんだかの確認（持ち上げたところ）が通ったら、持ち上げの残りと計画した持ち上げで、品物をかごの縁より上に出す
 2. G1 は `back_m`（0.10 m）後ろへ下がり、その場で `turn_deg`（−90：右）回る。Unitree の歩き（`LocoClient`）を使う。腕・腰・グリッパーはそのまま保持し、腰はひねらない。回るのは、骨盤の IMU でその角度になるまで（最長で、その時間の 1.3 倍）

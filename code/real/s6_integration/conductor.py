@@ -308,6 +308,8 @@ class PlanJob:
             self.saved = f
         self.extra = EXEC.plan_args(avoid=at_init) + CONDUCT.place_args(item)   # --waist-deg (reach yaws) always, as the cycle plans; --avoid only in the cycle
         self.place_xyz = CONDUCT.box_xyz() if "--place" in self.extra else None   # the box point this plan places at (place check)
+        # Keep the owner even if a Stop or a new order arrives before the planner returns.
+        self.record_task = CONDUCT.task if at_init and CONDUCT.task and CONDUCT.task['state'] in ('running', 'waiting') else None
         self.t0 = time.time()
         self._set("frame")
         threading.Thread(target=self._run, daemon=True).start()
@@ -317,6 +319,19 @@ class PlanJob:
         self.state, self.t_state = st, time.time()
         if reason:
             self.reason = reason
+
+        if st in ("done", "failed"):
+            self._record_plan(st, reason)
+
+    def _record_plan(self, state, reason=""):
+        if self.record_task is None:
+            return
+        try:
+            REC.event("plan", {"started": self.t0, "state": state, "reason": reason,
+                              "attempt": Path(self.attempt_dir).name if self.attempt_dir else None,
+                              "place_xyz": self.place_xyz}, owner=self.record_task)
+        except (OSError, TypeError, ValueError) as exc:
+            print("Could not record plan:", exc, flush=True)
 
     def _run(self):
         ts = time.strftime("%Y%m%d-%H%M%S")
@@ -389,7 +404,9 @@ class PlanJob:
                     self.log.append(line.strip()[:300])
                     try:
                         j = json.loads(line)
-                        self.attempt_dir = j.get("attempt_dir") or self.attempt_dir
+                        if j.get("attempt_dir") and j["attempt_dir"] != self.attempt_dir:
+                            self.attempt_dir = j["attempt_dir"]
+                            self._record_plan("planning")
                         self.tcp = (j.get("plan") or {}).get("tcp_xyz") or self.tcp
                         if "basket" in j and j["basket"] is None and not self.box:
                             self.basket_none = True   # auto basket search found nothing: planned without walls
@@ -1343,19 +1360,24 @@ class TaskRecorder:
 
     def __init__(self):
         self.dir, self.f, self.stop_ev, self.lock = None, None, threading.Event(), threading.Lock()
+        self.owner = None
 
     def start(self, t):
         self.stop(render=True)   # a task that never said done/failed: close and render it too
         self.dir = TASKS_DIR / f"{t['id']:04d}_{time.strftime('%Y%m%d-%H%M%S')}"
         (self.dir / "head").mkdir(parents=True, exist_ok=True)
         self.f = open(self.dir / "rec.jsonl", "a")
+        self.owner = t
         self.event("task", {"id": t["id"], "item": t["item"], "item_en": t.get("item_en"), "box": t["box"], "sim": MODE["sim"],
-                            "boxes": {k: v["xyz"] for k, v in BOXES.items()}})
+                            "source": t.get("source"), "display": AUTO.order if t.get("source") == "auto" else None,
+                            "boxes": {k: v["xyz"] for k, v in BOXES.items()}, "schema": 2})
         self.stop_ev = threading.Event()
         threading.Thread(target=self._run, args=(self.stop_ev, self.f, self.dir), daemon=True).start()
 
-    def event(self, kind, val):
+    def event(self, kind, val, owner=None):
         with self.lock:
+            if owner is not None and self.owner is not owner:
+                return
             if self.f is not None and not self.f.closed:
                 self.f.write(json.dumps({"t": round(time.time(), 3), kind: val}, default=float) + "\n")
                 self.f.flush()
@@ -1388,6 +1410,7 @@ class TaskRecorder:
     def stop(self, render=False, only=None):
         if self.dir is None or (only is not None and self.dir != only):   # only: the task that ended (a new one may have started)
             return
+        self.owner = None
         self.stop_ev.set()
         time.sleep(0.3)
         with self.lock:
@@ -1511,7 +1534,7 @@ class Conductor:
             task["side_step"] = step
             if self.task is task:
                 self._save()
-        REC.event("side_step", step)
+        REC.event("side_step", step, owner=task)
 
     def _save(self):
         save_json(TASK_FILE, self.view())
