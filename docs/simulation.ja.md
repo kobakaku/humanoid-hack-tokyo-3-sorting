@@ -11,6 +11,17 @@ python -m pip install -r code/sim/requirements.txt
 python code/sim/test_benchmark.py
 ```
 
+## レベル 1：混載かごから商品を 1 個取り、箱のない台に置く
+
+```bash
+python code/sim/chair_loop.py --table --riser --seed 4
+mjpython code/sim/chair_loop.py --table --riser --seed 4 --view
+```
+
+`--table` では商品 20 個を混載し、配送先の箱を置かない。番号表示を使わず、シミュレーションの RGB-D 画像を 2 回取得し、既存の接触・試し持ち上げ・滑りの判定を使う。高いホーム姿勢に戻ってから腰のヨー角を 0 にし、台の上で静止して離す。台への直接接触、商品全体が台の端より内側にあること、静止を確認し、腕を引いてかごに向き直った後に再度確認する。表示する `drop` は開く直前の商品下端と台の隙間。合格しても衝撃の小ささや実機の安全性は保証しない。座面に直接置く場合は `--riser` を省略する。`--table` と `--tasks` は併用できない。
+
+既定ではシミュレーションの幾何判定を使い、[Astra によるオフライン確認](steps/2a-find-items.ja.md)とは別に動作する。実機への指令は生成しない。
+
 ## 2 タスクの連続再生
 
 ```sh

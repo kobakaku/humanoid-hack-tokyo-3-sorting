@@ -10,6 +10,21 @@
 | **🛠 使うもの** | [PICO](https://www.picoxr.com/global)＋[xr_teleoperate](https://github.com/unitreerobotics/xr_teleoperate) |
 | **✅ 完了の目安** | かごの底と 6 個の箱に届く動かし方が決まる |
 
+## デモの受信専用記録
+
+[record.py](../../code/real/s0b_teleop/record.py) は関節実測値・左ハンドの状態・既存のカメラ配信を受信するだけで、テレオペを起動せず指令も送信しない。承認済みの収録時に、テレオペとは別にプロジェクトの環境で実行する。
+
+```bash
+.venv/bin/python code/real/s0b_teleop/record.py --capture pickup_pringles --seconds 20
+.venv/bin/python code/real/s0b_teleop/record.py --inspect records/trajectory-EXAMPLE
+```
+
+`--inspect` には表示されたディレクトリを指定する（オフライン、SDK 不要）。Ctrl-C で収録を終了する。動作ごとにラベルを付け、空振りや滑りも残し、確認後に `clip.json` の `outcome` に結果を記入する。既定値は `unknown`。`records/` 内で非公開に保つ。30 Hz で約 65 MB/秒、1 回の上限は 120 秒。
+
+- 連番 NPZ に頭部の実画像、位置合わせ済み深度（m）、K、両方の受信時刻を保存する。露光時刻ではない。[Astra による確認](2a-find-items.ja.md)を参照。
+- `states.npz` の `q` と `dq` は `joint_ids` 12～28 の実測値（rad、rad/s、目標 100 Hz）。`joint_time` の列は Unix 秒、単調時計の秒、ロボットの tick、mode_machine。`hand` は Unix 秒、単調時計の秒、q、dq、推定トルク、モーターエラー、応答連番、累積棄却数、検証済みストリーム ID（0 は未検証）。
+- `frame_time` は色と深度の受信時刻。`joint_bracket` と `hand_bracket` は各組の前後のサンプル番号で、−1 は欠損または 100 ms 以上の間隔を表す。使用前に間隔、時刻差、途絶を確認する。ハンドの検証には [PC2 パッチ](../setup/g1.ja.md)が必要。記録を実機への指令に使ったり、ハンドの時系列を逆再生したりしない。
+
 ## Thor で動かす
 
 Thor の `.conda-teleop`（Python 3.10、Pinocchio 3.1 と casadi）に入っている。G1 のハンドが片手だけでも動くように、[s0b_teleop/xr_teleoperate.patch](../../code/real/s0b_teleop/xr_teleoperate.patch) を当ててある（元は左右両方のハンドの状態が届くまで待ち続ける）。
@@ -40,6 +55,7 @@ cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/
 
 - `http://<Thor の IP>:8090` を開く（8080 は頭のカメラの [view_server.py](../../code/real/view_server.py) が使う）。`--send` を外すとモデルだけで動く
 - **Engage** を押すまで何も送らない。Engage は今の腕の角度から始め、`rt/arm_sdk` の重みを 2 秒で 0→1 にする。**Release**・ブラウザを閉じる・Ctrl-C で 2 秒で 1→0
+- Web テレオペと `goto_pose.py` は、制御開始前に `rt/lowstate` を 2 回受信し、tick が進んだことを確認する。tick が 100 ms 以上進まない、逆行する、`mode_machine` が変わる、または腕・腰の角度が不正な場合、ハンドの送信を止め、最後の目標角のまま腕の制御の重みを徐々に 0 に戻す。自動では再開しない。通信断では解除指令も届かない場合があり、非常停止の代わりにはならない。
 - 右腕の矢印は触らない（Engage のときの位置を保つ）。xr_teleoperate・hand.py・下の goto_pose.py と同時に動かさない
 - `--record` で記録のボタンが出る（xr_teleoperate の `EpisodeWriter` の形。画像はモデルから描いたもの）
 

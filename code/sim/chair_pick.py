@@ -74,8 +74,8 @@ def stage_cartons(m):
         )
 
 
-def practice_scene(mixed=False, seed=4, *, riser=False):
-    m = build(centered=True, seed=seed, riser=riser)
+def practice_scene(mixed=False, seed=4, *, riser=False, table=False):
+    m = build(centered=True, seed=seed, riser=riser, table=table)
     if not mixed:
         stage_cartons(m)
     # These contact assumptions are local to the loaded trial, not hardware values.
@@ -185,6 +185,14 @@ class Transfer(Reach):
 
     def placement(self, box, kind):
         # This part is independent of the image, pickup pixel and VLM answer.
+        if box is None:
+            if not self.table:
+                raise Rejected("Table route requires a bare table")
+            surface = self.m.geom("table")
+            height = {"can": 0.15, "caramel": 0.20}[kind]
+            target = surface.pos + [0.15, 0.13, surface.size[2] + height]
+            pose = self.ik(np.r_[0.0, PLACE_SEED], target, np.array([0.0, 0.0, -1.0]))
+            return np.r_[0.0, HOME], pose, target
         yaw, tilt_deg, dx, dy = RELEASE[kind][box - 1]
         turned = np.r_[np.deg2rad(yaw), HOME]
         target = self.m.geom(f"bin_{box - 1}_floor").pos.copy()
@@ -222,9 +230,9 @@ class Trial:
         self.frames = []
         self.labels = []
         self.delivered = {}
-        self.rim = max(
-            w.pos[2] + w.size[2] for w in (m.geom(f"bin_{i}_side1") for i in range(6))
-        )
+        obstacles = [m.geom("basket_side1"), m.geom("table")]
+        obstacles.extend(m.geom(f"bin_{i - 1}_side1") for i in planner.targets)
+        self.rim = max(w.pos[2] + w.size[2] for w in obstacles)
         self.clear_grasp()
 
     def clear_grasp(self):
@@ -342,9 +350,13 @@ class Trial:
         return abs(rotation) @ size
 
     def inside_opening(self, box, obj):
-        floor = self.m.geom(f"bin_{box - 1}_floor")
-        wall = self.m.geom(f"bin_{box - 1}_side1")
-        inside = floor.size[:2] - 2 * wall.size[0]
+        if box is None:
+            floor = self.m.geom("table")
+            inside = floor.size[:2]
+        else:
+            floor = self.m.geom(f"bin_{box - 1}_floor")
+            wall = self.m.geom(f"bin_{box - 1}_side1")
+            inside = floor.size[:2] - 2 * wall.size[0]
         return np.all(
             abs(self.d.xpos[obj, :2] - floor.pos[:2]) + self.extent(obj)[:2]
             < inside - 0.005
@@ -353,6 +365,12 @@ class Trial:
     def release_ready(self, box, target):
         d = self.d
         self.verify_lift()
+        if box is None:
+            table = self.m.geom("table")
+            bottom = d.xpos[self.obj, 2] - self.extent(self.obj)[2]
+            if not self.plan.table or bottom <= table.pos[2] + table.size[2]:
+                raise Rejected("Payload not clear of bare table")
+            self.release_gap = bottom - table.pos[2] - table.size[2]
         v = self.m.body(self.obj).dofadr[0]
         if not (
             self.stable >= 0.2
@@ -368,13 +386,22 @@ class Trial:
         m, d = self.m, self.d
         expected = {**self.delivered, self.obj: box}
         for obj, slot in expected.items():
-            floor = m.geom(f"bin_{slot - 1}_floor")
-            wall = m.geom(f"bin_{slot - 1}_side1")
             z, half = d.xpos[obj, 2], self.extent(obj)[2]
+            if slot is None:
+                floor = m.geom("table")
+                if not any(
+                    floor.id in pair and obj in m.geom_bodyid[pair]
+                    for pair in d.contact.geom
+                ):
+                    raise Rejected("No direct tabletop support")
+            else:
+                floor = m.geom(f"bin_{slot - 1}_floor")
+                wall = m.geom(f"bin_{slot - 1}_side1")
+                if not z + half < wall.pos[2] + wall.size[2]:
+                    raise Rejected("Payload above box rim")
             v = m.body(obj).dofadr[0]
             if not (
                 self.inside_opening(slot, obj)
-                and z + half < wall.pos[2] + wall.size[2]
                 and z - half >= floor.pos[2] + floor.size[2] - 0.001
                 and np.linalg.norm(d.qvel[v : v + 3]) < 0.03
                 and np.linalg.norm(d.qvel[v + 3 : v + 6]) < 0.5
@@ -422,11 +449,18 @@ class Trial:
         self.verify_pose(home)
         turned, end, target = route
         self.check_turn_gap()
-        self.move("Turn to boxes", turned, closed, 2.2, True, check_gap=True)
+        goal = "table" if box is None else "boxes"
+        self.move(f"Turn to {goal}", turned, closed, 2.2, True, check_gap=True)
         self.move("Settle yaw", turned, closed, 0.3, True, check_gap=True)
         self.verify_pose(turned)
         self.check_turn_gap()
-        self.move("Move over box", end, closed, 1.6, True)
+        self.move(
+            "Move over table" if box is None else "Move over box",
+            end,
+            closed,
+            1.6,
+            True,
+        )
         self.move("Stop and check clearance", end, closed, 0.4, True)
         self.release_ready(box, target)
         self.holding = False

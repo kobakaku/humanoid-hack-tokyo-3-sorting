@@ -176,6 +176,53 @@ class LoadedTransfer(unittest.TestCase):
         self.assertTrue(planner.m.body(trial.obj).name.startswith("can_"))
         self.assertLess(trial.drift, 0.01)
 
+    def test_level_one_table_and_return(self):
+        planner = Transfer(practice_scene(mixed=True, seed=4, riser=True, table=True))
+        loop = Loop(planner)
+        self.assertFalse(planner.targets)
+        self.assertEqual(len(loop.products), 20)
+        image = Image.new("RGB", (640, 480))
+        # Two distinct RGB-D measurements from before and after approach.
+        scans = []
+        for pixel, center, normal in [
+            (
+                (169, 256),
+                [0.39338137, 0.54082438, 0.82772361],
+                [-0.02494631, 0.00797375, 0.99965699],
+            ),
+            (
+                (170, 255),
+                [0.39352371, 0.54068154, 0.82768059],
+                [-0.02297313, 0.00636322, 0.99971583],
+            ),
+        ]:
+            up = np.array(normal)
+            jaws = np.array([1.0, 0, 0]) - up[0] * up
+            choice = Candidate(
+                pixel, np.array(center), jaws / np.linalg.norm(jaws), "can", up
+            )
+            scans.append((image, [choice]))
+        with patch("chair_loop.detect", side_effect=scans):
+            loop.task(1, None)
+        self.assertEqual(loop.delivered, {loop.obj: None})
+        self.assertGreater(loop.release_gap, 0)
+        self.assertGreaterEqual(loop.turn_gap, MIN_TURN_GAP)
+        loop.check_joints(planner.start)
+        begin, end = (
+            loop.labels.index(phase)
+            for phase in ("Move over table", "Retract / arm only")
+        )
+        self.assertIn("Release", loop.labels[begin:end])
+        self.assertLess(
+            np.ptp(np.asarray(loop.frames[begin:end])[:, planner.q[0]]), 0.01
+        )
+        # A product suspended above the surface must not pass a footprint-only check.
+        z = planner.m.jnt_qposadr[planner.m.body(loop.obj).jntadr[0]] + 2
+        loop.d.qpos[z] += 0.05
+        mj.mj_forward(planner.m, loop.d)
+        with self.assertRaisesRegex(Rejected, "direct tabletop support"):
+            loop.verify_result(None)
+
     def test_continuous_handoff(self):
         loop = Loop(self.planner)
         image = Image.new("RGB", (640, 480))

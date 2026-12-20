@@ -11,6 +11,17 @@ python -m pip install -r code/sim/requirements.txt
 python code/sim/test_benchmark.py
 ```
 
+## Level 1: one mixed-basket pick to the bare table
+
+```bash
+python code/sim/chair_loop.py --table --riser --seed 4
+mjpython code/sim/chair_loop.py --table --riser --seed 4 --view
+```
+
+`--table` loads 20 mixed products without destination boxes. It bypasses the display, takes two simulated RGB-D observations and uses the existing contact, test-lift and slip checks. After returning to raised home it turns to zero yaw, stops above the bare table and releases. A pass requires direct table contact, the full product footprint inside the edge, settling and a second check after retracting and turning back. The printed drop is the gap below the product before opening. A pass is not proof of gentle placement or hardware safety. Omit `--riser` to compare seat height. `--table` and `--tasks` are mutually exclusive.
+
+This uses simulation geometry by default, not the [offline Astra review](steps/2a-find-items.md). No robot commands are generated.
+
 ## Continuous two-task replay
 
 ```sh

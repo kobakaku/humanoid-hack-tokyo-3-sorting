@@ -10,6 +10,21 @@
 | **🛠 Uses** | [PICO](https://www.picoxr.com/global) + [xr_teleoperate](https://github.com/unitreerobotics/xr_teleoperate) |
 | **✅ Done when** | A way to reach the basket bottom and all 6 boxes is decided |
 
+## Passive demonstration capture
+
+[record.py](../../code/real/s0b_teleop/record.py) only subscribes to measured joints, left hand state and the existing camera service. It does not start teleoperation or publish commands. For an approved session, run this separately in the project environment, not inside the teleop process:
+
+```bash
+.venv/bin/python code/real/s0b_teleop/record.py --capture pickup_pringles --seconds 20
+.venv/bin/python code/real/s0b_teleop/record.py --inspect records/trajectory-EXAMPLE
+```
+
+Use the printed directory for `--inspect` (offline, no SDK). Ctrl-C ends a clip. Label each phase separately, keep misses and slips, and annotate `outcome` in `clip.json` after review. The default is `unknown`. Keep clips private under `records/`. Allow about 65 MB/s at 30 Hz; the limit is 120 s per clip.
+
+- Numbered NPZ files store actual head RGB, aligned depth in metres, K and both host arrival times. These are not exposure timestamps. See [Astra review](2a-find-items.md).
+- `states.npz` contains measured `q` and `dq` in rad and rad/s for `joint_ids` 12–28 at a nominal 100 Hz. `joint_time` columns are Unix seconds, monotonic seconds, robot tick and mode_machine. `hand` columns are Unix seconds, monotonic seconds, q, dq, estimated torque, motor error, reply sequence, cumulative rejects and validated stream ID (zero means untrusted).
+- `frame_time` pairs color and depth arrival times. `joint_bracket` and `hand_bracket` index the samples around each pair; −1 means missing or a span of at least 100 ms. Check gaps, skew and interruptions before using a clip. The [PC2 patch](../setup/g1.md) is required for verified hand data. Never use a recording as a hardware command or reverse the gripper samples.
+
 ## Running it on Thor
 
 It is in Thor's `.conda-teleop` (Python 3.10, Pinocchio 3.1 with casadi). [s0b_teleop/xr_teleoperate.patch](../../code/real/s0b_teleop/xr_teleoperate.patch) is applied so it runs with one hand on the G1 (the original waits forever for both hands' state).
@@ -40,6 +55,7 @@ cd ~/humanoid-hack-tokyo-3-sorting && export LD_LIBRARY_PATH=$PWD/.conda-teleop/
 
 - Open `http://<Thor IP>:8090` (8080 is used by the head camera's [view_server.py](../../code/real/view_server.py)). Without `--send` it runs on the model only
 - Nothing is sent before **Engage**. Engage starts from the measured arm and ramps the `rt/arm_sdk` weight 0→1 over 2 s; **Release**, closing the browser or Ctrl-C ramps it 1→0 over 2 s
+- Web teleop and `goto_pose.py` require two advancing `rt/lowstate` samples before engagement. If the tick stops advancing for 100 ms, goes backwards, `mode_machine` changes or an arm or waist angle is invalid, the sender stops hand commands and ramps the arm weight down at the last target. It won't resume automatically. This isn't an emergency stop: a broken link can also prevent release commands from arriving.
 - Leave the right-arm gizmo alone (it holds where it was at Engage). Do not run it together with xr_teleoperate, hand.py or goto_pose.py below
 - `--record` adds a recording button (xr_teleoperate's `EpisodeWriter` format; the image is rendered from the model)
 

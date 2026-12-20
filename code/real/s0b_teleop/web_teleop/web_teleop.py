@@ -49,11 +49,12 @@ class WebTeleop:
 
         self.sender = None
         if send:
-            from arm_sdk import ARM_IDS, ArmSdkSender
-            self._arm_ids = ARM_IDS
+            from arm_sdk import ArmSdkSender
             self.sender = ArmSdkSender(iface, hand_side=hand_side)
-            if self.sender.wait_state(5.0):
-                self.teleop.reset(self.sender.measured_q(ARM_IDS))
+            self.sender.wait_state(5.0)
+            q, _ = self.sender.measured_arms()
+            if q is not None:
+                self.teleop.reset(q)
             else:
                 print("[web_teleop] no rt/lowstate yet; Engage waits for it")
 
@@ -202,9 +203,11 @@ class WebTeleop:
 
     def engage(self):
         with self.lock:
-            if self.sender is None or not self.sender.engage():
+            if self.sender is None:
                 return False
-            q = self.sender.measured_q(self._arm_ids)
+            q, stream = self.sender.measured_arms()
+            if q is None or not self.sender.engage(stream):
+                return False
             self.teleop.reset(q)
             self.snap_targets()
             hand = self.sender.measured_hand()
@@ -241,7 +244,7 @@ class WebTeleop:
                 q = self.teleop.step(left, right, self.dt)
             else:
                 mode = self.sender.mode
-                measured = self.sender.measured_q(self._arm_ids)
+                measured, _ = self.sender.measured_arms()
                 if measured is not None:
                     q_state = measured
                 hand = self.sender.measured_hand()
@@ -255,7 +258,7 @@ class WebTeleop:
                 else:
                     q = self.teleop.q.copy()
                 weight = self.sender.update(q, grip)
-                if self.sender.hand_blocked and self.sender.busy():
+                if measured is None or self.sender.arm_fault or (self.sender.hand_blocked and self.sender.busy()):
                     grip_state = None
                 if self.sender.mode == "idle" and hand is not None:
                     grip = hand  # not sending: show the hand where it is
@@ -288,7 +291,9 @@ class WebTeleop:
         if self.sender is not None:
             lines.append(f"arm_sdk: **{self.sender.mode}**, weight {self.sender.weight:.2f}")
             if not self.sender.has_state():
-                lines.append("no rt/lowstate")
+                lines.append("No fresh rt/lowstate")
+            if self.sender.arm_fault:
+                lines.append("Arm feedback interrupted; check the robot before re-engaging")
             hand = self.sender.measured_hand()
             lines.append(f"Dex1-1 ({self.hand_side}): " + ("no verified state" if hand is None else f"{hand:.2f} rad"))
             if self.sender.hand_blocked and self.sender.busy():

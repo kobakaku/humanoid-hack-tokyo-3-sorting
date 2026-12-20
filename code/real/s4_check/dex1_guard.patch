@@ -1,0 +1,129 @@
+--- a/main.cpp
++++ b/main.cpp
+@@ -6,2 +6,3 @@
+ #include <cstdint>
++#include <mutex>
+ #include <algorithm>
+@@ -78,3 +79,2 @@
+         pub_ = std::make_shared<unitree::robot::RealTimePublisher<unitree_go::msg::dds_::MotorStates_>>(stateTopic_);
+-        sub_->msg_.cmds().resize(1);
+         pub_->msg_.states().resize(1);
+@@ -85,34 +85,52 @@
+ private:
+-    void loop_() {
+-        if (sub_->isTimeout()) {
+-            cmd_.mode = queryMotorMode(cmd_.motorType, MotorMode::BRAKE);
+-            cmd_.kp = cmd_.kd = cmd_.q = cmd_.dq = cmd_.tau = 0.0f;
+-            cmd_.timeout = 1;
+-            q_lim_ready_ = false;
+-        } 
+-        else {
+-            auto& msg = sub_->msg_.cmds()[0];
+-            cmd_.mode = queryMotorMode(cmd_.motorType, MotorMode::FOC);
+-            cmd_.kp = msg.kp() / (gear_ratio_ * gear_ratio_);
+-            cmd_.kd = msg.kd() / (gear_ratio_ * gear_ratio_);
+-            cmd_.q = msg.q() * gear_ratio_;
+-            cmd_.dq = msg.dq() * gear_ratio_;
+-            cmd_.tau = msg.tau() / gear_ratio_;
+-            cmd_.timeout = 0;
+-            if (!state_ok_) {
+-                cmd_.kp = cmd_.kd = cmd_.tau = cmd_.q = cmd_.dq = 0.0f;
+-            } else {
+-                const auto now_ = std::chrono::steady_clock::now();
+-                if (!q_lim_ready_) { q_lim_ = last_q_; q_lim_t_ = now_; q_lim_ready_ = true; }
+-                float dt_ = std::chrono::duration<float>(now_ - q_lim_t_).count();
+-                q_lim_t_ = now_;
+-                dt_ = std::min(std::max(dt_, 0.0f), 0.02f);
+-                const float want_ = std::min(std::max((float)msg.q(), kQMin), kQMax);
+-                const float step_ = kMaxDq * dt_;
+-                q_lim_ += std::min(std::max(want_ - q_lim_, -step_), step_);
+-                cmd_.q = q_lim_ * gear_ratio_;
+-                cmd_.dq = 0.0f;
+-            }
++    void inhibit_(const char* reason) {
++        if (!inhibited_)
++            spdlog::warn("[id {}] motion inhibited: {}, q {:.4f}, target {:.4f}; inspect before restart",
++                         id_, reason, last_q_, q_lim_);
++        inhibited_ = true;
++    }
++
++    void brake_() {
++        cmd_.mode = queryMotorMode(cmd_.motorType, MotorMode::BRAKE);
++        cmd_.kp = cmd_.kd = cmd_.q = cmd_.dq = cmd_.tau = 0.0f;
++        cmd_.timeout = 1;
++        q_lim_ready_ = false;
++    }
++
++    void prepare_() {
++        if (inhibited_ || !state_ok_) return brake_();
++        std::lock_guard<std::mutex> lock(sub_->mutex_);
++        if (sub_->isTimeout()) return brake_();
++        if (sub_->msg_.cmds().size() != 1) {
++            inhibit_("invalid command size");
++            return brake_();
+         }
++        const auto& msg = sub_->msg_.cmds()[0];
++        if (!std::isfinite(msg.q()) || !std::isfinite(msg.kp()) || !std::isfinite(msg.kd()) ||
++            !std::isfinite(msg.tau()) || !std::isfinite(msg.dq())) {
++            inhibit_("non-finite command");
++            return brake_();
++        }
++        const auto now = std::chrono::steady_clock::now();
++        if (!q_lim_ready_) { q_lim_ = last_q_; q_lim_t_ = now; q_lim_ready_ = true; }
++        const float dt = std::chrono::duration<float>(now - q_lim_t_).count();
++        q_lim_t_ = now;
++        const float want = std::clamp(msg.q(), kQMin, kQMax);
++        const float step = kMaxDq * std::clamp(dt, 0.0f, 0.02f);
++        q_lim_ += std::clamp(want - q_lim_, -step, step);
++        if (std::abs(q_lim_ - last_q_) > kMaxTrackingError) {
++            inhibit_("tracking error before exchange");
++            return brake_();
++        }
++        cmd_.mode = queryMotorMode(cmd_.motorType, MotorMode::FOC);
++        cmd_.kp = msg.kp() / (gear_ratio_ * gear_ratio_);
++        cmd_.kd = msg.kd() / (gear_ratio_ * gear_ratio_);
++        cmd_.q = q_lim_ * gear_ratio_;
++        cmd_.dq = 0.0f;
++        cmd_.tau = msg.tau() / gear_ratio_;
++        cmd_.timeout = 0;
++    }
+ 
++    void loop_() {
++        prepare_();
+         state_.correct = false;
+@@ -121,2 +139,3 @@
+                 spdlog::warn("[id {}] invalid or missing reply (count {})", id_, fail_count_);
++            if (++missed_ == 3) inhibit_("three missing or invalid replies");
+             // No retries or synthetic samples. Wait for the next scheduled exchange.
+@@ -124,5 +143,9 @@
+         }
++        missed_ = 0;
+         state_ok_ = true;
+         last_q_ = state_.q / gear_ratio_;
+-        if (++sample_ == 0) ++sample_;  // Zero identifies an unpatched publisher.
++        if (state_.merror != 0) inhibit_("motor error");
++        if (q_lim_ready_ && std::abs(q_lim_ - last_q_) > kMaxTrackingError)
++            inhibit_("tracking error after exchange");
++        if (++sample_ == 0) ++sample_;  // Zero never authorizes motion.
+         if (state_.merror != last_merror_) {
+@@ -138,3 +161,3 @@
+             pub_->msg_.states()[0].lost() = fail_count_;
+-            pub_->msg_.states()[0].reserve()[1] = sample_;
++            pub_->msg_.states()[0].reserve()[1] = inhibited_ ? 0 : sample_;
+             pub_->unlockAndPublish();
+@@ -151,2 +174,5 @@
+     uint32_t sample_ = 0;
++    static constexpr float kMaxTrackingError = 0.6f;  // Output radians, not rotor radians.
++    bool inhibited_ = false;  // Manual inspection and process restart required.
++    uint32_t missed_ = 0;
+     uint32_t fail_count_ = 0;
+--- a/include/dds/Subscription.h
++++ b/include/dds/Subscription.h
+@@ -23,5 +23,6 @@
+     sub_->InitChannel([this](const void *msg){
+-      last_update_time_ = std::chrono::steady_clock::now();
++      const auto received = std::chrono::steady_clock::now();
+       std::lock_guard<std::mutex> lock(mutex_);
+       msg_ = *(const MessageType*)msg;
++      last_update_time_ = received;
+       post_communication();

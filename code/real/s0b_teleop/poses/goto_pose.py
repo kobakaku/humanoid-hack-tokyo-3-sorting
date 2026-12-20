@@ -87,9 +87,9 @@ def main():
         if not s.wait_state(3.0):
             sys.exit("no rt/lowstate: is the G1 LAN up?")
         time.sleep(0.5)
-        start = s.measured_q(ARM_IDS)
-        if start is None or not np.isfinite(start).all():
-            sys.exit("Invalid measured arm positions")
+        start, arm_stream = s.measured_arms()
+        if start is None:
+            sys.exit("No fresh, valid rt/lowstate before planning")
         sample, problem = s.hand_feedback.read()
         if use_hand and sample is None:
             sys.exit(f"Cannot start hand motion: {problem}. Use --no-hand for arms only.")
@@ -127,13 +127,13 @@ def main():
         return
 
     period = 1.0 / args.hz
-    last = {"q": start}
 
     def send(q, h):
         if use_hand and s.hand_feedback.read(sample.stream)[0] is None:
             sys.exit("Hand feedback lost; aborting pose and ramping down.")
         s.update(q, h)
-        last["q"] = q
+        if s.arm_fault:
+            sys.exit("Arm feedback interrupted; aborting pose and ramping down.")
         if use_hand and s.hand_blocked:
             sys.exit("Hand feedback lost; aborting pose and ramping down.")
 
@@ -148,8 +148,8 @@ def main():
             time.sleep(period)
 
     try:
-        if not s.engage():
-            sys.exit("No arm state at engage")
+        if not s.engage(arm_stream):
+            sys.exit("Arm feedback interrupted before engage")
         if use_hand and s.hand_stream != sample.stream:
             sys.exit("Hand feedback changed before engage")
         # ramp up holding the current pose: no motion while the weight rises
@@ -188,7 +188,7 @@ def main():
         # always ramp the weight back to 0 from wherever the arm was last sent
         s.release()
         while s.busy():
-            s.update(last["q"])
+            s.update(None)
             time.sleep(period)
         print("released (weight 0)")
 

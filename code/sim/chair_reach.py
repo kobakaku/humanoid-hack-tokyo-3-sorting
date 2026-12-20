@@ -22,13 +22,13 @@ CLEARANCE = 0.005
 TOLERANCE = 0.01
 
 
-def build(centered, seed=4, *, riser=False):
+def build(centered, seed=4, *, riser=False, table=False):
     with TemporaryDirectory() as tmp:
         cmd = [
             sys.executable,
             str(Path(__file__).with_name("venue.py")),
             "--layout",
-            "chair-boxes",
+            "chair" if table else "chair-boxes",
             "--seed",
             str(seed),
             "--export-only",
@@ -40,7 +40,7 @@ def build(centered, seed=4, *, riser=False):
         if riser:
             cmd.append("--riser")
         subprocess.run(cmd, check=True)
-        (scene,) = Path(tmp).glob("chair-boxes*-upright.xml")
+        (scene,) = Path(tmp).glob("chair*.xml")
         return mj.MjModel.from_xml_path(str(scene))
 
 
@@ -78,6 +78,9 @@ class Reach:
         self.pelvis = d.body("pelvis").xpos.copy()
         self.tip = m.site("left_tcp").id
         self.targets = {}
+        self.table = mj.mj_name2id(m, mj.mjtObj.mjOBJ_GEOM, "bin_0_floor") < 0
+        if self.table:
+            return
         for i in range(6):
             p = m.geom(f"bin_{i}_floor").pos.copy()
             wall = m.geom(f"bin_{i}_side1")
@@ -305,15 +308,21 @@ def replay(m, frames, phases=None, policy="Empty hand", timeline=None):
                 d.qpos[:] = frames[box][index]
                 mj.mj_forward(m, d)
                 m.geom_rgba[:] = colors
-                for tail in ("floor", "side1", "side-1", "end1", "end-1"):
-                    m.geom(f"bin_{slot - 1}_{tail}").rgba[:] = [0.065, 0.64, 0.39, 1]
+                if slot is not None:
+                    for tail in ("floor", "side1", "side-1", "end1", "end-1"):
+                        m.geom(f"bin_{slot - 1}_{tail}").rgba[:] = [
+                            0.065,
+                            0.64,
+                            0.39,
+                            1,
+                        ]
                 for name in ("pad1", "pad2", "left_dex1_base_link"):
                     m.geom_rgba[m.geom_bodyid == m.body(name).id] = [0.14, 0.42, 1, 1]
             window.set_texts(
                 (
                     int(mj.mjtFont.mjFONT_SHADOW),
                     None,
-                    f"{policy} | {destination(slot)} | 2x replay{phase}\n{controls}   R restart   Space pause",
+                    f"{policy} | {destination(slot) if slot else 'Table'} | 2x replay{phase}\n{controls}   R restart   Space pause",
                     None,
                 )
             )

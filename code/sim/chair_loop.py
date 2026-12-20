@@ -1,6 +1,10 @@
 """Continuous MuJoCo sorting demo. One simulation state, no resets between tasks."""
 
 import argparse
+import hashlib
+import io
+import sys
+import time
 from pathlib import Path
 
 import mujoco as mj
@@ -18,6 +22,9 @@ from chair_reach import replay
 from g1 import ROOT
 from pick_policy import Rejected, annotate, center_choice, detect, mlx_choice
 from PIL import Image, ImageDraw, ImageFont
+
+sys.path.insert(0, str(ROOT / "code"))
+from real.s2a_find_items.review import review
 
 
 def screen(number):
@@ -43,8 +50,17 @@ def read_screen(image):
 def preview(image, choice, display, task, attempt):
     card = Image.new("RGB", (360, 198), "#101d2d")
     card.paste(image.resize((240, 180)), (8, 9))
-    card.paste(display, (264, 73))
     draw = ImageDraw.Draw(card)
+    if display is None:
+        draw.text(
+            (304, 113),
+            "TABLE",
+            anchor="mm",
+            fill="white",
+            font=ImageFont.load_default(18),
+        )
+    else:
+        card.paste(display, (264, 73))
     if choice is not None:
         x, y = choice.pixel
         x, y = 8 + x * 3 / 8, 9 + y * 3 / 8
@@ -52,7 +68,7 @@ def preview(image, choice, display, task, attempt):
     for y, text in [
         (18, f"Task {task}"),
         (42, choice.kind if choice else "Scanning"),
-        (68, "BOX"),
+        (68, "BOX" if display else "LEVEL 1"),
         (160, f"Try {attempt}"),
     ]:
         draw.text(
@@ -66,11 +82,11 @@ def programs(plan):
     routes = {}
     home = np.r_[plan.start[0], HOME]
     for kind in RELEASE:
-        for slot in range(1, 7):
+        for slot in [None] if plan.table else range(1, 7):
             turned, end, target = plan.placement(slot, kind)
             if not plan.edge(home, turned) or not plan.edge(turned, end):
                 raise Rejected(
-                    f"Blocked placement program: {kind}, {destination(slot)}"
+                    f"Blocked placement program: {kind}, {destination(slot) if slot else 'table'}"
                 )
             routes[slot, kind] = turned, end, target
     return routes
@@ -81,10 +97,11 @@ class RetryPick(Rejected):
 
 
 class Loop(Trial):
-    def __init__(self, plan, model=None):
+    def __init__(self, plan, model=None, *, astra=False):
         super().__init__(plan)
         self.routes = programs(plan)
         self.model = model
+        self.astra = astra
         self.timeline = []
         self.scans = 0
 
@@ -96,7 +113,7 @@ class Loop(Trial):
                 [(self.slot, self.card)] * (len(self.frames) - len(self.timeline))
             )
 
-    def scan(self, task, attempt, display, excluded):
+    def scan(self, task, attempt, display, excluded, previous=None):
         # Use the evolving basket for both head RGB-D and collision screening.
         self.plan.d.qpos[:] = self.d.qpos
         mj.mj_forward(self.m, self.plan.d)
@@ -112,7 +129,29 @@ class Loop(Trial):
         self.card = preview(image, None, display, task, attempt)
         if not options:
             raise RetryPick("No visible supported product")
-        if self.model:
+        if self.astra and previous is not None:
+            # Re-localize the selected object without asking the model to switch targets.
+            matches = [
+                key for key, c in options.items()
+                if c.kind == previous.kind and np.linalg.norm(c.center - previous.center) <= 0.015
+            ]
+            if len(matches) != 1:
+                raise RetryPick("Target changed or ambiguous during approach")
+            name = matches[0]
+        elif self.astra:
+            encoded = io.BytesIO()
+            annotate(image, options).save(encoded, format="PNG")
+            png = encoded.getvalue()
+            token = hashlib.sha256(png).hexdigest()[:16]
+            started = time.monotonic()
+            try:
+                name = review(png, token, options)
+            except ValueError as exc:
+                raise Rejected(str(exc)) from exc
+            print(f"Astra: {name or 'NONE'} in {time.monotonic() - started:.2f} s wall time", flush=True)
+            if name is None:
+                raise Rejected("Astra abstained; no fallback pick")
+        elif self.model:
             folder = ROOT / "results/chair-loop"
             if self.plan.riser:
                 folder /= "riser"
@@ -159,8 +198,9 @@ class Loop(Trial):
             above = descended = None
             try:
                 choice = self.scan(task, attempt, display, excluded)
+                goal = "table" if self.slot is None else f"box {LABELS[self.slot - 1]}"
                 self.move(
-                    f"Task {task} preview / {choice.kind} to box {LABELS[self.slot - 1]}",
+                    f"Task {task} preview / {choice.kind} to {goal}",
                     self.plan.start,
                     OPEN,
                     0.3,
@@ -176,7 +216,7 @@ class Loop(Trial):
                     raise
                 self.approach(above)
                 self.move("Recheck target / fresh RGB-D", above, OPEN, 0.3)
-                updated = self.scan(task, attempt, display, excluded)
+                updated = self.scan(task, attempt, display, excluded, previous=choice)
                 if (
                     updated.kind != choice.kind
                     or np.linalg.norm(updated.center - choice.center) > 0.015
@@ -205,29 +245,45 @@ class Loop(Trial):
         self.check_joints(self.plan.start)
 
     def task(self, task, display, attempts=3):
-        self.slot = read_screen(display)
+        self.slot = None if self.plan.table else read_screen(display)
         choice, poses = self.pick(task, display, attempts)
         route = self.routes[self.slot, choice.kind]
         self.deliver(self.slot, poses, route)
         self.return_to_basket(route[0])
         self.verify_result(self.slot)
         self.delivered[self.obj] = self.slot
+        goal = (
+            destination(self.slot)
+            if self.slot
+            else f"Table (drop {self.release_gap * 100:.1f} cm)"
+        )
         print(
-            f"Task {task}: {self.m.body(self.obj).name} -> {destination(self.slot)} | min turn gap {self.turn_gap * 100:.1f} cm | drift {self.drift * 1000:.2f} mm | back at basket | {self.d.time - 5:.2f} s",
+            f"Task {task}: {self.m.body(self.obj).name} -> {goal} | min turn gap {self.turn_gap * 100:.1f} cm | drift {self.drift * 1000:.2f} mm | back at basket | {self.d.time - 5:.2f} s",
             flush=True,
         )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--table",
+        action="store_true",
+        help="Level 1: one mixed-basket pick onto the bare table",
+    )
+    mode.add_argument(
         "--tasks",
         nargs="+",
         type=int,
         choices=sorted(n for n in LABELS if n),
         default=[3, 5],
     )
-    parser.add_argument(
+    selector = parser.add_mutually_exclusive_group()
+    selector.add_argument(
+        "--astra", action="store_true",
+        help="Send annotated simulated RGB to Astra on the operator's Mac",
+    )
+    selector.add_argument(
         "--vlm",
         type=Path,
         help="Local MLX model directory; otherwise use geometric selection",
@@ -243,23 +299,30 @@ def main():
     )
     parser.add_argument("--view", action="store_true")
     args = parser.parse_args()
-    scene = practice_scene(args.mixed, args.seed, riser=args.riser)
-    loop = Loop(Transfer(scene), args.vlm)
+    scene = practice_scene(
+        args.mixed or args.table, args.seed, riser=args.riser, table=args.table
+    )
+    tasks = [None] if args.table else args.tasks
     status = 0
     try:
-        for task, number in enumerate(args.tasks, 1):
-            loop.task(task, screen(number))
+        loop = Loop(Transfer(scene), args.vlm, astra=args.astra)
+    except Rejected as exc:
+        print(f"STOP before pickup: {exc}")
+        return 1
+    try:
+        for task, number in enumerate(tasks, 1):
+            loop.task(task, screen(number) if number else None)
     except Rejected as exc:
         print(f"STOP: {exc}", flush=True)
         if loop.labels:
             loop.labels[-1] = f"STOP: {exc}"
         status = 1
     print(
-        f"Completed {len(loop.delivered)}/{len(args.tasks)} tasks in one scene",
+        f"Completed {len(loop.delivered)}/{len(tasks)} tasks in one scene",
         flush=True,
     )
     if args.view and loop.frames:
-        policy = "Local VLM" if args.vlm else "Geometry"
+        policy = "Astra" if args.astra else "Local VLM" if args.vlm else "Geometry"
         replay(loop.m, {0: loop.frames}, {0: loop.labels}, policy, loop.timeline)
     return status
 

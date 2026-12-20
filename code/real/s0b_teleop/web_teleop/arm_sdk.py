@@ -6,7 +6,9 @@ motor_cmd 15-28 carry the arm joints, 12-14 hold the waist where it was at engag
 The Dex1-1 gets its target on rt/dex1/<side>/cmd as code/real/hand.py sends it, only while engaged or ramping;
 from release on, the last target is kept until sending stops. A hand feedback fault
 blocks further hand commands until a fresh engage; the arm ramp stays independent.
+An interrupted rt/lowstate stream freezes the arm target and releases control without a return move.
 """
+import math
 import sys
 import threading
 import time
@@ -32,6 +34,7 @@ from real.hand_feedback import HandFeedback
 ARM_IDS = list(range(15, 29))
 WAIST_IDS = [12, 13, 14]
 WEIGHT_ID = 29
+STATE_MAX_AGE = 0.1  # seconds since the last advancing robot tick
 WRIST_IDS = {19, 20, 21, 26, 27, 28}
 
 # Gains as xr_teleoperate's G1_29_ArmController uses in motion mode.
@@ -56,8 +59,13 @@ class ArmSdkSender:
         self.publisher.Init()
         self._lock = threading.Lock()
         self._state_msg = None
+        self._received = 0.0
+        self._ready = False
+        self._stream = 0
+        self._engaged_stream = None
+        self.arm_fault = False
         self.subscriber = ChannelSubscriber("rt/lowstate", LowState_)
-        self.subscriber.Init(self._on_state, 10)
+        self.subscriber.Init(self._on_state, 1)
         self.hand_side = hand_side
         self.hand_feedback = HandFeedback()
         self.hand_blocked = False
@@ -93,7 +101,27 @@ class ArmSdkSender:
 
     def _on_state(self, msg):
         with self._lock:
+            now = time.monotonic()
+            if len(msg.motor_state) < 29 or not all(math.isfinite(msg.motor_state[i].q) for i in range(12, 29)):
+                self._state_msg = None
+                self._ready = False
+                return
+            last = self._state_msg
+            if last is None or now - self._received >= STATE_MAX_AGE or msg.mode_machine != last.mode_machine:
+                self._ready = False
+            else:
+                delta = (msg.tick - last.tick) % (1 << 32)
+                if delta == 0:
+                    return  # Duplicate packets cannot extend freshness.
+                self._ready = delta < (1 << 31)
+            if not self._ready:
+                # Remember an interruption even if the stream recovers between control ticks.
+                self._stream += 1
             self._state_msg = msg
+            self._received = now
+
+    def _fresh_locked(self):
+        return self._ready and time.monotonic() - self._received < STATE_MAX_AGE
 
     def measured_hand(self):
         """Return None if the hand has no verified, current motor reply."""
@@ -102,7 +130,7 @@ class ArmSdkSender:
 
     def has_state(self):
         with self._lock:
-            return self._state_msg is not None
+            return self._fresh_locked()
 
     def wait_state(self, timeout):
         t_end = time.monotonic() + timeout
@@ -112,23 +140,26 @@ class ArmSdkSender:
             time.sleep(0.01)
         return False
 
-    def measured_q(self, ids):
+    def measured_arms(self):
+        """Return both arms and the stream that must still be live at Engage."""
         with self._lock:
-            msg = self._state_msg
-        if msg is None:
-            return None
-        return np.array([msg.motor_state[i].q for i in ids], dtype=float)
+            if not self._fresh_locked():
+                return None, None
+            return np.array([self._state_msg.motor_state[i].q for i in ARM_IDS], dtype=float), self._stream
 
-    def engage(self):
-        """Start the 0 -> 1 ramp. Needs rt/lowstate (for the waist and mode_machine)."""
-        if self.mode in (RAMP_UP, ENGAGED):
-            return True
-        waist = self.measured_q(WAIST_IDS)
-        if waist is None:
+    def engage(self, stream):
+        """Start the ramp only from an uninterrupted measurement, never during release."""
+        if self.busy():
             return False
         with self._lock:
+            if not self._fresh_locked() or self._stream != stream:
+                return False
+            self._engaged_stream = stream
             self.msg.mode_machine = self._state_msg.mode_machine
-        self.waist_hold = waist
+            self.waist_hold = np.array([self._state_msg.motor_state[i].q for i in WAIST_IDS])
+            for i in ARM_IDS:
+                self.msg.motor_cmd[i].q = self._state_msg.motor_state[i].q
+        self.arm_fault = False
         self.hand_hold = None
         sample, _ = self.hand_feedback.read()
         self.hand_blocked = sample is None
@@ -159,8 +190,13 @@ class ArmSdkSender:
         """
         if self.mode == IDLE:
             return None
+        with self._lock:
+            if not self._fresh_locked() or self._stream != self._engaged_stream:
+                self.arm_fault = True
+        if self.arm_fault:
+            self.release()
         # Do not replay an old target when feedback returns after a dropout.
-        if self.hand_feedback.read(self.hand_stream)[0] is None:
+        if self.arm_fault or self.hand_feedback.read(self.hand_stream)[0] is None:
             self.hand_blocked = True
             self.hand_hold = None
         if not self.hand_blocked and self.mode in (RAMP_UP, ENGAGED) and hand_q is not None:
@@ -174,8 +210,10 @@ class ArmSdkSender:
         elif self.mode == RAMP_DOWN:
             self.weight = max(0.0, self._ramp_w0 - rate * t)
         self.msg.motor_cmd[WEIGHT_ID].q = float(self.weight)
-        for i, q in zip(ARM_IDS, arm_q14):
-            self.msg.motor_cmd[i].q = float(q)
+        # During release keep the last published setpoint, never a new IK or path target.
+        if self.mode != RAMP_DOWN:
+            for i, q in zip(ARM_IDS, arm_q14, strict=True):
+                self.msg.motor_cmd[i].q = float(q)
         for i, q in zip(WAIST_IDS, self.waist_hold):
             self.msg.motor_cmd[i].q = float(q)
         self.msg.crc = self.crc.Crc(self.msg)
