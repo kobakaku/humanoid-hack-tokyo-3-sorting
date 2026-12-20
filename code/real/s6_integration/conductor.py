@@ -886,10 +886,11 @@ LIVE_MARKERS = {"t": 0.0, "boxes": {}, "ids": [], "markers": []}   # the live ca
 
 def live_marker(p, Tc):
     """One live MarkerPose for the page's table: camera and pelvis positions, box opening, trust.
-    Not trusted: IPPE ambiguity above 0.6 (tilt may be flipped) or a failed depth check."""
+    Not trusted: IPPE ambiguity above 0.6 (tilt may be flipped). A failed depth check is only reported: the held
+    item in front of a marker gives a nearer depth."""
     m = {"id": p.id, "box": p.box, "cam": [round(float(v), 3) for v in p.t], "err": round(float(p.reproj_err), 2),
          "ambiguity": round(float(p.ambiguity), 2), "depth_ratio": None if p.depth_ratio is None else round(float(p.depth_ratio), 2),
-         "trusted": bool(p.ambiguity <= 0.6 and p.depth_ok is not False), "marker": None, "opening": None}
+         "trusted": bool(p.ambiguity <= 0.6), "depth_ok": p.depth_ok, "marker": None, "opening": None}
     if Tc is not None:
         m["marker"] = [round(float(v), 3) for v in (Tc @ p.T)[:3, 3]]
         if p.box is not None:
@@ -1074,6 +1075,17 @@ def cam_pose(q):
             @ joint_T("d435_joint") @ R_LINK_OPT)
 
 
+def side_step_decide(boxes, target):
+    """boxes_in_view.decide on the boxes read. When the target is predicted within reach but its marker is not read
+    (the held item hides it), "none" instead of "look": the boxes read place it."""
+    from real.s2b_find_boxes import boxes_in_view as BV
+    step = BV.decide(boxes, target)
+    if step["action"] == "look" and step.get("predicted") is not None:
+        step = dict(step, action="none", reason=step["reason"].replace("should be in view: look again", "hidden, placed from the boxes read"))
+    return step
+
+
+SIDE_LOOK_SETTLE, SIDE_LOOK_FOR, SIDE_LOOK_FRAMES = 1.5, 5.0, 3   # carried hold: wait, then up to this long for this many detections [s]
 MAX_BOX_MOVES = 2   # "task: retry box moved" this many times in one task, then failed
 SIM_BOX = {"shift": [0.0, 0.0], "base": {}}   # Sim test: the boxes have moved by shift (m) from where they were when it was set
 
@@ -1457,7 +1469,49 @@ class Conductor:
                 "state": t["state"], "stage": t["stage"], "error": t["error"], "source": t["source"], "note": t["note"],
                 "age": round(now - t["t"], 1), "elapsed": round((t["t_end"] or now) - t["t_start"], 1) if t["t_start"] else None,
                 "empties": t["empties"], "plan_fails": t["plan_fails"], "max_empty": MAX_EMPTY,
-                "check": t.get("check"), "retrying": t.get("retrying", False)}
+                "check": t.get("check"), "retrying": t.get("retrying", False), "side_step": t.get("side_step")}
+
+    def _side_step_look(self, task, attempt):
+        """At the carried hold: the box markers in live head frames taken after the walk settled, and the side step
+        to the task's box (boxes_in_view.decide). Decided and logged only: nothing is walked."""
+        t0 = time.time()
+        t_from = t0 + SIDE_LOOK_SETTLE
+        best, n, jpg = {}, 0, None
+        while time.time() - t0 < SIDE_LOOK_SETTLE + SIDE_LOOK_FOR and (n < SIDE_LOOK_FRAMES or not best):
+            LIVECAM["asked"] = time.time()   # keep the live camera read and detected while the page shows the plan
+            t_det = LIVE_MARKERS["t"]
+            if t_det > t_from:
+                t_from, n = t_det, n + 1
+                jpg = LIVECAM["jpg"]
+                for m in LIVE_MARKERS.get("markers", []):
+                    if m.get("box") is None or m.get("opening") is None:
+                        continue
+                    b = {"xyz": m["opening"], "marker": m["marker"], "ok": m["trusted"], "err": m["err"], "id": m["id"]}
+                    old = best.get(m["box"])
+                    if old is None or (b["ok"], -b["err"]) > (old["ok"], -old["err"]):   # trusted first, then sharper
+                        best[m["box"]] = b
+            time.sleep(0.1)
+        if n == 0:
+            step = {"action": "look", "dy": 0.0, "predicted": None, "reason": "no live head frame after the walk (camera stalled?)"}
+        elif task.get("box") is None:
+            step = {"action": "look", "dy": 0.0, "predicted": None, "reason": "the task has no box"}
+        else:
+            step = side_step_decide(best, int(task["box"]))
+        step = dict(step, target=task.get("box"), seen=sorted(best), frames=n, t=round(time.time(), 2),
+                    boxes={str(k): v for k, v in sorted(best.items())})
+        if attempt and jpg is not None:
+            try:
+                (Path(attempt) / "carried_markers.jpg").write_bytes(jpg)
+                step["image"] = str(Path(attempt) / "carried_markers.jpg")
+            except OSError as e:
+                print("carried markers jpg:", repr(e)[:120], flush=True)
+        text = f"side step: {step['action']} {step['dy']:+.2f} m ({step['reason']})"
+        print(time.strftime("%H:%M:%S"), f"carried: markers {sorted(best)} in {n} frames ->", text, flush=True)
+        with self.lock:
+            task["side_step"] = step
+            if self.task is task:
+                self._save()
+        REC.event("side_step", step)
 
     def _save(self):
         save_json(TASK_FILE, self.view())
@@ -1572,6 +1626,7 @@ class Conductor:
             self._save()
         elif line.startswith("task: carried"):   # --carry-walk: stepped back and turned, holding the item for the place
             self._set("done", "carry", note="carried: holding the item after the walk (Release walks back and lets go over the basket)")
+            threading.Thread(target=self._side_step_look, args=(self.task, EXEC.sent_attempt), daemon=True).start()
         elif line.startswith("task: retry box moved"):   # the place check found the box elsewhere: scan, then plan again
             self.result = "retry_box"
         elif line.startswith("task: retry"):   # empty (or unknown at lift) grasp: back to init, then plan again (MAX_EMPTY)

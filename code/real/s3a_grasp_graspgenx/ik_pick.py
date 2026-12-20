@@ -4,8 +4,6 @@
 
 Per item: SAM3 -> target masks -> GraspGenX -> batch IK on every grasp (pre-grasp 10 cm back + grasp)
 -> joint lines start -> pre-grasp -> grasp -> lift, checked against basket/table boxes; cuRobo only as fallback.
-Then the top of the lift -> the fixed grasp check pose (--check-pose; the plan's carry), and with --place the check pose ->
-over the box -> down (the waist turn to the place yaw with the arm at the check pose checked clear of the basket).
 --stance: also count IK-solvable grasps if the robot stepped dx/dy or leaned the waist (0, 0.2, 0.35, 0.5).
 Output: out/ik_<item>.json, out/ikplan_<item>.npz, out/stance_<item>.jsonl
 """
@@ -60,62 +58,60 @@ PLACE_YAWS = tuple(float(v) for v in range(-90, 31, 15))   # waist yaws tried fo
 # At most 90 deg: exec_pick keeps waist turns within 90 deg of init (the rules of s0a_connect/turn_waist.py)
 
 
-CHECK_ITEM_H = 0.15   # the held item hangs this far under the TCP when its own length is not known (PT.hang_below) [m]
+CARRY_XY = (0.30, 0.15)   # torso frame: in front of the left shoulder, where the arm reaches highest
 
 
-def check_pose_ik(B, s):
-    """--check-pose "x,y,z,tilt,yaw": the TCP in the torso frame [m] (the frame of the IK: the torso turned to the reach yaw),
-    the approach tilted tilt [deg] from straight down and leaning toward yaw [deg] (0 = ahead, negative = right), the
-    closing axis level. -> {"G": gripper base pose (z approach, x closing), "tcp": [3], "q": [K,7] IK solutions}"""
+def plan_carry(B, q_lift, R_root, rim, need, world):
+    """Raise the held item before the waist turns: from the lifted pose to a pose with the fingertips `need` above the
+    basket rim, pulled toward the body if needed. The gripper may tilt toward straight down on the way. -> dict
+    {"path" [N,7] (starts at q_lift), "R" (root rotation at the end), "tcp_z", "added"}; path None if nothing solves."""
     from core import ikpick
     grip = ikpick.grip
-    x, y, z, tilt, yaw = (float(v) for v in s.split(","))
-    t, w = np.radians(tilt), np.radians(yaw)
-    ax = np.array([np.sin(t) * np.cos(w), np.sin(t) * np.sin(w), -np.cos(t)])
-    cl = np.array([-np.sin(w), np.cos(w), 0.0])
-    G = np.eye(4)
-    G[:3, :3] = np.column_stack([cl, np.cross(ax, cl), ax])
-    G[:3, 3] = np.array([x, y, z]) - float(grip.G["tcp_in_base"][0]) * ax
+    L = float(grip.G["tcp_in_base"][0])
+    q_lift = np.asarray(q_lift, float)
+    tcp0 = B.tcp(q_lift[None])[0]
+    z_t = rim + need
+    if tcp0[2] >= z_t - 1e-3:
+        return {"path": q_lift[None], "R": R_root, "tcp_z": float(tcp0[2]), "added": 0.0}
+    x_c = R_root[:, 0] - R_root[2, 0] * np.array([0, 0, 1.0])
+    x_c = x_c / max(np.linalg.norm(x_c), 1e-6)
+    Rs = [R_root]
+    for tilt in (0.0, 20.0, 40.0):   # approach straight down, or leaning away from the body, closing axis kept horizontal
+        t = np.radians(tilt)
+        z = np.array([np.sin(t), 0.0, -np.cos(t)])
+        x = x_c - (x_c @ z) * z
+        x = x / max(np.linalg.norm(x), 1e-6)
+        Rs.append(np.column_stack([x, np.cross(z, x), z]))
+    poses, meta = [], []
+    for f in (0.0, 0.25, 0.5, 0.75, 1.0):
+        xy = (1 - f) * tcp0[:2] + f * np.array(CARRY_XY)
+        for dz in (0.0, 0.04):
+            for k, R in enumerate(Rs):
+                G = np.eye(4); G[:3, :3] = R; G[:3, 3] = np.array([xy[0], xy[1], z_t + dz]) - L * R[:, 2]
+                poses.append(grip.to_wrist(G)); meta.append((f, dz, k, R))
     B.set_world({})
-    ok, q = B.solve_all([grip.to_wrist(G)])
-    return {"G": G, "tcp": np.array([x, y, z]), "q": q[0][ok[0]]}
+    ok, q = B.solve_all(poses)
+    B.set_world(world)
+    best = None
+    for i, (f, dz, k, R) in enumerate(meta):
+        for s in np.nonzero(ok[i])[0]:
+            jump = float(np.abs(q[i, s] - q_lift).max())
+            if jump > 2.0 or (best is not None and jump + 0.3 * f >= best[0]):
+                continue
+            path = ikpick._line(q_lift, q[i, s])
+            if ikpick._hits(B.spheres(path), world):
+                continue
+            best = (jump + 0.3 * f, path, R, f)
+    if best is None:
+        return {"path": None, "tcp_z": float(tcp0[2]), "added": 0.0}
+    z1 = float(B.tcp(best[1][-1:])[0][2])
+    return {"path": best[1], "R": best[2], "tcp_z": z1, "added": round(z1 - float(tcp0[2]), 3), "pull": best[3], "jump": round(float(np.abs(best[1][-1] - q_lift).max()), 2)}
 
 
-def hanging(tcp, item_h=CHECK_ITEM_H):
-    """Spheres [N*k,4] of an item hanging item_h under each TCP point [N,3] (as ikpick.pick's turn payload)."""
-    tcp = np.atleast_2d(tcp)
-    return np.concatenate([np.c_[tcp[:, :2], tcp[:, 2] - d, np.full(len(tcp), 0.04)] for d in np.arange(0.0, item_h + 1e-6, 0.04)])
-
-
-def plan_check(B, q_top, chk, world, item_h=CHECK_ITEM_H):
-    """The held item from the top of the lift to the check pose: a joint line to the check pose's IK solution nearest q_top
-    whose arm and item (hanging item_h under the TCP) stay clear of the world (basket walls, the block under it).
-    -> (path [N,7], None) or (None, why)"""
-    from core import ikpick
-    if not len(chk["q"]):
-        return None, "no IK at the check pose"
-    why = None
-    for q in sorted(chk["q"], key=lambda q: np.abs(q - q_top).max()):
-        jump = float(np.abs(q - q_top).max())
-        if jump > 2.5:
-            why = why or f"joint jump {jump:.2f} rad from the top of the lift"
-            break
-        path = ikpick._line(np.asarray(q_top, float), q)
-        if ikpick._hits(B.spheres(path), world):
-            why = "the arm touches the basket on the way"
-            continue
-        if ikpick._hits(hanging(B.tcp(path), item_h)[None], world, clear=0.0):
-            why = "the item touches the basket on the way"
-            continue
-        return path, None
-    return None, why
-
-
-def plan_place(B, q_lift, R_root, p, yaw_r, basket, ups, clear=0.20, qw=(0.0, 0.0, 0.0), turn_bad=None):
-    """The held item from the check pose to above p [3] (pelvis frame, waist as now) -> dict or None.
-    The waist turns to a place yaw first (arm held at the check pose), then the arm moves: level to above the point, then
-    down to it. The gripper keeps the check pose's orientation (in the torso frame). One IK batch for all yaws.
-    turn_bad(yaw_deg): why the waist turn to that place yaw is not clear (None: clear); such yaws are not used.
+def plan_place(B, q_lift, R_root, p, yaw_r, basket, ups, clear=0.20, qw=(0.0, 0.0, 0.0)):
+    """The held item from the lifted pose to above p [3] (pelvis frame, waist as now) -> dict or None.
+    The waist turns to a place yaw first (arm held at the lifted pose), then the arm moves: level to above the point, then
+    down to it. The gripper keeps its orientation from the lift (in the torso frame). One IK batch for all yaws.
     Returned path [N,7] is valid with the waist at yaw_deg; it is checked against the basket turned for that yaw."""
     from core import ikpick
     grip = ikpick.grip
@@ -134,10 +130,6 @@ def plan_place(B, q_lift, R_root, p, yaw_r, basket, ups, clear=0.20, qw=(0.0, 0.
     ok, q = B.solve_all(poses)
     best, tried = None, {}
     for y in PLACE_YAWS:
-        bad = turn_bad(y) if turn_bad is not None else None
-        if bad:
-            tried[y] = bad
-            continue
         idx = {k: i for i, (yy, k) in enumerate(meta) if yy == y}
         iv = idx["via"] if ok[idx["via"]].any() else idx["via_low"]
         if not ok[iv].any():
@@ -156,7 +148,7 @@ def plan_place(B, q_lift, R_root, p, yaw_r, basket, ups, clear=0.20, qw=(0.0, 0.
             tried[y] = f"joint jump {jump:.2f}"
             continue
         path = np.concatenate([ikpick._line(q_lift, q_via), ikpick._line(q_via, q_drop)[1:]])
-        i_via = len(ikpick._line(q_lift, q_via)) - 1   # above the point, before going down: exec_pick's box check is made here
+        i_via = len(ikpick._line(q_lift, q_via)) - 1   # above the point, before going down: exec_pick checks the grasp here
         if basket:
             b = {**basket, "center": (tra.rotation_matrix(-np.radians(y), [0, 0, 1])[:2, :2] @ np.array(basket["center"])).tolist(), "deg": basket["deg"] - y}
             walls, table = PT.basket_world(b)
@@ -359,13 +351,8 @@ def build_parser():
     ap.add_argument("--place", default="", help="\"x,y,z\" [m, pelvis frame, waist as now]: the centre of the target box's opening at rim height "
                     "The plan gets a place path (lifted pose -> over the box -> down to the release height) and a place yaw; "
                     "an item whose pick cannot be placed is not planned")
-    ap.add_argument("--check-pose", default="0.40,0.05,0.32,40,-30", help="x,y,z,tilt,yaw: the grasp check pose. After the lift the arm goes "
-                    "there and holds it until the place; the waist turns with it, and the head camera with the torso, so the hand stays at "
-                    "the same place in the image. TCP x,y,z [m] in the torso frame; the approach tilted tilt [deg] from straight down, "
-                    "leaning toward yaw [deg] (0 = ahead, negative = right), the closing axis level. The default is about 25 cm over the "
-                    "basket rim seen so far (0.07 m): a chips bag hangs about 18 cm under the TCP, and the turn to the box needs its bottom "
-                    "PT.PLACE_OVER over the box rim (--place z). x 0.40, not the basket centre (0.43-0.45): at this height the arm has no IK "
-                    "there with the waist pitched as measured. s4_check/sweep_check_pose.py predicts the hand in view here")
+    ap.add_argument("--carry-clear", type=float, default=0.23, help="before the waist turns, the fingertips go at least this high above the basket rim [m] "
+                    "(the item hangs about 0.15 m below them); 0 = keep the lift's end")
     ap.add_argument("--place-up", default="0.12,0.06", help="release height: the fingertips stop this far above --place [m]; the first that solves is used")
     ap.add_argument("--place-clear", type=float, default=0.20, help="the move over to the box is made with the fingertips at least this high above "
                     "--place [m], so the item hanging below them clears the rim; then straight down to the release height")
@@ -373,8 +360,12 @@ def build_parser():
                     "Without it the last successful reach yaw of this process is used (the resident plan server keeps it)")
     ap.add_argument("--plan-budget", type=float, default=45.0, help="stop trying (item, waist yaw) pairs after this many seconds")
     ap.add_argument("--max-targets", type=int, default=3)
+    ap.add_argument("--check-shift-items", default="chips", help="items (comma separated keys) whose lift check pose is moved "
+                    "sideways into the head camera's view when it is out of it; the others are judged by the fingers")
+    ap.add_argument("--check-at-m", type=float, default=0.0, help="the grasp check pauses at least this high above the grasp [m]; "
+                    "where is decided against the basket rim (the head camera must see the hand and enough below it)")
     ap.add_argument("--check-above", type=float, default=0.04, help="the grasp check ignores points lower than this above the rim "
-                    "(as exec_pick --check-above): for the predicted view at the check pose [m]")
+                    "(as exec_pick --check-above) [m]")
     ap.add_argument("--waist-deg", type=float, default=0.0, help="after the lift the waist will turn by this (negative = clockwise seen from above): "
                     "the plan checks the held arm against the basket over that turn and saves the result (turn_ok) for exec_pick")
     ap.add_argument("--avoid", default="", help='"x,y,z;x,y,z": fingertip points (pelvis frame) of grasps that failed just now. Grasps within 3 cm of one '
@@ -522,19 +513,21 @@ def run(a, cache=CACHE):
             pairs += [(k, ti, y) for k, y in enumerate(order) if pre_turn[y]["arm_ok"]]
         pairs.sort(key=lambda r: (r[0], r[1]))   # every item at its best yaw first, then the next yaw
         t_pairs = time.time()
-        chk = check_pose_ik(Bik, a.check_pose)   # the same for every pick: the torso frame is the IK's frame
-        Bik.set_world(world)
-        from real.hand_view import view as hand_view
-        chk_view = [hand_view(q, qw, K, min_z=(float(basket["rim"]) + a.check_above) if basket else None, shape=depth.shape)[0]
-                    for q in chk["q"][:1]]
-        res["check_pose"] = {"arg": a.check_pose, "n_ik": int(len(chk["q"])),
-                             **({"in_image": chk_view[0].get("in_image"), "visible": bool(chk_view[0].get("visible")),
-                                 "why": chk_view[0].get("why")} if chk_view else {})}
+        fallback = []   # the first (item, yaw) that planned with a check the head camera cannot judge: used if no other plans
 
-        for _, ti, yaw in pairs:
-            if time.time() - t_pairs > a.plan_budget:
+        def pair_list():
+            for r in pairs:
+                yield r[1], r[2], False
+            if fallback:
+                res["check_fallback"] = {"target": fallback[0][0], "yaw": fallback[0][1]}
+                yield fallback[0][0], fallback[0][1], True
+
+        for ti, yaw, take_any in pair_list():
+            if time.time() - t_pairs > a.plan_budget and not take_any:
                 res["budget_hit"] = True
-                break
+                if not fallback:
+                    break
+                continue
             it = targets[ti]
             Ry = tra.rotation_matrix(-np.radians(yaw), [0, 0, 1])   # pelvis frame -> the frame of the torso turned by yaw (still z up)
             turn = lambda P: (np.asarray(P, float) @ Ry[:3, :3].T).astype(np.float32)
@@ -600,46 +593,48 @@ def run(a, cache=CACHE):
                 np.savez(out / f"dump_{key}_{ti}.npz", g=g, gaps=gaps, pc=pc_t, world=json.dumps(world_t), yaw=yaw, q0=q0, joints=json.dumps({k: float(v) for k, v in joints.items()}))
             if len(g):
                 ev("ik", target=ti, grasps=int(len(g)), yaw=yaw)
-                pick = ikpick.pick(Bik, q0, g, pc_t, world_t, planner=planner, log=log, soft=direct, turn_deg=a.waist_deg - yaw, ranked=shape)
+                view = None
+                if basket and key in [x.strip() for x in a.check_shift_items.split(",") if x.strip()]:
+                    # the arm and the head camera both turn with the torso: in this (turned) frame the camera is where it is at the frame's waist
+                    from real.hand_view import view as hand_view
+                    view = lambda q7: hand_view(q7, qw, K, min_z=float(basket["rim"]) + a.check_above, shape=depth.shape)[0]
+                pick = ikpick.pick(Bik, q0, g, pc_t, world_t, planner=planner, log=log, soft=direct, turn_deg=a.waist_deg - yaw, ranked=shape,
+                                   view=view, check_m=a.check_at_m)
             else:
                 log["n_grasps"] = 0
             place = carry = None
-            place_clear, item_h = a.place_clear, CHECK_ITEM_H
-            if pick is not None:   # how far this item reaches below the fingertips at this grasp: checked with that, and placed that much higher
+            carry_clear, place_clear = a.carry_clear, a.place_clear
+            if pick is not None:   # how far this item reaches below the fingertips at this grasp: carry and place that much higher
                 hang = PT.hang_below(pc_t, np.array(g[pick["grasp"]], float), key)
-                place_clear = PT.clearances(hang)[1]
-                item_h = hang + PT.TIP_X - PT.TCP_X   # below the TCP
-                log["hang"] = {"m": round(hang, 3), "place_clear": round(place_clear, 3)}
-            if pick is not None:   # the top of the lift -> the check pose
-                carry, why = plan_check(Bik, pick["lift"][0][-1], chk, world_t, item_h)
-                log["check_pose"] = {"ok": carry is not None, **({"why": why} if why else
-                                     {"steps": len(carry), "jump": round(float(np.abs(carry[-1] - carry[0]).max()), 2)})}
-                if carry is None:   # the grasp cannot be checked: try the next item / yaw
-                    pick = None
+                carry_clear, place_clear = PT.clearances(hang)
+                log["hang"] = {"m": round(hang, 3), "carry_clear": round(carry_clear, 3), "place_clear": round(place_clear, 3)}
+            if pick is not None and basket and a.carry_clear > 0:
+                carry = plan_carry(Bik, pick["lift"][0][-1], np.array(g[pick["grasp"]][:3, :3], float), float(basket["rim"]), carry_clear, world_t)
+                log["carry"] = {k: v for k, v in carry.items() if k not in ("path", "R")} | {"ok": carry["path"] is not None,
+                                                                                         "above_rim": round(carry["tcp_z"] - float(basket["rim"]), 3)}
+                if carry["path"] is None:   # cannot raise it enough: keep the lift's end (the margin is in the log)
+                    carry = None
+            q_carry = carry["path"][-1] if carry else pick["lift"][0][-1] if pick is not None else None
+            R_carry = carry["R"] if carry else np.array(g[pick["grasp"]][:3, :3], float) if pick is not None else None
             if pick is not None and a.place.strip():
                 t_pl = time.time()
-                p_xyz = [float(v) for v in a.place.split(",")]
-                q_chk = carry[-1]
-                pay = hanging(Bik.tcp(q_chk[None]), item_h)
-
-                def turn_bad(y):   # the waist from the reach yaw to the place yaw y with the arm at the check pose
-                    if float(pay[:, 2].min()) - 0.04 < p_xyz[2] + PT.PLACE_OVER:
-                        return f"turn: the item hangs less than {PT.PLACE_OVER:g} m over the box rim"
-                    tc = ikpick.turn_clear(Bik, q_chk, world_t, y - yaw, pay)
-                    return (None if tc["arm_ok"] and tc["item_ok"] else
-                            f"turn: the {'arm' if not tc['arm_ok'] else 'item'} touches the basket at "
-                            f"{tc['arm_stop_deg'] if not tc['arm_ok'] else tc['item_stop_deg']:+.0f} deg")
-                qw_now = [joints[k] for k in ("waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint")]
-                place = plan_place(Bik, q_chk, chk["G"][:3, :3], p_xyz, yaw, basket, [float(v) for v in a.place_up.split(",")], place_clear,
-                                   qw=qw_now, turn_bad=turn_bad)
+                place = plan_place(Bik, q_carry, R_carry, [float(v) for v in a.place.split(",")], yaw,
+                                   basket, [float(v) for v in a.place_up.split(",")], place_clear,
+                                   qw=[joints[k] for k in ("waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint")])
                 if place["path"] is None and place_clear > a.place_clear:   # the arm does not reach that high over the box: as high as before
-                    place = plan_place(Bik, q_chk, chk["G"][:3, :3], p_xyz, yaw, basket, [float(v) for v in a.place_up.split(",")], a.place_clear,
-                                       qw=qw_now, turn_bad=turn_bad)
+                    place = plan_place(Bik, q_carry, R_carry, [float(v) for v in a.place.split(",")], yaw,
+                                       basket, [float(v) for v in a.place_up.split(",")], a.place_clear,
+                                       qw=[joints[k] for k in ("waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint")])
                 Bik.set_world(world_t)
                 log["place"] = {k: v for k, v in place.items() if k not in ("path", "q_via", "q_drop", "alt_off", "alt_via", "alt_drop")} | \
                     {"s": round(time.time() - t_pl, 2), "ok": place["path"] is not None}
                 if place["path"] is None:   # a pick that cannot be put in the box is no use: try the next item / yaw
                     pick = None
+            if pick is not None and view is not None and not pick.get("check_ok", True) and not take_any:
+                if not fallback:
+                    fallback.append((ti, yaw))
+                log["check_not_seen"] = "kept as a fallback; trying the next item / yaw"
+                pick = None
             res["tries"].append(log)
             if best is None or log.get("ik_both", 0) > best["n"]:   # what the attempt folder shows if nothing plans: the instance with most IK-solvable grasps
                 best = {"n": log.get("ik_both", 0), "it": it, "pc": pc, "rest": rest, "g": g_p, "gaps": gaps, "last": dict(ikpick.LAST)}
@@ -665,11 +660,12 @@ def run(a, cache=CACHE):
                          grasp=G, gap=gaps[pick["grasp"]], start=q0, waist=np.asarray(qw, float),
                          lift_marks=pick.get("lift_marks", np.zeros((0, 2))), turn=json.dumps(pick.get("turn")),
                          reach_yaw=np.radians(yaw), pre_turn=json.dumps(pre_turn[yaw]), turn_init=json.dumps(turn_init),
-                         carry=carry, check_q=carry[-1],   # the top of the lift -> the check pose; the check pose
+                         carry=carry["path"] if carry else np.zeros((0, 7)),
                          place=place["path"] if place else np.zeros((0, 7)), place_yaw=np.radians(place["yaw_deg"]) if place else 0.0,
-                         place_via=int(place["i_via"]) if place else -1,
+                         place_via=int(place["i_via"]) if place else -1, check_shift=float(pick.get("check_shift_m", 0.0)),
                          place_alt_off=place["alt_off"] if place else np.zeros((0, 2)), place_alt_via=place["alt_via"] if place else np.zeros((0, 7)),
                          place_alt_drop=place["alt_drop"] if place else np.zeros((0, 7)),   # the place for a moved box (exec_pick's box check)
+                         check_i=int(pick.get("check_i", -1)),   # lift index of the grasp check pause (-1: exec_pick decides from the rim)
                          place_xyz=np.array([float(v) for v in a.place.split(",")]) if place else np.zeros(0), item=key,
                          rim=float(basket["rim"]) if basket else np.nan,
                          item_box=np.r_[(np.percentile(it["pc"], 95, 0) + np.percentile(it["pc"], 5, 0)) / 2,
@@ -677,10 +673,10 @@ def run(a, cache=CACHE):
                          world=json.dumps(world))   # basket walls and the block under it, waist as at the frame: drawn by sim.py
                 Gt = G[:3, 3] + ikpick.grip.G["tcp_in_base"][0] * G[:3, 2]
                 res["plan"].update(tcp_xyz=Gt.round(3).tolist(), lift_m=log.get("lift_m"), turn=pick.get("turn"), turn_init=turn_init,
-                                   check_pose=log.get("check_pose"),
+                                   check_view=log.get("check_view"), check_shift_m=pick.get("check_shift_m", 0.0), check_ok=pick.get("check_ok"),
                                    place=({k: v for k, v in place.items() if k not in ("path", "tried", "q_via", "q_drop", "alt_off", "alt_via", "alt_drop")} |
                                           {"steps": len(place["path"])}) if place else None,
-                                   )
+                                   carry=log.get("carry"))
                 g = g_p
                 YAW_MEM["yaw"] = yaw
                 break

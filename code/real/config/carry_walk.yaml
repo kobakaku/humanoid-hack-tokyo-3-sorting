@@ -3,7 +3,7 @@
 # (negative = right) on the spot with Unitree's gait, the waist as the pick left it, and holds there: nothing is placed.
 # Needs the walking service in FSM 501 (s0a_connect/set_fsm.py --go --fsm 501): in the 802 of R2+A it takes the commands
 # but does not walk; off the gantry, a person at the remote's emergency stop.
-enabled: true
+enabled: false
 back_m: 0.10
 turn_deg: -90
 walk_speed: 0.20   # m/s; this and turn_speed walked in FSM 501 (slower may not walk at all)

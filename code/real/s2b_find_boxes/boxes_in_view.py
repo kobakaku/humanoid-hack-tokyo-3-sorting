@@ -16,11 +16,15 @@ Positions: pelvis frame (x forward, y left, z up, m), from the URDF head camera 
 The decision (left / right / none / look):
   - The target's marker is seen: step so the box opening comes to y = GOAL_Y_PER_X * x (where the left arm reaches
     down best; 0.40 m ahead -> 0.15 m left), or "none" if it is within NEAR_ENOUGH of that.
-  - Not seen, two or more numbered markers seen: their positions against their numbers give the row (which way the
-    numbers grow, and the spacing); the target is predicted from that and stepped towards. Markers that do not fit
-    one row in number order: "look" (take another frame), never a blind step.
-  - Not seen, one marker seen: numbers are taken to grow to the robot's right, PITCH apart.
-  - Nothing seen: "look".
+  - The boxes stand in one row in number order, 1..6 from the robot's left to its right (NUMBERS_TO_THE_RIGHT).
+    The held item may hide some markers, so the target is predicted from whichever markers are read:
+    two or more: the row fitted through them (spacing measured; the order must agree with NUMBERS_TO_THE_RIGHT);
+    if they do not fit one row in that order, or only one is read: from the read marker nearest in number to the
+    target, PITCH per number, in the known direction.
+  - Nothing read: "look".
+Trusted: IPPE ambiguity <= AMBIGUOUS. The depth check alone does not untrust a marker (the held item in front of it
+spoils the depth there); when the depth of most markers disagrees with their pose the marker size in markers.yaml is
+wrong, and a warning line says so.
 Each step is at most STEP_MAX; look again after it, the feet do not land exactly.
 """
 import argparse
@@ -67,7 +71,7 @@ def boxes_from(poses, q, offsets):
         o = offsets.get(p.box, {})
         xyz = T[:3, 3] + T[:3, :3] @ np.asarray(o.get("offset", [0, 0, 0]), float)
         xyz[2] += float(o.get("rim_dz", 0.0))
-        ok = p.ambiguity <= AMBIGUOUS and p.depth_ok is not False
+        ok = p.ambiguity <= AMBIGUOUS
         e = {"xyz": [round(float(v), 4) for v in xyz], "marker": [round(float(v), 4) for v in T[:3, 3]],
              "normal": [round(float(v), 3) for v in T[:3, 2]], "err": round(float(p.reproj_err), 2),
              "ambiguity": round(float(p.ambiguity), 2), "depth_ratio": p.depth_ratio, "ok": bool(ok), "id": p.id}
@@ -76,33 +80,46 @@ def boxes_from(poses, q, offsets):
     return out
 
 
+def _from_nearest(good, target, why):
+    n = min(good, key=lambda k: (abs(k - target), k))
+    sign = -1.0 if NUMBERS_TO_THE_RIGHT else 1.0
+    return good[n] + np.array([0.0, sign * PITCH * (target - n), 0.0]), f"{why}from box {n}, {PITCH * 100:.0f} cm per number"
+
+
 def predict(boxes, target):
-    """Where the target opening should be [x, y, z] from the trusted boxes seen. -> (xyz or None, reason)."""
+    """Where the target opening should be [x, y, z] from the trusted boxes read. -> (xyz or None, reason)."""
     good = {n: np.array(b["xyz"]) for n, b in boxes.items() if b["ok"]}
     if not good:
-        return None, "no box marker seen" if not boxes else "only untrusted markers seen"
+        return None, "no box marker read" if not boxes else "only untrusted markers read"
     nums = sorted(good)
     if len(nums) == 1:
-        n = nums[0]
-        sign = -1.0 if NUMBERS_TO_THE_RIGHT else 1.0
-        return good[n] + np.array([0.0, sign * PITCH * (target - n), 0.0]), \
-            f"one box seen ({n}): numbers taken to grow to the {'right' if NUMBERS_TO_THE_RIGHT else 'left'}"
+        return _from_nearest(good, target, f"one box read ({nums[0]}): ")
     A = np.stack([np.ones(len(nums)), np.array(nums, float)], 1)
     C = np.stack([good[n] for n in nums])
     sol, *_ = np.linalg.lstsq(A, C, rcond=None)
     worst = float(np.max(np.linalg.norm(A @ sol - C, axis=1)))
     step = sol[1]
     pitch = float(np.linalg.norm(step[:2]))
-    if not PITCH_RANGE[0] < pitch < PITCH_RANGE[1]:
-        return None, f"boxes {nums} are {pitch * 100:.0f} cm apart per number: not one row in number order"
-    if worst > ROW_FIT_TOL:
-        return None, f"boxes {nums} are up to {worst * 100:.0f} cm off one row in number order"
-    side = "right" if step[1] < 0 else "left"
-    return sol[0] + target * step, f"boxes {nums} seen: numbers grow to the {side}, {pitch * 100:.0f} cm apart"
+    order_ok = (step[1] < 0) == NUMBERS_TO_THE_RIGHT
+    if not order_ok or not PITCH_RANGE[0] < pitch < PITCH_RANGE[1] or worst > ROW_FIT_TOL:
+        bad = ("not in number order" if not order_ok else f"{pitch * 100:.0f} cm apart per number"
+               if not PITCH_RANGE[0] < pitch < PITCH_RANGE[1] else f"up to {worst * 100:.0f} cm off one row")
+        return _from_nearest(good, target, f"boxes {nums} read but {bad}: ")
+    return sol[0] + target * step, f"boxes {nums} read: row fitted, {pitch * 100:.0f} cm apart"
+
+
+def size_warning(poses):
+    """A line when the depth of most markers disagrees with their pose: the size in markers.yaml is then wrong."""
+    r = [p.depth_ratio for p in poses if p.depth_ratio is not None]
+    if len(r) and abs(np.median(r) - 1) > 0.10:
+        return (f"WARNING: depth / pose distance is {np.median(r):.2f} over {len(r)} markers: the marker size in "
+                f"markers.yaml is likely wrong (real side ~ {np.median(r):.2f} x the configured one)")
+    return None
 
 
 def decide(boxes, target):
-    """-> dict(action, dy, predicted, reason). dy: side step [m], + left."""
+    """-> dict(action, dy, dy_total, predicted, reason). dy: the side step to make now [m], + left, at most STEP_MAX;
+    dy_total: the whole way to the comfortable place (only when it is longer than one step)."""
     if target in boxes and boxes[target]["ok"]:
         xyz, why = np.array(boxes[target]["xyz"]), f"box {target} seen"
     else:
@@ -115,8 +132,12 @@ def decide(boxes, target):
         if target in boxes and boxes[target]["ok"]:
             return {"action": "none", "dy": 0.0, "predicted": [round(float(v), 3) for v in xyz[:2]], "reason": why + "; within reach"}
         return {"action": "look", "dy": 0.0, "predicted": [round(float(v), 3) for v in xyz[:2]], "reason": why + "; should be in view: look again"}
+    total = dy
     dy = float(np.clip(dy, -STEP_MAX, STEP_MAX))
-    return {"action": "left" if dy > 0 else "right", "dy": round(dy, 3), "predicted": [round(float(v), 3) for v in xyz[:2]], "reason": why}
+    if total != dy:
+        why += f"; {abs(total):.2f} m in all, {STEP_MAX:.2f} m now, then look again"
+    return {"action": "left" if dy > 0 else "right", "dy": round(dy, 3), "dy_total": round(total, 3),
+            "predicted": [round(float(v), 3) for v in xyz[:2]], "reason": why}
 
 
 def main():
@@ -140,6 +161,9 @@ def main():
     poses = MarkerPoser().detect(rgb, K, depth)
     boxes = boxes_from(poses, q, offsets)
     print(f"waist yaw/roll/pitch {np.round(np.asarray(q)[12:15], 3).tolist()} rad; markers {[p.id for p in poses]}")
+    warn = size_warning(poses)
+    if warn:
+        print(warn)
     for n in sorted(boxes):
         b = boxes[n]
         print(f"box {n}: opening {b['xyz']} (marker {b['marker']}), err {b['err']} px, ambiguity {b['ambiguity']}"

@@ -1,4 +1,5 @@
-"""MarkerPose, copied unchanged from code/real/types.py on branch perception-base (669d000).
+"""MarkerPose, copied from code/real/types.py on branch perception-base (669d000); `kind` added (one ID may be in two
+sections of markers.yaml when the sizes differ).
 The types.py on Thor is another file without it; marker_pose.py imports MarkerPose from here instead."""
 from dataclasses import dataclass
 from typing import Optional
@@ -22,6 +23,7 @@ class MarkerPose:
     ambiguity: float            # best / second-best IPPE error; near 1 means the tilt may be flipped
     depth_ratio: Optional[float] = None  # measured depth / pose z; None without valid depth
     depth_ok: Optional[bool] = None      # False suggests a wrong size in config
+    kind: str = "box"                    # "box", "basket" or "calibration": the markers.yaml section it was read as
 
     @property
     def T(self):

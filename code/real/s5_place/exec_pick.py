@@ -23,20 +23,12 @@ head frame and the plan can be made with the arm already at init (moving the arm
   SIGINT: weight -> 0 at once, at any stage.
 The right arm and the waist stay where they are at engage (ArmSdkSender holds the waist; a waist lean is not sent).
 
---cycle grasp check: after the lift the arm goes to the plan's check pose (its carry path: the top of the lift -> the check
-pose, over the basket) and holds still --check-settle s; hand_check (and the Dex1-1 angle for --finger-items) decides. Empty:
-open there, back to init, "task: retry". Held: the arm keeps the check pose until the place. The waist turns with it and the
-head camera turns with the torso, so the hand stays at the same place in the image: during the turn (and a --carry-walk)
-hand_check runs again every --carry-check-every s ("carry check <n>: held|empty|unknown"). --carry-empties empties in a
-row (an unknown is passed over, a held starts the count again) stop the turn: back the same way to the check pose, open,
-back to init, "task: failed dropped while carrying". At the box: the check pose -> over the box -> down, open; no check there.
-
---carry-walk BACK,TURN (with --cycle): carry after a passed check at the check pose is: a step BACK m backwards and a turn of the whole robot by TURN deg (negative = right) with Unitree's gait (LocoClient), the arm,
+--carry-walk BACK,TURN (with --cycle): carry after a passed lift check is: the rest of the lift, the planned carry raise, a step
+BACK m backwards and a turn of the whole robot by TURN deg (negative = right) with Unitree's gait (LocoClient), the arm,
 waist and gripper held. The waist does not turn in carry and nothing is placed: the arm holds there ("holding"), prints
 "task: carried <item>" and waits. Release (an empty line) then walks back, goes back over the basket, opens there, goes
 back to init and ends as a Release at init (the init path backwards, weight 0). Stop walks back too, then holds at init.
-A finger-checked item whose fingers closed below --finger-empty-below during the walk walks back and ends in a retry;
---carry-empties empties in a row stop the walk, walk back and end in "task: failed dropped while carrying".
+A finger-checked item whose fingers closed below --finger-empty-below during the walk walks back and ends in a retry.
 The walking service must answer at the start, else nothing is sent. --sim: the walk is printed and timed, nothing moves.
 
 --sim: the same flow on a simulated robot (sim.py): nothing is sent (no DDS, no rt/arm_sdk, no Dex1). It starts at the
@@ -47,7 +39,7 @@ the way back instead of dropping the weight: open the gripper if it is closed, t
 joints go to --sim-state (sim.py says the format) and to live.json; after each task a MuJoCo video is rendered and
 "sim video: <mp4>" is printed when it is written.
 """
-import argparse, collections, json, queue, shlex, sys, threading, time, subprocess
+import argparse, json, queue, shlex, sys, threading, time, subprocess
 from pathlib import Path
 import numpy as np
 
@@ -88,7 +80,7 @@ def check_plan(path, a):
         print(chk(k, P[k]))
     carry = np.array(P["carry"], float) if "carry" in P.files and len(P["carry"]) else None
     if carry is not None:
-        print(chk("carry", carry) + " (the top of the lift -> the check pose)")
+        print(chk("carry", carry) + " (raises the item before the waist turns)")
         if float(np.abs(carry[0] - P["lift"][-1]).max()) > 0.05:
             why.append("carry path does not start at the lifted pose")
     place = np.array(P["place"], float) if "place" in P.files and len(P["place"]) else None
@@ -114,8 +106,6 @@ def check_plan(path, a):
         why.append("retreat does not end at the plan start")
     if "waist" not in P.files:
         why.append("no waist angles in the plan (re-plan with the current ik_pick.py)")
-    if a.cycle and ("check_q" not in P.files or carry is None):
-        why.append("no check pose in the plan (re-plan with the current ik_pick.py)")
     gap = float(P["gap"]) if "gap" in P.files else None
     print(f"  gripper: open {HAND_OPEN} -> closed {HAND_CLOSED} (planned opening {gap} m; the opening is not mapped to rad yet)")
     pl = {k: np.array(P[k], float) for k in ("start", "approach", "reach", "lift")}
@@ -131,6 +121,8 @@ def check_plan(path, a):
               place_alt_off=np.array(P["place_alt_off"], float) if "place_alt_off" in P.files else np.zeros((0, 2)),   # place for a moved box
               place_alt_via=np.array(P["place_alt_via"], float) if "place_alt_via" in P.files else np.zeros((0, 7)),
               place_alt_drop=np.array(P["place_alt_drop"], float) if "place_alt_drop" in P.files else np.zeros((0, 7)),
+              check_shift=float(P["check_shift"]) if "check_shift" in P.files else 0.0,
+              check_i=int(P["check_i"]) if "check_i" in P.files else -1,   # lift index the planner chose for the grasp check
               place_xyz=[float(v) for v in P["place_xyz"]] if "place_xyz" in P.files and len(P["place_xyz"]) else None,
               item=str(P["item"]) if "item" in P.files else None,
               item_box=np.array(P["item_box"], float) if "item_box" in P.files else None)
@@ -183,13 +175,14 @@ def main():
     ap.add_argument("--scan-timeout", type=float, default=10.0, help="scan <deg>: turn back after this long without another scan line [s]")
     ap.add_argument("--check-cmd", default="auto", help="--cycle: command that prints one JSON line {\"held\": true|false|null, ...} (hand_check.py). "
                     "auto = s4_check/hand_check.py if it exists; '' = none. A line 'held' or 'empty' on stdin during the check overrides it")
+    ap.add_argument("--check-tip-above-rim", type=float, default=0.12, help="--cycle, a plan without check_i: the lift pauses for the check at "
+                    "the first lift mark with the fingertips this far above the basket rim (else at the top of the lift) [m]")
     ap.add_argument("--check-timeout", type=float, default=10.0)
-    ap.add_argument("--check-unknown", choices=["held", "empty"], default="empty", help="--cycle: what the check at the check pose assumes when the "
-                    "camera gives no answer (not visible, timeout, error); empty: open over the basket and retry. The carry checks pass over it")
+    ap.add_argument("--check-unknown", choices=["held", "empty"], default="empty", help="--cycle: what the lift check assumes when the camera gives no answer "
+                    "(not visible, timeout, error); empty: open over the basket and retry. Later checks keep going on no answer")
     ap.add_argument("--check-settle", type=float, default=0.5, help="--cycle: every check first holds the arm still this long [s]")
-    ap.add_argument("--check-above", type=float, default=0.04, help="--cycle: the camera check ignores points lower than this above the basket rim [m]")
-    ap.add_argument("--carry-check-every", type=float, default=0.4, help="--cycle: while carrying at the check pose, a hand_check this often [s]")
-    ap.add_argument("--carry-empties", type=int, default=2, help="--cycle: this many carry checks in a row say empty: dropped (stop, back to the basket)")
+    ap.add_argument("--check-above", type=float, default=0.04, help="--cycle: the camera check ignores points lower than this above the basket rim "
+                    "(the box rim for the check right before opening) [m]")
     ap.add_argument("--finger-items", default="pringles,caramel", help="--cycle: items whose Dex1-1 angle is a second check (comma separated "
                     "item keys); not for a bag that squashes flat")
     ap.add_argument("--finger-empty-below", type=float, default=0.8, help="--cycle, --finger-items: a Dex1-1 angle below this [rad] (after the "
@@ -214,8 +207,8 @@ def main():
     ap.add_argument("--sim", action="store_true", help="simulated robot (sim.py): sends nothing, needs no --go")
     ap.add_argument("--sim-state", default=str(Path(__file__).resolve().parent / "out" / "sim_state.json"),
                     help="--sim: json with the simulated joints and the held item, for the page")
-    ap.add_argument("--sim-drop-at", choices=["check", "carry"], default=None, help="--sim: check: the check at the check pose says empty "
-                    "(retry); carry: the item falls after the first carry check (dropped while carrying)")
+    ap.add_argument("--sim-drop-at", choices=["lift", "carry", "place"], default=None, help="--sim: the grasp check at this point says empty "
+                    "(lift: retry; carry, place: dropped)")
     ap.add_argument("--sim-at-init", action="store_true", help="--sim: the arm is already at the end of --pre-path (init): start there "
                     "and do not play it; Release still plays it backwards to its start")
     ap.add_argument("--sim-out", default=str(Path(__file__).resolve().parent / "out" / "sim"),
@@ -292,7 +285,6 @@ def main():
     if busy:
         print("other senders running on the same topics:\n  " + busy.replace("\n", "\n  "))
     rec = {"A": None}
-    say_later = collections.deque()   # lines from other threads, printed by the main thread (send)
 
     def attempt(folder):
         from real.attempt_log import Attempt
@@ -374,8 +366,6 @@ def main():
         """A "stop" line during a task: pick() goes the task's own motion back to init and holds there."""
 
     def send(q, h):
-        while say_later:   # lines from the carry checks' thread: printed here, so no two lines run into each other
-            print(say_later.popleft(), flush=True)
         if a.sim and rec.get("sim_stop") and not rec.get("sim_back"):
             raise SimRelease()
         if rec.get("stop") and not rec.get("going_back"):
@@ -519,42 +509,27 @@ def main():
         msg = getattr(s, "_state_msg", None)
         return None if msg is None else float(msg.imu_state.rpy[2])
 
-    class WalkAborted(Exception):
-        """walk()'s abort() said stop: the walk ended where it was (what was walked is in rec["walked"])."""
-
-    def walk(dist, dyaw, what, abort=None):
+    def walk(dist, dyaw, what):
         """Step by dist [m] (+ forward, - back), then turn the whole robot by dyaw [rad] (+ left, - right) with Unitree's gait
         (real/walk.py). The arm, waist and gripper targets are sent every period meanwhile, so the arm holds. What was
-        walked is added to rec["walked"], also when a Stop or an error ends it early. abort(): checked every period; True
-        ends the walk where it is (StopMove) and nothing more is walked. --sim: printed and timed only; the simulated robot
-        does not move."""
-        stop = lambda: abort is not None and abort()
-
-        def tick():
-            send(last["q"], last["h"]); time.sleep(period)
-            if stop():
-                raise WalkAborted()
+        walked is added to rec["walked"], also when a Stop or an error ends it early.
+        --sim: printed and timed only; the simulated robot does not move."""
         for kind, v, amount in (("step", a.walk_speed, dist), ("turn", a.turn_speed, dyaw)):
             if abs(amount) < 1e-3:
                 continue
-            if stop():
-                break
             T = abs(amount) / v
             say(f"{what}: {kind} {'%+.2f m' % amount if kind == 'step' else '%+.0f deg' % np.degrees(amount)} "
                 f"({T:.1f} s{', sim: not moving' if a.sim else ''})", "walk", kind=kind, amount=round(float(amount), 3))
             if a.sim:
                 t0 = time.monotonic()
                 try:
-                    while time.monotonic() - t0 < T and not stop():
-                        hold_still(period)
+                    hold_still(T)
                 finally:
                     rec["walked"].append((kind, amount * min(1.0, (time.monotonic() - t0) / T)))
                 continue
             try:
-                done = real_walk.move(loco, kind, amount, v, tick, imu_yaw, log=lambda t: print(f"{what}: {t}", flush=True))
-            except WalkAborted as e:
-                rec["walked"].append((kind, getattr(e, "done", 0.0)))
-                break
+                done = real_walk.move(loco, kind, amount, v, lambda: (send(last["q"], last["h"]), time.sleep(period)), imu_yaw,
+                                      log=lambda t: print(f"{what}: {t}", flush=True))
             except BaseException as e:
                 rec["walked"].append((kind, getattr(e, "done", 0.0)))
                 raise
@@ -632,28 +607,28 @@ def main():
     def uses_finger(pl):
         return (pl.get("item") or "") in [x.strip() for x in a.finger_items.split(",") if x.strip()]
 
-    def check_grasp(pl, where="check pose", min_z=None):
+    def check_grasp(pl, where="lift", min_z=None):
         """Is the item in the gripper? The arm stops and holds still for --check-settle s, then a fresh picture (hand_check.py)
         and, for the --finger-items, the Dex1-1 angle (closed on nothing = near 0).
-        check pose: held only if every signal says held; unknown is empty (--check-unknown). Elsewhere only a clear empty stops.
+        lift: held only if every signal says held; unknown is empty (--check-unknown).
+        carry / place (after a passed lift check): only a clear empty stops; unknown is kept (the hand may be out of the head
+        camera's view over the boxes).
         Prints "grasp check <where>: held|empty|unknown|unknown (kept) (...)". -> True (go on) / False (empty)"""
         say(f"checking grasp {where}")
         hold_still(a.check_settle)   # stop and let the arm and the item settle before the picture
         words = [f"still {a.check_settle:g} s"]
         cam, info = None, ""
-        wf = where.replace(" ", "_")   # in file names
         if a.sim:
-            drop = a.sim_drop_at == {"check pose": "check"}.get(where, where)
-            if drop:
+            if a.sim_drop_at == where:
                 s.drop_item()
-            cam, info = not drop, "sim" + (", --sim-drop-at" if drop else "")
+            cam, info = a.sim_drop_at != where, "sim" + (", --sim-drop-at" if a.sim_drop_at == where else "")
         else:
             cmd = shlex.split(check_cmd)
             if cmd and check_auto:   # hand_check.py: points above min_z only; its picture goes into the attempt folder
                 if min_z is not None:
                     cmd += ["--min-z", f"{min_z:.3f}"]
                 if rec["A"]:
-                    cmd += ["--save", str(Path(rec["A"].dir) / f"hand_check_{wf}.png")]
+                    cmd += ["--save", str(Path(rec["A"].dir) / f"hand_check_{where}.png")]
                     if where == "place":   # the same frame is the conductor's box check
                         rec["place_frame"] = str(Path(rec["A"].dir).resolve() / "place_check_frame.npz")
                         cmd += ["--save-frame", rec["place_frame"]]
@@ -680,10 +655,10 @@ def main():
                 send(last["q"], last["h"]); time.sleep(period)
             if proc is not None and proc.poll() is None:
                 proc.kill()
-            if rec["A"] and (Path(rec["A"].dir) / f"hand_check_{wf}.png").exists():   # the page shows the latest as hand_check.png
+            if rec["A"] and (Path(rec["A"].dir) / f"hand_check_{where}.png").exists():   # the page shows the latest as hand_check.png
                 try:
                     import shutil
-                    shutil.copyfile(Path(rec["A"].dir) / f"hand_check_{wf}.png", Path(rec["A"].dir) / "hand_check.png")
+                    shutil.copyfile(Path(rec["A"].dir) / f"hand_check_{where}.png", Path(rec["A"].dir) / "hand_check.png")
                 except OSError:
                     pass
         words += [f"camera={'unknown' if cam is None else 'held' if cam else 'empty'}", info]
@@ -704,7 +679,7 @@ def main():
             verdict, go = "empty", False
         elif cam:
             verdict, go = "held", True
-        elif where != "check pose":   # after a passed check: an unknown camera is not a reason to stop
+        elif where != "lift":   # after a passed lift check: an unknown camera is not a reason to stop
             verdict, go = "unknown (kept)", True
         else:
             go = a.check_unknown == "held"
@@ -723,79 +698,6 @@ def main():
         if f < a.finger_empty_below and (rec.get("finger_min") is None or rec["finger_min"] >= a.finger_empty_below):
             print(f"finger {f:.2f} rad while moving (the next check decides)", flush=True)
         rec["finger_min"] = f if rec.get("finger_min") is None else min(rec["finger_min"], f)
-
-    class CarryWatch:
-        """hand_check again and again while the item is carried at the check pose, from the passed check until the place:
-        a thread, a check every --carry-check-every s. A check is empty or held as check_grasp's would be (the Dex1-1 angle
-        for --finger-items, else the camera), or unknown. --carry-empties empties in a row: dropped (an unknown is passed
-        over, a held starts the count again). Prints "carry check <n>: <verdict> (...)"."""
-        cam = None   # real.camera.Camera, opened by the first watch (the head camera; hand_check.py opens its own)
-
-        def __init__(self, pl, min_z):
-            self.pl, self.min_z, self.n, self.run, self.dropped, self.on = pl, min_z, 0, 0, False, True
-            self.th = threading.Thread(target=self.loop, daemon=True)
-            self.th.start()
-
-        def stop(self):
-            self.on = False
-            self.th.join(timeout=3.0)
-
-        def one(self):
-            """-> (camera held True / False / None, info)"""
-            if a.sim:   # no camera: the simulated item; --sim-drop-at carry drops it after the first check
-                if a.sim_drop_at == "carry" and self.n >= 1:
-                    s.drop_item()
-                it = s.item
-                return (None if it is None else bool(it["held"])), "sim"
-            if CarryWatch.cam is None:
-                from real.camera import Camera
-                CarryWatch.cam = Camera()
-            chk_dir = str(Path(__file__).resolve().parents[1] / "s4_check")   # the grasp check's own code, as --check-cmd auto
-            if chk_dir not in sys.path:
-                sys.path.insert(0, chk_dir)
-            from hand_check import check as hand_check
-            rgb, depth, K, _ = CarryWatch.cam.read()
-            r = hand_check(depth, K, s.measured_q(list(range(29))), min_z=self.min_z)
-            return r.get("held"), f"n={r.get('n')}, visible={r.get('visible')}"
-
-        def loop(self):
-            while self.on:
-                t0 = time.monotonic()
-                try:
-                    cam, info = self.one()
-                except Exception as e:   # no frame or no check: unknown, the next one may work
-                    cam, info = None, repr(e)[:80]
-                if not self.on:
-                    return
-                self.n += 1
-                words = [f"camera={'unknown' if cam is None else 'held' if cam else 'empty'}", info]
-                if uses_finger(self.pl):   # the fingers decide, as in check_grasp
-                    f = finger_now()
-                    v = "unknown" if f is None else "held" if f >= a.finger_empty_below else "empty"
-                    words.append(f"finger={'none' if f is None else f'{f:.2f}'} rad")
-                else:
-                    v = "unknown" if cam is None else "held" if cam else "empty"
-                self.run = self.run + 1 if v == "empty" else 0 if v == "held" else self.run
-                say_later.append(f"carry check {self.n}: {v} ({', '.join(words)})")
-                if self.run >= a.carry_empties and not self.dropped:   # the main loop sees it and goes back (its say() logs the event)
-                    self.dropped = True
-                    say_later.append(f"carry check: {self.run} empty in a row: dropped")
-                    self.on = False   # nothing more to check: the main loop takes it from here
-                    break
-                time.sleep(max(0.0, a.carry_check_every - (time.monotonic() - t0)))
-
-    def carrying_dropped():
-        w = rec.get("carry_watch")
-        return bool(w is not None and w.dropped)
-
-    def stop_watch():
-        w = rec.pop("carry_watch", None)
-        if w is not None:
-            w.stop()
-
-    def back_from_check(pl):
-        """From the check pose to the plan start: the carry path backwards to the top of the lift, then the plan's retreat."""
-        return np.concatenate([pl["carry"][::-1], pl["retreat"][1:]]) if pl["carry"] is not None else pl["retreat"]
 
     def jline(q0, q1):
         """Joint line as the planner makes them (core/ikpick._line: 0.6 rad/s at 0.025 s steps)."""
@@ -948,15 +850,20 @@ def main():
                 print(f"place skipped: {waist_ok(float(s.waist_hold[0]) + d)}", flush=True)
                 return False
             if abs(d) > 1e-6:
-                say("turning waist", deg=round(float(np.degrees(pl["place_yaw"])), 1))
-                if not turn_waist(d, abort=carrying_dropped):
-                    raise Dropped("while carrying")
-            if carrying_dropped():
-                raise Dropped("while carrying")
-            stop_watch()   # the arm leaves the check pose: no more checks
+                say("turning waist", deg=round(float(np.degrees(pl["place_yaw"])), 1)); turn_waist(d)
+            if a.cycle and not check_grasp(pl, "carry", None if pl["rim"] is None else pl["rim"] + a.check_above):
+                raise Dropped("carry")
             iv = pl["place_via"] if 0 <= pl["place_via"] < len(pl["place"]) else len(pl["place"]) - 1
             say("place"); play(pl["place"][:iv + 1], HAND_CLOSED, pl["dts"]["place"])
+            # checked right above the box, before going down to the release height: there the head camera still sees the hand
+            if a.cycle and not check_grasp(pl, "place", pl["place_xyz"][2] + a.check_above if pl["place_xyz"] else None):
+                raise Dropped("place")
             down = pl["place"][iv:]
+            if a.cycle and iv < len(pl["place"]) - 1:
+                alt = box_check(pl)   # None: as planned; else (via, drop) for the moved box
+                if alt is not None:
+                    shift = jline(pl["place"][iv], alt[0])
+                    down = np.concatenate([shift, jline(alt[0], alt[1])[1:]])
             if len(down) > 1:
                 say("place (down)", "place down"); play(down, HAND_CLOSED, pl["dts"]["place"])
             rec["watch"] = None
@@ -1009,28 +916,40 @@ def main():
             say("returning to init"); play(pl["retreat"], h, pl["dts"]["retreat"])
             unturn()
             return "released"
-        i_chk = len(lift) - 1
-        say("lift"); play(lift, HAND_CLOSED, pl["dts"]["lift"])
-        phase("check")
-        say("to the check pose", "check pose"); play(pl["carry"], HAND_CLOSED, pl["dts"]["carry"])
-        rec["carried"] = True
+        if 0 <= pl["check_i"] < len(lift):   # the planner's choice: where the head camera can judge the hand
+            i_chk = pl["check_i"]
+        else:   # an older plan: the first lift mark with the fingertips --check-tip-above-rim over the rim, else the top of the lift
+            i_chk = len(lift) - 1
+            if pl["rim"] is not None and pl["waist"] is not None:
+                from real import hand_view as hv
+                for up, ix in pl["lift_marks"]:
+                    T = hv.gripper_base(q_left=lift[int(ix)], qw=pl["waist"])
+                    if T[2, 3] + hv.TIP_X * T[2, 0] >= pl["rim"] + a.check_tip_above_rim:
+                        i_chk = int(ix)
+                        break
+        if pl["check_shift"] > 0:
+            print(f"check pose shifted by {pl['check_shift']:.2f} m toward the image centre", flush=True)
+        say("lift"); play(lift[:i_chk + 1], HAND_CLOSED, pl["dts"]["lift"])
         while take() is not None:
             pass
-        i_hist_chk = rec["i_hist_chk"] = len(rec["hist"])   # the check pose, over the basket: a drop or a Stop later goes back to it
-        min_z = None if pl["rim"] is None else pl["rim"] + a.check_above
-        if not check_grasp(pl, "check pose", min_z):
+        phase("check")
+        i_hist_chk = rec["i_hist_chk"] = len(rec["hist"])   # the arm is over the basket here: a drop or a Stop later goes back to this pose
+        if not check_grasp(pl, "lift", None if pl["rim"] is None else pl["rim"] + a.check_above):
             phase("return")
             say("opening"); line(last["q"], last["q"], HAND_CLOSED, HAND_OPEN, dur=1.0)
-            say("returning to init"); play(back_from_check(pl), HAND_OPEN, max(pl["dts"].values()))
-            rec["carried"] = False
+            # checked at the top of the lift: the plan's retreat starts there. Lower: back the way it came (known clear).
+            back = pl["retreat"] if i_chk == len(lift) - 1 else np.concatenate([lift[:i_chk + 1][::-1], pl["reach"][::-1][1:], pl["approach"][::-1][1:]])
+            say("returning to init"); play(back, HAND_OPEN, max(pl["dts"].values()))
             unturn()
             return "empty"
         phase("carry")
         rec["watch"], rec["finger_min"] = uses_finger(pl), None
-        rec["carry_watch"] = CarryWatch(pl, min_z)
         if carry_walk is not None:
             return carry_and_walk(pl, lift, i_chk, i_hist_chk)
         try:
+            if i_chk < len(lift) - 1:
+                say("lift (rest)", "lift"); play(lift[i_chk + 1:], HAND_CLOSED, pl["dts"]["lift"])
+            carry_up()
             if pl["place"] is not None and place_item():
                 carry_down(HAND_OPEN)
                 say("returning to init"); play(pl["retreat"], HAND_OPEN, pl["dts"]["retreat"])
@@ -1044,31 +963,26 @@ def main():
                 if waist_ok(float(s.waist_hold[0]) + np.radians(more)):
                     print(f"waist turn skipped: {waist_ok(float(s.waist_hold[0]) + np.radians(more))}", flush=True)
                 else:
-                    say("turning waist", deg=a.waist_deg)
-                    if not turn_waist(np.radians(more), abort=carrying_dropped):
-                        raise Dropped("while carrying")
-                    turned = np.radians(more)
-            if carrying_dropped():
-                raise Dropped("while carrying")
-            stop_watch()
+                    say("turning waist", deg=a.waist_deg); turn_waist(np.radians(more)); turned = np.radians(more)
+            if not check_grasp(pl, "carry", None if pl["rim"] is None else pl["rim"] + a.check_above):
+                raise Dropped("carry")
             rec["watch"] = None
         except Dropped as e:
-            stop_watch()
             moved = isinstance(e, BoxMoved)
             rec["drop_stage"], rec["watch"], rec["going_back"] = e.args[0], None, True
             phase("return")
             # the same way back to the check pose over the basket (holds skipped), open there, then back to init as an empty try
             hs = rec["hist"][i_hist_chk:]
             keep = [k for k in range(len(hs)) if k == 0 or np.abs(hs[k][1] - hs[k - 1][1]).max() > 1e-6 or np.abs(hs[k][3] - hs[k - 1][3]).max() > 1e-6]
-            say("box moved: going back the same way" if moved else f"dropped {e.args[0]}: going back the same way")
+            say("box moved: going back the same way" if moved else f"dropped during {e.args[0]}: going back the same way")
             for j in range(len(keep) - 1, -1, -1):
                 t_k, q_k, _, w_k = hs[keep[j]]
                 s.waist_hold = w_k.copy()
                 send(q_k.copy(), HAND_CLOSED)
                 time.sleep(min(0.1, t_k - hs[keep[j - 1]][0]) if j > 0 else 0.0)
             say("opening"); line(last["q"], last["q"], HAND_CLOSED, HAND_OPEN, dur=1.0)
-            say("returning to init"); play(back_from_check(pl), HAND_OPEN, max(pl["dts"].values()))
-            rec["carried"] = False
+            back = pl["retreat"] if i_chk == len(lift) - 1 else np.concatenate([lift[:i_chk + 1][::-1], pl["reach"][::-1][1:], pl["approach"][::-1][1:]])
+            say("returning to init"); play(back, HAND_OPEN, max(pl["dts"].values()))
             unturn()
             return "box moved" if moved else "dropped"
         phase("place")
@@ -1083,22 +997,22 @@ def main():
         return "held"
 
     def carry_and_walk(pl, lift, i_chk, i_hist_chk):
-        """--carry-walk carry, after a passed check at the check pose (the arm keeps it): the step back and the turn, the
-        waist where the pick left it, the carry checks going on. Then the arm holds for the place.
-        -> "empty" (fingers closed during the walk: walked back, retry), "dropped" (--carry-empties empties: the walk stops,
-        walked back) or "carried" (Release while holding: walked back, opened over the basket, at init). A Stop raises
-        Stopped: pick() walks back first."""
+        """--carry-walk carry, after a passed lift check: the rest of the lift and the planned carry raise (the item clears
+        the basket rim), then the step back and the turn, the waist where the pick left it. Then the arm holds for the place.
+        -> "empty" (fingers closed during the walk: walked back, retry) or "carried" (Release while holding: walked back,
+        opened over the basket, at init). A Stop raises Stopped: pick() walks back first."""
         rec["walked"] = []
-        if pl["carry"] is not None and not rec["carried"]:
+        if i_chk < len(lift) - 1:
+            say("lift (rest)", "lift"); play(lift[i_chk + 1:], HAND_CLOSED, pl["dts"]["lift"])
+        if pl["carry"] is not None:
             say("carry"); play(pl["carry"], HAND_CLOSED, pl["dts"]["carry"])
-            rec["carried"] = True
         if pl["place"] is not None:
             print("carry walk: the plan has a place: not used (the place starts from where the walk ends)", flush=True)
         back_m, turn = carry_walk
         if a.sim and a.sim_drop_at == "carry":   # --sim: the item falls on the way; the finger watch finds it after the walk
             s.drop_item()
         try:
-            walk(-back_m, turn, "carry", abort=carrying_dropped)
+            walk(-back_m, turn, "carry")
         except WalkRefused as e:   # the robot stands where the refused command left it: hold the item there for a person
             rec["watch"] = None
             say(f"{e}: holding the item here", "walk refused")
@@ -1111,14 +1025,6 @@ def main():
             return "walk refused"
         fm = rec.get("finger_min")
         rec["watch"] = None
-        dropped = carrying_dropped()
-        stop_watch()
-        if dropped:
-            rec["going_back"], rec["drop_stage"] = True, "while carrying"
-            phase("return")
-            home_over_basket(pl, lift, i_chk, i_hist_chk, "walking back")
-            rec["going_back"] = False
-            return "dropped"
         if uses_finger(pl) and fm is not None and fm < a.finger_empty_below:   # the finger watch: the item fell on the way
             rec["going_back"] = True
             phase("return")
@@ -1155,8 +1061,8 @@ def main():
             send(last["q"], last["h"]); time.sleep(period)
 
     def home_over_basket(pl, lift, i_chk, i_hist_chk, what):
-        """After a carry walk: walk back, the arm the same way back to the check pose over the basket, open there, then to
-        init as after an empty check (the carry path backwards, then the plan's retreat)."""
+        """After a carry walk: walk back, the arm the same way back to the lift-check pose over the basket, open there,
+        then to init as after an empty lift check (the plan's retreat, or the lift, reach and approach backwards)."""
         say(what); walk_back("back")
         hs = rec["hist"][i_hist_chk:]
         if len(hs):
@@ -1164,8 +1070,8 @@ def main():
         if last["h"] is None or last["h"] < HAND_OPEN - 0.5:
             say("opening"); line(last["q"], last["q"], last["h"] if last["h"] is not None else HAND_CLOSED, HAND_OPEN, dur=1.0)
             hold_still(0.5)   # the item falls into the basket
-        say("returning to init"); play(back_from_check(pl), HAND_OPEN, max(pl["dts"].values()))
-        rec["carried"] = False
+        back = pl["retreat"] if i_chk == len(lift) - 1 else np.concatenate([lift[:i_chk + 1][::-1], pl["reach"][::-1][1:], pl["approach"][::-1][1:]])
+        say("returning to init"); play(back, HAND_OPEN, max(pl["dts"].values()))
         ry = float(pl.get("reach_yaw") or 0.0)
         if abs(ry) > 1e-6:
             say("turning back"); turn_waist(-ry)
@@ -1272,8 +1178,6 @@ def main():
             return _pick(pl)
         except Stopped:
             pass
-        finally:
-            stop_watch()
         rec["going_back"], rec["watch"], rec["stop"] = True, None, False
         p = rec.pop("check_proc", None)
         if p is not None and p.poll() is None:
@@ -1376,7 +1280,7 @@ def main():
                     print("task: retry box moved", flush=True); ev("task", result="retry", why="box moved", item=pl["item"])
                     sim_video()
                 elif res == "dropped":   # the item fell after the lift: never a done
-                    task_end(False, f"dropped {rec['drop_stage']}")
+                    task_end(False, f"dropped during {rec['drop_stage']}")
                 elif res == "stopped":
                     task_end(False, "stopped (Stop)")
                 elif res in ("carried", "walk refused"):   # task line already printed; the Release that ended the hold ends the run
