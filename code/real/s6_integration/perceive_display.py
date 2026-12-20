@@ -10,7 +10,7 @@ Each reading tries, in order, until one gives both a product and a number:
 The product and the number are always taken from the copied text here (order_from_text), never from what the model
 thinks it sees, so that the items in view and the digits on the boxes cannot stand in for the order.
 
-  python code/real/s6_integration/perceive_display.py view_rgb.png        # read one picture
+  python code/real/s6_integration/perceive_display.py view_rgb.png        # read one picture (or a frame.npz from camera.py --save)
   python code/real/s6_integration/perceive_display.py --text "ポテトチップス → 4番"   # only the text rules
 """
 import difflib
@@ -308,5 +308,8 @@ if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--text":
         print(order_from_text(" ".join(sys.argv[2:])))
         sys.exit()
-    picture = cv2.cvtColor(cv2.imread(sys.argv[1]), cv2.COLOR_BGR2RGB)
+    if sys.argv[1].endswith(".npz"):          # a frame saved by camera.py --save
+        picture = np.load(sys.argv[1])["rgb"]
+    else:
+        picture = cv2.cvtColor(cv2.imread(sys.argv[1]), cv2.COLOR_BGR2RGB)
     print(read(picture))
