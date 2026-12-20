@@ -12,15 +12,17 @@ perceive_geometry.find_boxes gives the boxes whose marker (ID = box number) is s
                        order): take another frame and decide again; do not step blind. The waist does not turn
                        in this phase, so a box outside the head camera's view is only found by stepping
 
-  held = Held.of(sorter)                 # at the start of the phase: the arm, waist and hand as the carry left them
+  held = Held.now(robot, hand)           # at the start of the phase: the arm, waist and hand as the carry left them
+                                         # (or Held.of(sorter): the targets last sent, if the sorter drove the carry)
   side_step(robot, held, step)           # sideways only, the arm, waist and hand kept at `held` the whole time
   then look again and call decide() again; `held` stays the same until the place planning starts.
 
   step = reach_step(step, scene, arm, q29, held, payload, flat)   # optional, before side_step: see below
 
 The waist stays where the carry left it for the whole drop: no waist turn and no forward lean. place_fixed() plans
-the place (motion.Planner._place: over the box, straight down, open, raise, back to carry) with the waist held, so
-every lateral metre is walked by the side step and only the arm reaches.
+the place (motion.Planner._place: over the box, straight down, open, raise, back to carry) with the waist held and
+from the arm's current pose (held.q7), not from a fixed home pose, so every lateral metre is walked by the side step
+and only the arm reaches.
 
 Reach (reach_step): stepping until the marker is only just in view can leave the box at the edge of what the arm
 reaches. With the waist held at yaw w, the left arm reaches best with the box AIM_AZIMUTH to the left of the trunk's
@@ -85,6 +87,13 @@ class Held:
     hand: float                     # 0 closed .. 1 open
 
     @classmethod
+    def now(cls, robot, hand):
+        """The arm and waist as measured now (rt/lowstate): the drop starts from wherever the carry left them."""
+        from kinematics import LEFT_ARM
+        q = np.asarray(robot.q(), float)
+        return cls(q[LEFT_ARM].copy(), np.array([q[12], q[14]]), float(hand))
+
+    @classmethod
     def of(cls, sorter):
         """The targets the sorter last sent (what the carry left), copied so later changes do not reach them."""
         return cls(np.array(sorter.q7, float).copy(), np.array(sorter.waist, float).copy(), float(sorter.hand))
@@ -96,13 +105,33 @@ def comfortable_dy(box, waist_yaw=0.0):
 
 
 def place_fixed(planner, box, held, payload=None, flat=False, drop=0.03):
-    """The place into box with the waist held at held.waist (no turn, no lean): motion.Planner._place with the
-    planner's waist aim replaced by the held yaw. -> segments; raises motion.Rejected if it cannot be planned.
-    The segments start at planner.carry_high: the arm must be there (the carry's home pose) when they are played."""
+    """The place into box from the arm's current pose held.q7, with the waist held at held.waist (no turn, no lean).
+    -> segments, the first starting at held.q7; raises motion.Rejected if it cannot be planned.
+
+    motion.Planner._place starts from planner.carry_high. Here the planner's start is the held pose instead, so the
+    arm goes from wherever it is straight (joint interpolation, collision checked) to above the box. If that way is
+    blocked, the arm is routed first to the standard carry pose (motion.Planner.route: straight, else by way of its
+    via postures, every move checked) and the place is planned from there."""
+    import motion
     yaw, lean = float(held.waist[0]), float(held.waist[1])
+    waist, start = np.asarray(held.waist, float), np.asarray(held.q7, float)
     planner.aim = lambda xy: yaw                    # this planner only: its waist stays at the held yaw
-    segs, _ = planner._place(box, np.asarray(held.waist, float), payload, drop, lean, flat)
-    return segs
+    carry_high = planner.carry_high
+    try:
+        planner.carry_high = start                  # start, IK seed and the "loaded" pose of _place: the current pose
+        segs, _ = planner._place(box, waist, payload, drop, lean, flat)
+        return segs
+    except motion.Rejected as direct:
+        planner.carry_high = carry_high
+        touching = _touching(planner, start, waist, payload)   # what the arm or the item already overlaps at the start
+        try:
+            lead = planner.route(start, carry_high, waist, motion.HAND_CLOSED, payload, skip_first=touching, name="to carry (high)")
+            segs, _ = planner._place(box, waist, payload, drop, lean, flat)
+        except motion.Rejected as routed:
+            raise motion.Rejected(f"from the current pose: {direct}; by way of the carry pose: {routed}")
+        return lead + segs
+    finally:
+        planner.carry_high = carry_high
 
 
 def _shifted(scene, dy):
@@ -111,6 +140,16 @@ def _shifted(scene, dy):
     for thing in list(sc.boxes) + ([sc.basket] if sc.basket is not None else []):
         thing.center = np.asarray(thing.center, float) - [0.0, dy]
     return sc
+
+
+def _touching(planner, q7, waist, payload):
+    """Names of the scene cuboids the arm or what it holds is within the planner's margin of at q7: the first move
+    away from the start may pass them (the arm is already there; the move is checked against everything else)."""
+    import motion
+    q = planner._full(q7, waist)
+    pts, radii = motion.spheres(planner.arm, q, motion.HAND_CLOSED, payload)
+    T = planner.arm.fk(q, "torso_link")
+    return tuple(c.name for c in planner.scene_world if motion.clearance(pts, radii, [c], T)[0] < planner.margin)
 
 
 def place_ok(scene, box, dy, arm, q29, held, payload=None, flat=False):
