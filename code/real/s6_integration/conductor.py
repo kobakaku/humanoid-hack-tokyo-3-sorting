@@ -426,6 +426,19 @@ class PlanJob:
             SEL["name"] = None
             self.t_done = time.time()
             self._set("done")
+            if EXEC.plan_file() is None:   # exit 0 but no ikplan_*.npz: the plan failed (ik_pick's meta.json status)
+                why = "no plan"
+                try:
+                    m = json.loads((Path(self.attempt_dir) / "meta.json").read_text()) if self.attempt_dir else {}
+                    why = f"no plan ({m.get('status')}: {m.get('reason') or m.get('result') or '?'})"[:160]
+                except (OSError, ValueError):
+                    pass
+                self._set("failed", why)
+                if self.pre:   # the arm has not moved: plan again from where it is
+                    return CONDUCT.preplan_failed(why)
+                if self.at_init:
+                    return EXEC.plan_failed()
+                return None
             if self.pre:   # planned before moving: now to init, then this plan
                 return CONDUCT.preplan_done()
             if EXEC.state == "waiting":   # exec_pick holds at init and waits: hand it this plan
@@ -1558,7 +1571,7 @@ class Conductor:
                 "age": round(now - t["t"], 1), "elapsed": round((t["t_end"] or now) - t["t_start"], 1) if t["t_start"] else None,
                 "empties": t["empties"], "plan_fails": t["plan_fails"], "max_empty": MAX_EMPTY,
                 "check": t.get("check"), "retrying": t.get("retrying", False), "side_step": t.get("side_step"),
-                "approach": t.get("approach")}
+                "approach": t.get("approach"), "approach_warn": t.get("approach_warn")}
 
     def _side_step_look(self, task, attempt):
         """At the carried hold: the box markers in live head frames taken after the walk settled, and the side step
@@ -1673,7 +1686,7 @@ class Conductor:
             return "Refused: a plan or an approach is running"
         self.preplanned, self.pre_frame = False, frame
         EXEC.item, EXEC.avoid = t["item"], []
-        t["t_start"], t["approach"] = time.time(), None
+        t["t_start"], t["approach"], t["approach_warn"] = time.time(), None, None
         self.owns = True
         self._set("running", "approach", note="approach: looking at the basket marker")
         threading.Thread(target=self._approach_then_plan, args=(t, frame, sim), daemon=True).start()
@@ -1685,11 +1698,14 @@ class Conductor:
             ok, why = APPROACH.run(t, sim)
         except Exception as e:
             ok, why = False, repr(e)[:160]
-        if self.task is not t or not self.controls():   # stopped meanwhile
+        if self.task is not t or not self.controls():   # stopped meanwhile (Stop: the task has failed)
             return
-        if not ok:
-            return self._set("failed", error="approach: " + why + " (the arm did not move)")
-        self._set(stage="plan", note="approach: " + why + "; planning first: the arm moves to init once the plan is made")
+        t["approach_warn"] = None if ok else why
+        if not ok:   # the robot stands where approach_basket left it (the child has exited, StopMove sent): plan from here;
+            # the plan decides whether the hand reaches, and a failed plan leaves the arm where it is
+            print(time.strftime("%H:%M:%S"), "approach failed, continuing to plan:", why, flush=True)
+        self._set(stage="plan", note="approach: " + why + ("; continuing to plan" if not ok else "")
+                  + "; planning first: the arm moves to init once the plan is made")
         r = JOB.start(t["item"], None, at_init=False, frame=frame, pre=True)
         if not r.startswith("Planning"):
             self._set("failed", error="could not plan: " + r)
@@ -1874,13 +1890,14 @@ CONDUCT = Conductor()
 
 
 APPROACH_PY = TEAM / "code/real/s0a_connect/approach_basket.py"   # walks to the basket by its markers (kobakaku, 2026-12-20)
-APPROACH_REACH = (0.50, 0.62)   # approach_basket.ACCEPT: the far basket marker's x at which no more walking is done [m]
-APPROACH_SKIP_DY = 0.10         # approach_basket.ACCEPT_DY: ... and within this sideways [m]
+APPROACH_REACH = (-1.0, 0.62)   # approach_basket.ACCEPT_X: the far basket marker at x <= this: no more walking [m]
+APPROACH_SKIP_DY = 0.15         # approach_basket.ACCEPT_DY: ... and within this sideways (else it stops: too far sideways) [m]
 APPROACH_TARGET, APPROACH_CLOSE = (0.55, 0.0), 0.08   # approach_basket --target and CLOSE: an error under this is done [m]
 APPROACH_NEAR = (0.70, 0.15)    # after walking, not in reach but the marker within x <= this and |y| <= this: plan anyway;
                                 # the plan decides whether the hand reaches (it fails with the arm not moved). Task #56: the gait
                                 # stopped at x 0.62 after 6 rounds (small steps hardly walk) [m]
 _MARKER_RE = re.compile(r"marker (?:at )?x (-?[\d.]+), y ([+-]?[\d.]+)")
+_TURNED_RE = re.compile(r"^align (start|end): turned ([+-]?[\d.]+) deg in all")
 _WALK_RE = re.compile(r"^\s*walk ([+-][\d.]+) m forward, ([+-][\d.]+) m left")
 
 
@@ -1953,7 +1970,11 @@ class ApproachJob:
             return False, "no basket marker seen: nothing walked"
         if any("outside the trusted range" in l for l in out):
             return False, f"marker x {xy[0]:.2f}, y {xy[1]:+.2f} m is outside the trusted range: nothing walked"
-        if any("would not walk" in l for l in out) or self._in_reach(xy):   # close enough: no walk
+        if any("would stop" in l for l in out) and not any("would turn" in l for l in out):   # near, too far sideways, facing the
+            # basket (a turn first may bring it within: --go turns at the start, then judges)
+            return False, f"marker x {xy[0]:.2f}, y {xy[1]:+.2f} m: near but more than {APPROACH_SKIP_DY} m sideways: nothing walked"
+        if (any("would not walk" in l for l in out) or self._in_reach(xy)) and not any("would turn" in l for l in out):
+            # close enough and facing the basket: no walk (a turn to the basket runs --go: it turns, then round 1 is done)
             return True, f"in reach (marker x {xy[0]:.2f}, y {xy[1]:+.2f} m): no walk"
         code, out = self._run(t, ["--go", "--page-task", str(t["id"])])
         walked = self._shift_boxes(out)
@@ -1962,7 +1983,8 @@ class ApproachJob:
             return False, (" / ".join(l.strip() for l in out[-2:]) if out else f"exit {code}")[:200] + moved
         if any("Ctrl-C" in l for l in out) or stopped():
             return False, "stopped" + moved
-        bad = [l for l in out if "refused the step" in l or "no basket marker seen" in l or "outside the trusted range" in l]
+        bad = [l for l in out if "refused the" in l or "no basket marker seen" in l or "outside the trusted range" in l
+               or "no sideways steps near the basket" in l]
         if bad:
             return False, bad[-1].strip()[:160] + moved
         xy = self._last_xy(out)
@@ -1978,8 +2000,13 @@ class ApproachJob:
         stand still, so each box xyz moves by -d too. d from the marker first seen and last seen (measured), plus the
         commanded steps after the last look. -> d (x, y) or None if nothing was walked."""
         first, last, after, any_walk = None, None, np.zeros(2), False
+        turned = {"start": 0.0, "end": 0.0}
         for l in out:
-            m, w = _MARKER_RE.search(l), _WALK_RE.search(l)
+            m, w, tn = _MARKER_RE.search(l), _WALK_RE.search(l), _TURNED_RE.search(l)
+            if tn:
+                turned[tn.group(1)] = np.radians(float(tn.group(2)))
+                any_walk = any_walk or abs(float(tn.group(2))) > 0.05
+                continue
             if m and l.lstrip().startswith(("round", "after")):
                 xy = np.array([float(m.group(1)), float(m.group(2))])
                 first = xy if first is None else first
@@ -1987,15 +2014,21 @@ class ApproachJob:
             elif w:
                 after += (float(w.group(1)), float(w.group(2)))
                 any_walk = True
-        if not any_walk or first is None:
+        if not any_walk:
             return None
-        d = (first - last) + after
+        d = (first - last) + after if first is not None else np.zeros(2)
+
+        def rot(v, a):   # the robot turned left by a: a point standing still turns by -a in the pelvis frame
+            c, s_ = np.cos(-a), np.sin(-a)
+            return np.array([c * v[0] - s_ * v[1], s_ * v[0] + c * v[1]])
         if BOXES:
             for k, b in BOXES.items():
-                b["xyz"] = [round(b["xyz"][0] - float(d[0]), 4), round(b["xyz"][1] - float(d[1]), 4), b["xyz"][2]]
+                v = rot(rot(np.array(b["xyz"][:2], float), turned["start"]) - d, turned["end"])
+                b["xyz"] = [round(float(v[0]), 4), round(float(v[1]), 4), b["xyz"][2]]
                 b["source"] = (b.get("source", "") + " + walk")[:60]
             save_json(BOXES_FILE, BOXES)
-            print(time.strftime("%H:%M:%S"), f"boxes moved by the walk ({-d[0]:+.3f}, {-d[1]:+.3f}) m:",
+            print(time.strftime("%H:%M:%S"), f"boxes moved by the walk ({-d[0]:+.3f}, {-d[1]:+.3f}) m, turns "
+                  f"{np.degrees(turned['start']):+.1f}/{np.degrees(turned['end']):+.1f} deg:",
                   {k: v["xyz"] for k, v in BOXES.items()}, flush=True)
         return d
 

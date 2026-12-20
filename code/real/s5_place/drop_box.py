@@ -1,8 +1,9 @@
 """Drop into a box from the carried hold (exec_pick.py --carry-walk): the box openings from the head camera, and the
 look-and-walk rounds that bring the gripper over the target opening (as s0a_connect/approach_basket.py).
 
-Openings: ArUco box markers (ID = box number) on the front flap, folded open near table level; the opening is
-MARKER_AHEAD further from the robot and RIM_DZ above it. A target not read is predicted from the other markers.
+Openings: ArUco box markers (ID = box number) on the back flap, upright above the back wall, facing the robot; the
+opening is MARKER_AHEAD along pelvis x (negative: nearer the robot) and RIM_DZ above the marker. Only the target's own
+marker is used: the boxes are not in number order.
 All positions are in the pelvis frame (x forward, y left, z up).
 """
 import threading
@@ -54,13 +55,14 @@ def plan_step(err, walked, max_fwd, max_side, gain=GAIN):
     return float(nx - walked[0]), float(ny - walked[1]), "; ".join(why)
 
 
-MARKER_AHEAD, RIM_DZ = 0.15, 0.16    # opening from the marker centre: ahead along pelvis x, rim above it [m]
+MARKER_AHEAD, RIM_DZ = -0.12, -0.04  # opening from the marker centre: ahead along pelvis x, rim above it [m]
+MARKER_TO_FRONT = 0.25               # box front this far nearer the robot than the marker [m]
 N_FRAMES = 3
 ROUNDS = 4                           # look-and-walk rounds
 TOL, DROP_TOL = 0.03, 0.05           # aligned within TOL; the gripper opens within DROP_TOL [m]
 CLEAR = 0.12                         # pads centre at least this far above the rim [m]
 MAX_SIDE, MAX_FWD = 0.45, 0.25       # walked in all, sideways and forward or back [m]
-MIN_FRONT = 0.35                     # no forward step that brings a box marker nearer than this [m]
+MIN_FRONT = 0.35                     # no forward step that brings a box front nearer than this [m]
 SPEED = 0.10                         # [m/s]
 BACK_AFTER_DROP = (0.25, 0.25)       # steps back after the release, before the arms come down [m]
 
@@ -81,7 +83,7 @@ class Looker:
         self.offsets = {k: {"offset": [0.0, 0.0, 0.0], "rim_dz": RIM_DZ} for k in range(1, BV.BOX_COUNT + 1)}
 
     def look(self, box, frames=N_FRAMES):
-        """-> (boxes {n: entry}, target opening or None, why, nearest marker x or None)."""
+        """-> (boxes {n: entry}, target opening or None, why, nearest box front x or None)."""
         best, front = {}, None
         for _ in range(frames):
             rgb, depth, K, _ = self.cam.read()
@@ -89,15 +91,16 @@ class Looker:
             found = BV.boxes_from(self.poser.detect(rgb, K, depth), q, self.offsets)
             for b in found.values():
                 b["xyz"][0] = round(b["xyz"][0] + MARKER_AHEAD, 4)
-                front = b["marker"][0] if front is None else min(front, b["marker"][0])
+                fx = b["marker"][0] - MARKER_TO_FRONT
+                front = fx if front is None else min(front, fx)
             for k, b in found.items():
                 old = best.get(k)
                 if old is None or (b["ok"], -b["err"]) > (old["ok"], -old["err"]):
                     best[k] = b
         if box in best and best[box]["ok"]:
             return best, np.array(best[box]["xyz"], float), f"box {box} seen", front
-        xyz, why = BV.predict(best, box)
-        return best, (None if xyz is None else np.asarray(xyz, float)), f"box {box} not seen: {why}", front
+        seen = sorted(best)
+        return best, None, f"box {box} marker not read (read: {seen})" if box not in best else f"box {box} marker not trusted", front
 
 
 def in_thread(fn, tick):

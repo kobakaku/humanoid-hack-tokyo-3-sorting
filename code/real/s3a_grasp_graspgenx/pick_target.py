@@ -106,7 +106,7 @@ def reach_score(pc):
 # reach is never taken shorter than HANG[key][0], nor longer than the product is (HANG[key][1]).
 HANG = {"chips": (0.15, 0.21), "pringles": (0.08, 0.12), "caramel": (0.06, 0.09)}   # least, most [m]
 HANG_HIDDEN = 0.06                      # a bag reaches this much further than its seen part (measured on the robot: seen 0.095, hanging 0.14) [m]
-CARRY_OVER, PLACE_OVER = 0.08, 0.05     # free height over the basket rim / the box rim, under the hanging item [m]
+CARRY_OVER, PLACE_OVER = 0.17, 0.05     # free height over the basket rim / the box rim, under the hanging item [m]
 TCP_X, TIP_X = 0.111, 0.143             # gripper root -> point between the pads / end of the pads, along the approach [m]
 
 

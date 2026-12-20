@@ -259,6 +259,7 @@ async function tick(){
    else if(K.id && K.state!=='waiting'){ if(j<i){c='done';mk='✓';} else if(j===i){ if(K.state==='failed'){c='fail';mk='✕';} else {c='now';} } }
    let sub='';
    const G=K.check;
+   if(k==='approach' && K.approach_warn && K.id && c==='done'){c='warn'; mk='!'; sub=esc(K.approach_warn)+' → continuing to plan';}   // Approach failed: planned from where it stood
    if(k==='check' && G && K.id){   // the grasp check's verdict: green only for held
     const v=G.verdict||'?', vc=v==='held'?'done':v.startsWith('unknown')?'warn':'fail';
     const nr=(K.empties||0)+(K.retrying?1:0), M=K.max_empty||3;

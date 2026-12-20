@@ -1116,14 +1116,23 @@ def main():
         else:
             if rec.get("looker") is None:
                 rec["looker"] = DB.in_thread(lambda: DB.Looker(q29), tick)
-            look = lambda: DB.in_thread(lambda: rec["looker"].look(box), tick)  # noqa: E731
+            look = lambda: DB.in_thread(lambda: rec["looker"].look(tgt["box"]), tick)  # noqa: E731
+        tgt = {"box": box}
         phase("place")
         walked0 = len(rec["walked"])
         walked = np.zeros(2)
         err = None
         final_look = None
         for r in range(1, DB.ROUNDS + 1):
-            _, xyz, why, front = look()
+            seen, xyz, why, front = look()
+            if xyz is None and seen:   # the target's marker not read: the nearest box whose marker is read
+                tcp0 = DB.pads(q29())
+                ok = {k: b for k, b in seen.items() if b["ok"]}
+                if ok:
+                    k = min(ok, key=lambda n: np.hypot(ok[n]["xyz"][0] - tcp0[0], ok[n]["xyz"][1] - tcp0[1]))
+                    say(f"fallback: target {tgt['box']} not seen, dropping in nearest box {k}", "drop fallback",
+                        target=tgt["box"], box=k)
+                    tgt["box"], xyz, why = k, np.array(ok[k]["xyz"], float), f"box {k} seen (fallback)"
             if xyz is None:
                 say(f"drop: {why}; still holding", "drop refused", why=why)
                 return back_from_drop(walked0)

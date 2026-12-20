@@ -13,7 +13,8 @@ step forward/back) in rounds until the gripper is over the target box opening, o
      joints; walk GAIN of the error, sideways and forward at once (as approach_basket.py), settle, look again.
      Ends within --tol, or after --rounds. Enter before the first walk (--confirm-each: before every walk)
   4. gripper opens if the pads are within --drop-tol of the opening (else Enter drops anyway), wait
-  5. walk back what was walked (--no-return: stay), then init -> arms down along --pre-path backwards, weight 1 -> 0
+  5. arms down along --pre-path backwards (hands by the waist), walk back what was walked (--no-return: stay),
+     weight 1 -> 0
 Needs the walking service in FSM 501 (real/walk.py), as check_walk.py and approach_basket.py.
 Ctrl-C: walking stops, weight 1 -> 0 where the arm is.
 """
@@ -210,9 +211,9 @@ def main():
     ap.add_argument("--drop-clear", type=float, default=0.12, help="pads centre must be this far above the rim [m]")
     ap.add_argument("--max-side", type=float, default=0.45, help="sideways in all [m]")
     ap.add_argument("--max-fwd", type=float, default=0.25, help="forward or back in all [m]")
-    ap.add_argument("--marker-ahead", type=float, default=0.15, help="opening this far ahead of the marker, pelvis x [m]")
-    ap.add_argument("--rim-dz", type=float, default=0.16, help="rim height above the marker centre, pelvis z [m]")
-    ap.add_argument("--cards", choices=["auto", "on", "off"], default="auto",
+    ap.add_argument("--marker-ahead", type=float, default=-0.12, help="opening this far ahead of the marker, pelvis x (negative: nearer) [m]")
+    ap.add_argument("--rim-dz", type=float, default=-0.04, help="rim height above the marker centre, pelvis z [m]")
+    ap.add_argument("--cards", choices=["auto", "on", "off"], default="off",
                     help="number cards instead of markers: auto = when no marker is read")
     ap.add_argument("--card-inward", type=float, default=0.08, help="opening this far behind the card, pelvis x [m]")
     ap.add_argument("--card-rim-dz", type=float, default=0.0, help="rim = card bottom + box height + this [m]")
@@ -262,6 +263,7 @@ def main():
         T = hv.gripper_base(q_left=q[15:22], qw=q[12:15])
         return T[:3, 3] + hv.TCP_X * T[:3, 0]
 
+    down = {"now": False}    # arms back at the first point of --pre-path
     near = {"front": None}   # nearest card face x of the last look, for --min-front
 
     def look(tag, tick=None):
@@ -302,8 +304,7 @@ def main():
                 f", err {b['err']} px, ambiguity {b['ambiguity']}") + ("" if b["ok"] else "  NOT TRUSTED"))
         if a.box in best and best[a.box]["ok"]:
             return best, np.array(best[a.box]["xyz"]), f"box {a.box} seen"
-        xyz, why = BV.predict(best, a.box)
-        return best, (None if xyz is None else np.asarray(xyz, float)), f"box {a.box} not seen: {why}"
+        return best, None, f"box {a.box} marker not read (read: {sorted(best)}); boxes are not in number order: no prediction"
 
     def error(xyz):
         """-> (opening minus pads centre [x, y], pads height above the rim)."""
@@ -503,11 +504,14 @@ def main():
                 "Enter opens anyway, q quits holding the item")
         hand_to(HAND_MAX, 1.0); hold(1.0)
         say(f"released, gripper at {s.measured_hand()}")
+        for d in (0.25, 0.25):   # away from the table before the arms come down
+            say(f"step back {d:.2f} m"); walk(-d, 0.0)
+        say("arms back down along the init path")
+        along(pre[::-1])   # the first point is the path end: a short joint line from --init-pose
+        down["now"] = True
         if not a.no_return:
             ask("Enter walks back (q quits here)")
             walk_back()
-        ask("Enter: arm back down, weight 0")
-        along(pre[::-1])   # the first point is the path end: a short joint line from --init-pose
     except (KeyboardInterrupt, Quit) as e:
         try:
             loco.StopMove()
@@ -525,7 +529,8 @@ def main():
                 sys.stdin.readline()
                 if np.hypot(*walked) > 0.005:
                     say(f"not walked back: {walked[0]:+.3f} m forward, {walked[1]:+.3f} m left")
-                along(pre[::-1])
+                if not down["now"]:
+                    along(pre[::-1])
             except KeyboardInterrupt:
                 say("Ctrl-C: weight 1 -> 0 here")
     finally:

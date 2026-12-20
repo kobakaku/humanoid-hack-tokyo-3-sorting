@@ -37,9 +37,17 @@ SPEED_MAX = 0.30              # [m/s]
 NEAR_MIN = 0.45               # ID 1 nearer than this: no step forward [m]
 BACK_MAX = 0.10               # at most this far back in all [m]
 REACH = (0.50, 0.59)          # ID 1 x at which the hand reaches the basket (measured 0.519 and 0.591 reach, 0.669 not; ~/basket_cal2) [m]
-ACCEPT, ACCEPT_DY = (0.50, 0.62), 0.10   # ID 1 within x ACCEPT and |y| <= ACCEPT_DY: done, the plan decides (tasks #56, #59) [m]
+ACCEPT_X, ACCEPT_DY = 0.62, 0.15   # ID 1 at x <= ACCEPT_X: no more walking (no sideways steps near the basket: #56, #60);
+                                   # |y| <= ACCEPT_DY: done (the plan decides), else stop (too far sideways) [m]
 CLOSE = 0.08                  # the error to --target (forward and sideways together) under this: done (smaller steps hardly walk) [m]
 STEP_MIN = 0.10               # a step is at least this (never more than the error itself): steps under 0.10 m hardly walk [m]
+TURN_SPEED = 0.30             # in-place turns and the yaw hold while stepping, at most [rad/s]
+YAW_HOLD_K = 1.0              # yaw hold while stepping: vyaw = K * (start yaw - IMU yaw) [1/s]
+YAW_BACK = np.radians(2.0)    # after a step the IMU yaw is off the start by more than this: turn back on the spot
+ALIGN_TOL = np.radians(5.0)   # the basket's direction (ID 2 -> ID 1, or a marker face) off by more than this: turn to it
+ALIGN_MAX = np.radians(30.0)  # one alignment turn at most
+ALIGN_SPREAD = np.radians(4.0)   # the 3 frames' basket directions spread more than this: not trusted, no turn
+ALIGN_TRIES = 2               # turn, look again: at most this many turns at the start and at the end
 ID_FAR, ID_NEAR = 1, 2        # basket markers: far wall, near wall
 ID2_TO_ID1 = np.array([0.30, 0.0, 0.0])   # ID 1 = ID 2 + this, in the pelvis frame (measured: 0.30 m apart front-back) [m]
 X_SANE, Y_SANE = (0.3, 1.6), 0.4   # a marker outside this is not trusted: stop [m]
@@ -102,9 +110,41 @@ def in_reach(x):
 
 
 def good_enough(xy, target, tol):
-    """No more walking: within --tol, or the error under CLOSE, or ID 1 within ACCEPT x and ACCEPT_DY sideways."""
+    """No more walking: within --tol, or the error under CLOSE, or ID 1 at x <= ACCEPT_X and |y| <= ACCEPT_DY."""
     e = np.hypot(xy[0] - target[0], xy[1] - target[1])
-    return e <= max(tol, CLOSE) or (ACCEPT[0] <= xy[0] <= ACCEPT[1] and abs(xy[1]) <= ACCEPT_DY)
+    return e <= max(tol, CLOSE) or (xy[0] <= ACCEPT_X and abs(xy[1]) <= ACCEPT_DY)
+
+
+def too_far_sideways(xy):
+    """ID 1 near (x <= ACCEPT_X) but more than ACCEPT_DY sideways: stop (no sideways steps near the basket)."""
+    return xy[0] <= ACCEPT_X and abs(xy[1]) > ACCEPT_DY
+
+
+def wrap(a):
+    return float(np.angle(np.exp(1j * a)))
+
+
+def basket_dir(found):
+    """The basket's direction in the pelvis frame [rad] (0: straight ahead; + to the left): the line ID 2 -> ID 1 when
+    both are seen, else the seen marker's face normal (the face looks back at the robot: normal yaw - 180 deg).
+    -> (rad, "line" | "face ID n") or (None, None)."""
+    if not found:
+        return None, None
+    if ID_FAR in found and ID_NEAR in found:
+        a, b = np.array(found[ID_FAR]["xyz"]), np.array(found[ID_NEAR]["xyz"])
+        return float(np.arctan2(a[1] - b[1], a[0] - b[0])), "line"
+    for i in (ID_FAR, ID_NEAR):
+        if i in found:
+            return wrap(found[i]["yaw"] - np.pi), f"face ID {i}"
+    return None, None
+
+
+def median_dir(dirs):
+    """dirs: [(rad or None, source)] -> (median rad or None, spread rad, sources)."""
+    v = [d for d, _ in dirs if d is not None]
+    if not v:
+        return None, None, []
+    return float(np.median(v)), float(np.ptp(v)), sorted({s for d, s in dirs if d is not None})
 
 
 def frames_table(paths, target, tol):
@@ -154,8 +194,9 @@ def page_busy(own=None):
     return f"task {t.get('id')} {t.get('state')} (stage {t.get('stage')})" if t.get("state") == "running" and str(t.get("id")) != str(own) else None
 
 
-def walk_xy(loco, dx, dy, speed, tick):
+def walk_xy(loco, dx, dy, speed, tick, imu_yaw=None, yaw0=None):
     """Walk dx forward and dy left [m] at once, the larger at speed, both ending together (by time: open loop).
+    With imu_yaw and yaw0: the yaw is held at yaw0 (vyaw = YAW_HOLD_K * error, at most TURN_SPEED).
     StopMove() is always sent at the end."""
     T = max(abs(dx), abs(dy)) / speed
     vx, vy = dx / T, dy / T
@@ -163,7 +204,9 @@ def walk_xy(loco, dx, dy, speed, tick):
     try:
         while (t := time.monotonic() - t0) < T:
             if t_cmd is None or t - t_cmd >= real_walk.CMD_EVERY:
-                code = loco.SetVelocity(vx, vy, 0.0, real_walk.CMD_LASTS)
+                y = imu_yaw() if (imu_yaw is not None and yaw0 is not None) else None
+                vyaw = 0.0 if y is None else float(np.clip(YAW_HOLD_K * wrap(yaw0 - y), -TURN_SPEED, TURN_SPEED))
+                code = loco.SetVelocity(vx, vy, vyaw, real_walk.CMD_LASTS)
                 t_cmd = t
                 if code != 0:
                     raise real_walk.Refused(f"the walking service refused the step (code {code})")
@@ -205,7 +248,7 @@ def main():
         if why:
             sys.exit(f"the page is running {why}: nothing sent")
         busy = subprocess.run(["pgrep", "-af", SENDERS], capture_output=True, text=True).stdout.strip()
-        busy = "\n".join(ln for ln in busy.splitlines() if " --go" in ln or "teleop" in ln or "goto_pose" in ln or " hand.py" in ln)
+        busy = "\n".join(ln for ln in busy.splitlines() if " --sim" not in ln and (" --go" in ln or "teleop" in ln or "goto_pose" in ln or " hand.py" in ln))
         if busy:
             sys.exit("other senders are running on rt/arm_sdk; stop them first:\n  " + busy.replace("\n", "\n  "))
         from real.arm_sdk import ArmSdkSender
@@ -213,6 +256,10 @@ def main():
         if not s.wait_state(3.0):
             sys.exit("no rt/lowstate")
         q_now = lambda: s.measured_q(range(29))
+
+        def imu_yaw():
+            msg = s._state_msg
+            return None if msg is None else float(msg.imu_state.rpy[2])
     else:
         try:
             ChannelFactoryInitialize(0, a.iface)
@@ -227,6 +274,7 @@ def main():
         if not state:
             sys.exit("no rt/lowstate")
         q_now = lambda: np.array([state[-1].motor_state[i].q for i in range(29)])
+        imu_yaw = lambda: float(state[-1].imu_state.rpy[2]) if state else None
 
     try:
         loco = real_walk.connect()
@@ -240,12 +288,37 @@ def main():
             sys.exit("nothing sent")
     cam, poser = Camera(), MarkerPoser()
 
+    LAST_DIR = {}
+
     def look():
-        views = []
+        """-> median ID 1 xyz (as before); the basket direction of the same frames goes to LAST_DIR."""
+        views, dirs = [], []
         for _ in range(N_FRAMES):
             rgb, depth, K, _ = cam.read()
-            views.append(far_marker(basket_pose(rgb, K, depth, q_now(), poser, all_ids=True)))
+            found = basket_pose(rgb, K, depth, q_now(), poser, all_ids=True)
+            views.append(far_marker(found))
+            dirs.append(basket_dir(found))
+        LAST_DIR.update(zip(("dir", "spread", "src"), median_dir(dirs)))
         return median_xyz(views)
+
+    def dir_text():
+        d = LAST_DIR.get("dir")
+        if d is None:
+            return "basket direction: not seen"
+        return (f"basket direction {np.degrees(d):+.1f} deg (spread {np.degrees(LAST_DIR['spread']):.1f} deg, "
+                f"{'+'.join(LAST_DIR['src'])})")
+
+    def turn_amount():
+        """The alignment turn for the last look [rad] (0: none), and why."""
+        d, sp = LAST_DIR.get("dir"), LAST_DIR.get("spread")
+        if d is None:
+            return 0.0, "direction not seen: no turn"
+        if sp > ALIGN_SPREAD:
+            return 0.0, f"spread {np.degrees(sp):.1f} deg > {np.degrees(ALIGN_SPREAD):.0f}: no turn"
+        if abs(d) <= ALIGN_TOL:
+            return 0.0, f"within {np.degrees(ALIGN_TOL):.0f} deg: no turn"
+        t = float(np.clip(d, -ALIGN_MAX, ALIGN_MAX))
+        return t, f"turn {np.degrees(t):+.1f} deg" + (f" (capped to {np.degrees(ALIGN_MAX):.0f})" if abs(d) > ALIGN_MAX else "")
 
     if not a.go:
         xyz, n, src = look()
@@ -255,10 +328,14 @@ def main():
             x, y = xyz[:2]
             print(f"marker at x {x:.3f}, y {y:+.3f}, z {xyz[2]:+.3f} m (median of {n}/{N_FRAMES}, from {'+'.join(src)}); "
                   f"error {x - target[0]:+.3f}, {y - target[1]:+.3f} m; {'in' if in_reach(x) else 'out of'} reach")
+            yw = imu_yaw()
+            print(f"{dir_text()}; align: would {turn_amount()[1]}; IMU yaw {'?' if yw is None else f'{np.degrees(yw):+.1f}'} deg")
             if not sane(xyz):
                 print("outside the trusted range: would stop")
             elif good_enough((x, y), target, a.tol):
-                print(f"close enough (error under {CLOSE} m, or x {ACCEPT[0]}..{ACCEPT[1]} and |y| <= {ACCEPT_DY} m): would not walk")
+                print(f"close enough (error under {CLOSE} m, or x <= {ACCEPT_X} and |y| <= {ACCEPT_DY} m): would not walk")
+            elif too_far_sideways((x, y)):
+                print(f"near (x <= {ACCEPT_X}) but |y| > {ACCEPT_DY} m: would stop (no sideways steps near the basket)")
             else:
                 dx, dy, lim = plan_step((x, y), target, 0.0)
                 print(f"first step would be: {dx:+.3f} m forward, {dy:+.3f} m left at {a.speed:g} m/s "
@@ -283,8 +360,28 @@ def main():
         while not s.arm_may_move():
             time.sleep(PERIOD)
         print("arms and waist held")
+        tick = lambda: time.sleep(PERIOD)
+
+        def align(when):
+            """Turn on the spot to the basket's direction (ALIGN_TRIES turns at most, looking again after each)."""
+            turned = 0.0
+            for _ in range(ALIGN_TRIES):
+                look()
+                t, why = turn_amount()
+                print(f"align {when}: {dir_text()}: {why}", flush=True)
+                if t == 0.0:
+                    break
+                turned += real_walk.move(loco, "turn", t, TURN_SPEED, tick, imu_yaw)
+            print(f"align {when}: turned {np.degrees(turned):+.1f} deg in all", flush=True)
+            return turned
+
+        align("start")
+        yaw0 = imu_yaw()   # held from here: each step holds it, and a drift over YAW_BACK is turned back
         for r in range(1, a.rounds + 1):
             xyz, n, src = look()
+            yw = imu_yaw()
+            yerr = None if (yw is None or yaw0 is None) else wrap(yw - yaw0)
+            print(f"round {r}: IMU yaw {'?' if yerr is None else f'{np.degrees(yerr):+.1f}'} deg from the start; {dir_text()}")
             if xyz is None:
                 print(f"round {r}: no basket marker seen in {N_FRAMES} frames: stop")
                 break
@@ -294,21 +391,33 @@ def main():
                 print("  outside the trusted range: stop")
                 break
             if good_enough((x, y), target, a.tol):
-                print(f"  close enough (error under {CLOSE} m, or x {ACCEPT[0]}..{ACCEPT[1]} and |y| <= {ACCEPT_DY} m): done")
+                print(f"  close enough (error under {CLOSE} m, or x <= {ACCEPT_X} and |y| <= {ACCEPT_DY} m): done")
+                break
+            if too_far_sideways((x, y)):
+                print(f"  near (x <= {ACCEPT_X}) but |y| > {ACCEPT_DY} m: stop (no sideways steps near the basket)")
                 break
             dx, dy, lim = plan_step((x, y), target, backed)
             if max(abs(dx), abs(dy)) < 0.005:
                 print(f"  nothing left to walk within the limits ({lim}): stop")
                 break
             print(f"  walk {dx:+.3f} m forward, {dy:+.3f} m left{'  (' + lim + ')' if lim else ''}", flush=True)
-            walk_xy(loco, dx, dy, a.speed, lambda: time.sleep(PERIOD))
+            walk_xy(loco, dx, dy, a.speed, tick, imu_yaw, yaw0)
             backed += max(0.0, -dx)
             walked += (dx, dy)
             time.sleep(a.settle)
+            yw = imu_yaw()
+            if yw is not None and yaw0 is not None and abs(wrap(yw - yaw0)) > YAW_BACK:
+                print(f"  IMU yaw {np.degrees(wrap(yw - yaw0)):+.1f} deg off the start: turning back", flush=True)
+                real_walk.move(loco, "turn", wrap(yaw0 - yw), TURN_SPEED, tick, imu_yaw)
+                time.sleep(a.settle)
         else:
             xyz, n, _ = look()
             print(f"after {a.rounds} rounds: marker {'not seen' if xyz is None else f'x {xyz[0]:.3f}, y {xyz[1]:+.3f} m'}")
         print(f"walked in all (commanded): {walked[0]:+.3f} m forward, {walked[1]:+.3f} m left")
+        if align("end") != 0.0:   # the marker moves with the turn: where it is now (for the plan's reach check)
+            xyz, n, _ = look()
+            if xyz is not None:
+                print(f"aligned: marker x {xyz[0]:.3f}, y {xyz[1]:+.3f} m")
     except real_walk.Refused as e:
         print(f"{e}: the robot stands where it is")
     except KeyboardInterrupt:
