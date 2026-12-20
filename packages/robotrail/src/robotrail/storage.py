@@ -38,6 +38,9 @@ class Store:
             raise ValueError('Invalid run id')
         summary = {k: record[k] for k in ('id', 'task', 'robot', 'mode', 'started', 'ended', 'outcome')}
         detail = {k: record[k] for k in ('config', 'events', 'samples', 'media')}
+        for field in ('debug', 'analysis'):
+            if field in record:
+                detail[field] = record[field]
         summary['preview'] = next((i for i, item in enumerate(record['media']) if item['kind'] == 'image'), None)
         with self.connect() as db:
             db.execute('''INSERT INTO runs(id,started,summary,detail) VALUES (?,?,?,?)

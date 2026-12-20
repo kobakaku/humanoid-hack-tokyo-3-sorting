@@ -77,6 +77,15 @@ canvas { display:block; width:100%; height:180px }
   .stat strong { font-size:22px }
 }
 @media(max-width:500px) { .pair { grid-template-columns:1fr } .brand small { display:none } }
+#diagnosis ul { padding-left:20px; margin:10px 0 }
+#diagnosis li { margin:5px 0 }
+#diagnosis details { padding:10px 0; border-top:1px solid var(--line) }
+#diagnosis .scroll { overflow:auto; max-height:360px; margin-top:10px }
+#diagnosis table { width:100%; text-align:left; font-size:13px; border-collapse:collapse; font-variant-numeric:tabular-nums }
+#diagnosis th,#diagnosis td { padding:7px; border-bottom:1px solid var(--line); white-space:nowrap }
+#diagnosis th { position:sticky; top:0; background:#edf4f8 }
+#diagnosis td:last-child { white-space:normal; min-width:100px }
+#diagnosis .advice { padding:14px; background:#e8f8f3; border-radius:10px; margin:12px 0; white-space:pre-wrap }
 </style>
 </head>
 <body>
@@ -109,6 +118,7 @@ canvas { display:block; width:100%; height:180px }
           <p id="identity" class="sub"></p><p id="timing" class="sub space"></p>
           <p id="outcome"></p><p id="reviewSummary" class="sub"></p>
         </section>
+        <section class="card" id="diagnosis" hidden></section>
         <form id="review" class="card pair">
           <div class="wide row between"><h2>Manual review</h2><small id="updated"></small></div>
           <label>Verdict<select id="verdict"></select></label>
@@ -206,7 +216,7 @@ async function load(id) {
     $('outcome').textContent='Machine outcome: '+(r.outcome || 'Not reported');
     $('reviewSummary').textContent=$('review').hidden?[r.label.category,r.label.notes].filter(Boolean).join(' · '):'';
     if (!previous || !drafts.has(id)) fillReview(); else reviewState();
-    renderMedia(r.media); draw();
+    renderDebug(r); renderMedia(r.media); draw();
     $('events').replaceChildren(...r.events.map(event=>{
       const row=node('div','','event'), body=node('div');
       body.append(node('b',event.stage),node('p',event.message));
@@ -216,9 +226,30 @@ async function load(id) {
       row.append(node('time',(event.t-r.started).toFixed(2)+' s'),body); return row;
     }));
     if (!r.events.length) $('events').textContent='No events recorded.';
-    const {events,samples,media,...metadata}=r;
+    const {events,samples,media,debug,analysis,...metadata}=r;
     $('metadata').textContent=pretty({...metadata,sampleCount:samples.length});
   } catch(e) { if (token===detailToken) $('status').textContent='Could not refresh run: '+e.message; }
+}
+function renderDebug(run) {
+  const root=$('diagnosis'), d=run.debug;
+  root.hidden=!d; if (!d) return;
+  const opened=new Set(Array.from(root.querySelectorAll('details[open]'),e=>e.firstChild.textContent));
+  const same=root.dataset.id===run.id; root.dataset.id=run.id;
+  root.replaceChildren(node('h2','Run diagnosis'),node('p',d.headline));
+  const facts=node('ul'); for (const line of d.facts) facts.append(node('li',line)); root.append(facts);
+  if (run.analysis) {
+    const ai=node('div','','advice'); ai.append(node('b','AI review · '+run.analysis.model),node('p',run.analysis.text),node('small','Suggestion only. Verify against the recorded evidence.')); root.append(ai);
+  }
+  for (const [i,section] of d.tables.entries()) {
+    const box=node('details'), label=section.title+' ('+section.rows.length+')';
+    box.open=same?opened.has(label):i===0;
+    box.append(node('summary',label)); const scroll=node('div','','scroll'), table=node('table');
+    const header=node('tr'); for (const title of section.columns) header.append(node('th',title)); table.append(header);
+    for (const row of section.rows) {
+      const tr=node('tr'); for (const value of row) tr.append(node('td',value==null?'—':String(value))); table.append(tr);
+    }
+    scroll.append(table); box.append(scroll); root.append(box);
+  }
 }
 function renderMedia(items) {
   const box=$('media'), keep=new Set();

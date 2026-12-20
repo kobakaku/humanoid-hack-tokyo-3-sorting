@@ -13,6 +13,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / 'packages/robotrail/src'))
 from robotrail import Store
 from robotrail.server import dashboards
+from diagnostics import diagnose, planner_logs, service_events
 
 
 def fingerprint(repo):
@@ -164,6 +165,13 @@ def read_task(folder, store, environment):
                         attempts.append(video.parent.name)
                         run['config']['link'] = 'Render folder only; earlier attempts unknown'
     sources = []
+    data = base.parent
+    service = service_events(data / 'serve.log', run)
+    logs = planner_logs(data, run, attempts, service, sources)
+    if not task.get('schema') and logs:
+        attempts = sorted(set(attempts) | set(logs))
+        if service:
+            run['config']['link'] = 'Task service log and render folder; earlier retries may be missing'
     for number, name in enumerate(attempts, 1):
         if not re.fullmatch(r'[a-zA-Z0-9_-]+', name):
             continue
@@ -175,6 +183,10 @@ def read_task(folder, store, environment):
         if meta.is_file() and not meta.is_symlink():
             add_attempt(run, directory, number, store.root)
     run['events'].sort(key=lambda e: e['t'])
+    try:
+        run['debug'] = diagnose(run, data, logs, service)
+    except Exception:
+        logging.exception('Incomplete diagnostics: %s', folder.name)
     return run, sources
 
 
