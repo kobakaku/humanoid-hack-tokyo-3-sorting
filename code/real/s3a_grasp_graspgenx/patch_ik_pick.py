@@ -2,13 +2,14 @@
 checked out from the branch). Each change is an exact text replacement; a change whose old text is not there exactly
 once is left out and said so. The file is copied to <name>.bak-<time> before anything is written.
 
-  python patch_ik_pick.py <path to ik_pick.py> [--hang] [--look] [--look-basket] [--hint] [--soft-grip] [--budget] [--dry]
+  python patch_ik_pick.py <path to ik_pick.py> [--hang] [--look] [--look-basket] [--hint] [--soft-grip] [--approach] [--budget] [--dry]
 
 --hang  carry and place as high as the held item reaches below the fingertips (pick_target.hang_below / clearances)
 --look  name SAM3 masks by the head-camera product classifier (pick_target.name_by_look): a part-hidden caramel box is found
 --look-basket  an ik_pick.py that already names the masks: also give the naming the basket (the wall strips are then no targets)
 --hint  tell shape_grasps which product it is, also for the can and the caramel box (their known shapes are then fitted)
 --soft-grip  ../s5_place/exec_pick.py: close on a can or a box with a limited force (the target stays --grip-squeeze past the fingers)
+--approach  ../s0a_connect/approach_basket.py: look again for 3 s when the basket marker is missed, 8 rounds instead of 6
 --budget  core/ikpick.py next to it: stop trying the grasps of one item after PICK_BUDGET seconds and go on to the next item
 --dry   say what would change, write nothing
 Needs pick_target.py (and for --look core/product_classifier.py) from the same branch next to it.
@@ -53,6 +54,24 @@ LOOK_BASKET = [
 ]
 HINT = [
     ('hint={"chips": "bag"}.get(key)', 'hint={"chips": "bag", "pringles": "cylinder", "caramel": "box"}.get(key)'),
+]
+APPROACH = [
+    ('''            xyz, n, src = look()
+            if xyz is None:
+                print(f"round {r}: no basket marker seen in {N_FRAMES} frames: stop")
+                break
+''',
+     '''            xyz, n, src = look()
+            t_miss = time.monotonic()
+            while xyz is None and time.monotonic() - t_miss < LOOK_AGAIN:   # standing still: a marker is missed for a moment after a step
+                time.sleep(0.2)
+                xyz, n, src = look()
+            if xyz is None:
+                print(f"round {r}: no basket marker seen in {LOOK_AGAIN:g} s: stop")
+                break
+'''),
+    ("N_FRAMES = 3\n", "N_FRAMES = 3\nLOOK_AGAIN = 3.0              # no marker in N_FRAMES frames: stand and look again for at most this long [s]\n"),
+    ('ap.add_argument("--rounds", type=int, default=6,', 'ap.add_argument("--rounds", type=int, default=8,'),
 ]
 SOFT_GRIP = [
     ('''    ap.add_argument("--finger-empty-below", type=float, default=0.8,''',
@@ -126,12 +145,13 @@ def patch(path, flag, changes, dry):
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    if len(args) != 1 or not ({"--hang", "--look", "--look-basket", "--hint", "--soft-grip", "--budget"} & set(sys.argv)):
+    if len(args) != 1 or not ({"--hang", "--look", "--look-basket", "--hint", "--soft-grip", "--approach", "--budget"} & set(sys.argv)):
         sys.exit(__doc__)
     path, dry = args[0], "--dry" in sys.argv
     core = os.path.join(os.path.dirname(os.path.abspath(path)), "core", "ikpick.py")
     mover = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(path))), "s5_place", "exec_pick.py")
-    for flag, target, changes in (("--hang", path, HANG), ("--look", path, LOOK), ("--look-basket", path, LOOK_BASKET), ("--hint", path, HINT), ("--soft-grip", mover, SOFT_GRIP), ("--budget", core, BUDGET)):
+    walker = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(path))), "s0a_connect", "approach_basket.py")
+    for flag, target, changes in (("--hang", path, HANG), ("--look", path, LOOK), ("--look-basket", path, LOOK_BASKET), ("--hint", path, HINT), ("--soft-grip", mover, SOFT_GRIP), ("--approach", walker, APPROACH), ("--budget", core, BUDGET)):
         if flag in sys.argv:
             print(patch(target, flag, changes, dry))
 
