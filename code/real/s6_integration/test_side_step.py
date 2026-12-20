@@ -55,6 +55,27 @@ def test_held_targets_are_sent_unchanged():
     assert dx == 0 and dyaw == 0 and dy < 0 and q7[0] == 0.0 and np.allclose(waist, [0.3, 0.1])
 
 
+
+def test_reach_prefers_the_comfortable_step_with_no_lean():
+    box = s.row_of([2], first_xy=(0.45, 0.0))[0]           # seen straight ahead: the arm wants it further left
+    st = s.decide([box], 2)
+    ideal = s.comfortable_dy(box)
+    tried = []
+
+    def lean_of(scene, b, dy, *a):
+        tried.append(dy)
+        return 0.3 if abs(dy - ideal) < 1e-9 else 0.0     # the comfortable step itself needs a lean, the next one not
+    held = s.Held(np.zeros(7), np.zeros(2), 0.0)
+    r = s.reach_step(st, None, None, np.zeros(29), held, lean_of=lean_of, log=lambda *_: None)
+    assert ideal < 0 and r.action == "right" and abs(r.dy - (ideal + s.REACH_TRIES[1])) < 1e-9 and len(tried) == 2
+
+
+def test_reach_far_target_only_walks_towards_it():
+    st = s.decide(s.row_of([1, 2, 3], first_xy=(0.45, 0.25)), 6)
+    r = s.reach_step(st, None, None, np.zeros(29), s.Held(np.zeros(7), np.zeros(2), 0.0), lean_of=None, log=lambda *_: None)
+    assert r.dy == -s.STEP_MAX
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -15,6 +15,17 @@ perceive_geometry.find_boxes gives the boxes whose marker (ID = box number) is s
   side_step(robot, held, step)           # sideways only, the arm, waist and hand kept at `held` the whole time
   then look again and call decide() again; `held` stays the same until the place planning starts.
 
+  step = reach_step(step, scene, arm, q29, held, payload, flat)   # optional, before side_step: see below
+
+Reach (reach_step): stepping until the marker is only just in view can leave the box at the edge of what the arm
+reaches. The place planner (motion.Planner.place) turns the waist so the box sits AIM_AZIMUTH to the left of the
+trunk's forward, and the left arm reaches best there with the waist yaw near 0. So the comfortable side step puts the
+box at y = x * tan(AIM_AZIMUTH). Around that step, the place itself is planned on the URDF (IK and collision checks
+against the measured boxes, no motion) with the scene shifted as it will be after the step; the step whose place
+needs the least forward lean wins, the nearer to the comfortable one first. This needs no calibration beyond the
+URDF: the boxes come from the head camera through the URDF's camera pose, and each step is checked again by looking.
+Side step only: how far the boxes are ahead (x) is not changed here.
+
 The step goes through robot.walk (robot_io.RealG1: LocoClient velocity commands, Unitree's gait and balance), with
 rt/arm_sdk sent at the held targets every tick, so nothing above the waist moves while the feet do. The robot must be
 in Unitree's regular (walking) mode, not debug mode. Sorter.walk is not used here: it first straightens the trunk.
@@ -31,7 +42,8 @@ How the side is chosen:
 All positions in the base frame (scene_types): origin at the pelvis, x forward, y left, z up, metres.
 One row of boxes is assumed. Boxes in a second row behind the first are not handled here.
 """
-from dataclasses import dataclass
+import copy
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -46,6 +58,9 @@ ROW_FIT_TOL = 0.05            # a seen box may stand this far from the fitted ro
 ALONG_MIN = 0.94              # the fitted row must run this close to the boxes' label side (cosine)
 NEAR_ENOUGH = 0.04            # no step for less than this [m] (as sort_loop.NEAR_ENOUGH)
 STEP_MAX = 0.40               # longest single side step [m] (as sort_loop.STEP_MAX)
+AIM_AZIMUTH = 0.35            # the place planner aims the waist so the box sits this far left of forward [rad] (as motion.AIM_AZIMUTH)
+COMFORT_TOL = 0.08            # no step when the comfortable one is shorter than this: the waist covers it [m]
+REACH_TRIES = (0.0, 0.05, -0.05, 0.10, -0.10)   # side steps tried around the comfortable one, in this order [m]
 
 
 @dataclass
@@ -54,6 +69,7 @@ class Step:
     dy: float                       # side step in the base frame [m], + left; 0 for "none" and "look"
     reason: str                     # one line for the log
     predicted: np.ndarray | None    # where the target box centre is expected [x, y], None if not predicted
+    box: Box | None = None          # the target box: as seen, or as expected (predicted), None if neither
 
 
 @dataclass
@@ -67,6 +83,65 @@ class Held:
     def of(cls, sorter):
         """The targets the sorter last sent (what the carry left), copied so later changes do not reach them."""
         return cls(np.array(sorter.q7, float).copy(), np.array(sorter.waist, float).copy(), float(sorter.hand))
+
+
+def comfortable_dy(box):
+    """The side step that puts the box where the place planner aims the left arm with the waist straight."""
+    return float(box.center[1] - box.center[0] * np.tan(AIM_AZIMUTH))
+
+
+def _shifted(scene, dy):
+    """The scene as it will be seen after a side step of dy (everything moves by -dy in the base frame)."""
+    sc = copy.deepcopy(scene)
+    for thing in list(sc.boxes) + ([sc.basket] if sc.basket is not None else []):
+        thing.center = np.asarray(thing.center, float) - [0.0, dy]
+    return sc
+
+
+def place_lean(scene, box, dy, arm, q29, held, payload=None, flat=False):
+    """Plan the place into box after a side step of dy, on the URDF only (nothing moves).
+    -> forward lean (waist pitch, rad) the plan needs, or None if no place can be planned from there."""
+    import motion                                   # numpy-only planner; imported here so decide() needs no URDF
+    sc = _shifted(scene, dy)
+    target = replace(box, center=np.asarray(box.center, float) - [0.0, dy])
+    if not any(b.number == box.number for b in sc.boxes):     # an expected box: plan against it as if it were seen
+        sc.boxes.append(target)
+    q = np.array(q29, float)
+    q[12], q[14] = held.waist
+    try:
+        segs, _ = motion.Planner(arm, motion.world_of(sc), q).place(target, held.waist, payload, flat=flat)
+    except motion.Rejected:
+        return None
+    over = next(s for s in segs if s.name == "over the box")
+    return float(over.waist[-1][1])
+
+
+def reach_step(step, scene, arm, q29, held, payload=None, flat=False, log=print, lean_of=place_lean):
+    """Change a Step so that after it the arm reaches the target box easily (see the module notes).
+    A target that is still further away than one step is only walked towards; it is checked on the next look."""
+    if step.box is None or step.action == "look":
+        return step
+    ideal = comfortable_dy(step.box)
+    ideal = 0.0 if abs(ideal) < COMFORT_TOL else ideal
+    if abs(ideal) > STEP_MAX + max(REACH_TRIES):
+        dy = float(np.clip(ideal, -STEP_MAX, STEP_MAX))
+        return replace(step, action="left" if dy > 0 else "right", dy=dy, reason=step.reason + f"; towards the comfortable place ({ideal:+.2f} m)")
+    best = None
+    for off in REACH_TRIES:
+        dy = ideal + off
+        dy = 0.0 if abs(dy) < NEAR_ENOUGH else float(np.clip(dy, -STEP_MAX, STEP_MAX))
+        lean = lean_of(scene, step.box, dy, arm, q29, held, payload, flat)
+        log(f"  side step {dy:+.2f} m: " + ("no place plan" if lean is None else f"place plan with lean {lean:.2f} rad"))
+        if lean is not None and (best is None or lean < best[1] - 1e-6):
+            best = (dy, lean)
+            if lean < 1e-6:
+                break
+    if best is None:
+        dy, why = (0.0 if abs(ideal) < NEAR_ENOUGH else float(np.clip(ideal, -STEP_MAX, STEP_MAX))), "no place plan found near it, comfortable place taken"
+    else:
+        dy, why = best[0], f"place planned with lean {best[1]:.2f} rad"
+    action = "none" if dy == 0.0 else ("left" if dy > 0 else "right")
+    return replace(step, action=action, dy=dy, reason=step.reason + f"; reach: {why}")
 
 
 def side_step(robot, held, step, go=False, log=print):
@@ -101,8 +176,13 @@ def _fit_row(read):
     return origin, step, worst
 
 
+def _like(b, number, xy):
+    """A box like b (same size, direction and heights) standing at xy: where the target is expected, not a measurement."""
+    return Box(number=number, center=np.asarray(xy, float), yaw=b.yaw, size=np.array(b.size, float), rim_z=b.rim_z, floor_z=b.floor_z)
+
+
 def predict(boxes, target):
-    """Where the target box centre should stand, from the numbered boxes seen. -> (xy or None, reason)."""
+    """The target box as expected from the numbered boxes seen. -> (Box or None, reason)."""
     read = [b for b in boxes if b.number is not None]
     if not read:
         return None, "no numbered box seen"
@@ -115,7 +195,7 @@ def predict(boxes, target):
             right = np.array([0.0, -1.0])
         pitch = b.size[0] + 2 * BOX_WALL + BOX_GAP
         per_number = right * pitch if NUMBERS_TO_THE_RIGHT else -right * pitch
-        return b.center + (target - b.number) * per_number, f"one box seen ({b.number}): numbers assumed to grow to the {'right' if NUMBERS_TO_THE_RIGHT else 'left'}"
+        return _like(b, target, b.center + (target - b.number) * per_number), f"one box seen ({b.number}): numbers assumed to grow to the {'right' if NUMBERS_TO_THE_RIGHT else 'left'}"
     fit = _fit_row(read)
     origin, step, worst = fit
     pitch = float(np.linalg.norm(step))
@@ -128,7 +208,8 @@ def predict(boxes, target):
     if worst > ROW_FIT_TOL:
         return None, f"boxes {numbers} are up to {worst * 100:.0f} cm off one row in number order"
     side = "right" if step[1] < 0 else "left"
-    return origin + target * step, f"boxes {numbers} seen: numbers grow to the {side}, {pitch * 100:.0f} cm apart"
+    near = min(read, key=lambda b: abs(b.number - target))
+    return _like(near, target, origin + target * step), f"boxes {numbers} seen: numbers grow to the {side}, {pitch * 100:.0f} cm apart"
 
 
 def decide(boxes, target):
@@ -137,15 +218,16 @@ def decide(boxes, target):
         raise ValueError(f"box {target} is not one of 1..{BOX_COUNT}")
     seen = next((b for b in boxes if b.number == target), None)
     if seen is not None:
-        return Step("none", 0.0, f"box {target} is seen", np.asarray(seen.center, float))
-    xy, why = predict(boxes, target)
-    if xy is None:
+        return Step("none", 0.0, f"box {target} is seen", np.asarray(seen.center, float), seen)
+    box, why = predict(boxes, target)
+    xy = None if box is None else box.center
+    if box is None:
         return Step("look", 0.0, f"box {target} not seen; {why}", None)
     dy = float(xy[1])            # bring the target straight ahead of the pelvis (y = 0)
     if abs(dy) < NEAR_ENOUGH:
-        return Step("look", 0.0, f"box {target} not seen but expected straight ahead at {np.round(xy, 2)}; {why}", xy)
+        return Step("look", 0.0, f"box {target} not seen but expected straight ahead at {np.round(xy, 2)}; {why}", xy, box)
     dy = float(np.clip(dy, -STEP_MAX, STEP_MAX))
-    return Step("left" if dy > 0 else "right", dy, f"box {target} expected at {np.round(xy, 2)}; {why}", xy)
+    return Step("left" if dy > 0 else "right", dy, f"box {target} expected at {np.round(xy, 2)}; {why}", xy, box)
 
 
 def row_of(numbers, first_xy=(0.45, 0.0), pitch=0.18, to_right=True, size=(0.156, 0.236), yaw=None):
@@ -154,7 +236,7 @@ def row_of(numbers, first_xy=(0.45, 0.0), pitch=0.18, to_right=True, size=(0.156
     d = np.array([0.0, -1.0 if to_right else 1.0])
     yaw = np.arctan2(d[1], d[0]) if yaw is None else yaw
     return [Box(number=n, center=np.asarray(first_xy, float) + (n - 1) * pitch * d, yaw=yaw,
-                size=np.asarray(size, float), rim_z=-0.10, floor_z=-0.26) for n in numbers]
+                size=np.asarray(size, float), rim_z=0.10, floor_z=-0.06) for n in numbers]
 
 
 if __name__ == "__main__":
