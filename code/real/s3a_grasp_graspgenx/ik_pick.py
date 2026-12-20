@@ -352,12 +352,12 @@ def run(a, cache=CACHE):
                 p = p[p[:, 2] > basket["floor"] + 0.005]
             if len(p) >= 150:
                 targets.append({**x, "pc": p, "top": float(np.percentile(p[:, 2], 90))})
-        # the left arm's side first (items right of y = -0.08 m gave 0 IK on the real basket), then the highest
+        # the left arm's side first (items right of y = -0.08 m gave 0 IK on the real basket), then the ones the arm most likely reaches
         avoid = np.array([[float(v) for v in p.split(",")] for p in a.avoid.split(";") if p.strip()], float).reshape(-1, 3)
 
         def n_failed(x):   # failed grasps that were on this item (within 6 cm of its points, seen from above)
             return int(sum(np.linalg.norm(x["pc"][:, :2] - p[:2], axis=1).min() < 0.06 for p in avoid))
-        targets.sort(key=lambda x: (n_failed(x) >= 2, float(np.median(x["pc"][:, 1])) < -0.08, -x["top"]))
+        targets.sort(key=lambda x: (n_failed(x) >= 2, float(np.median(x["pc"][:, 1])) < -0.08, -PT.reach_score(x["pc"])))
         if A:
             ti0 = next((i for i, x in enumerate(found) if targets and x["mask"] is targets[0]["mask"]), None)
             A.masks([x["mask"] for x in found], [x["score"] for x in found], [x["prompt"] for x in found], ti0, key)
