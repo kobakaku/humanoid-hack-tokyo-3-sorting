@@ -53,8 +53,9 @@ nav { max-height:calc(100vh - 215px); overflow:auto; padding:3px; display:block 
 .badge { display:inline-flex; align-items:center; gap:6px; border-radius:4px; background:#ece8dc; padding:3px 8px; font-size:12px; font-weight:650; text-transform:capitalize }
 .success { color:var(--jade); background:var(--mint) }
 .partial { color:#795015; background:#fbebc9 }
-.failure { color:#a43321; background:#f9e3d9 }
-.outcome:not([data-state=running]) { display:none }
+.failure,#outcome[data-state=failed] { color:#a43321; background:#f9e3d9 }
+.run .outcome:not([data-state=running]),
+#outcome:not([data-state=running],[data-state=failed]) { display:none }
 .outcome { color:var(--indigo); background:#e1e9ee }
 .outcome::before { content:''; height:6px; width:6px; border-radius:50%; background:currentColor }
 #identity { margin:6px 0 2px }
