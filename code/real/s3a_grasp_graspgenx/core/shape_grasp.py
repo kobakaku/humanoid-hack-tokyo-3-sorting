@@ -34,6 +34,7 @@ FINGER_T = 0.014        # finger thickness outside the pad [m]  [guess from the 
 SLAB_Y = PAD_HALF_Y + 0.006
 E_MIN = 0.012           # least engagement that counts as a pinch [m]
 E_MAX = 0.052           # deepest: the palm stays >= 1 cm above the item's top
+BAG_LONG_SEEN = 0.172   # a bag seen longer than this along one side shows its long (21 cm) side there; its short side is 16 cm [m]
 BAG_PINCH_DEEP = 0.025  # pinches on a bag that go less deep than this come after the deeper ones (on the robot 17 and 18 mm came up empty, 28 mm held) [m]
 BOX_DEPTH = 0.030       # the fingertips go at most this far past the top of a small box (the caramel box is 22 to 45 mm thick) [m]
 EDGE_LEAN = 25.0        # a film counts as raised when its normal is at least this far from straight up [deg]
@@ -212,7 +213,55 @@ def _pose(p, R):
     return T
 
 
-def _edge_bites(pcs, rest, basket, c_all, long_):
+def bag_pose(pc, rest=None):
+    """How a chips bag lies, from the points seen of it: the plane of its face, the rectangle of the bag in that plane,
+    and its four edges. The two short edges are the sealed seams (the bag is 21 x 16 cm, 4 cm thick).
+
+    -> {"center" [3], "normal" [3] (out of the seen face), "tilt_deg" (0: the face looks straight up), "lies" ("flat" /
+        "leaning" / "standing"), "long" [3] and "short" [3] (unit, in the face), "seen_mm" [along long, along short],
+        "long_sure" (False: what is seen is too square or too small to tell the long side),
+        "heading_deg" (of the long axis in the pelvis frame: 0 = away from the robot, 90 = to its left),
+        "edges": 4 x {"kind": "seam" / "side" / "?", "mid" [3], "out" [3] (unit, away from the bag), "len_mm",
+                      "rise_mm" (height of the edge over the bag's middle), "room_mm" (how far what is seen just past the
+                      edge lies under the face; None if nothing is seen there), "free" (room for a finger under it)}}"""
+    import cv2
+    pc = np.asarray(pc, float)
+    c = np.median(pc, 0)
+    Q = pc - c
+    _, V = np.linalg.eigh(np.cov(Q.T))
+    n = V[:, 0] * (np.sign(V[2, 0]) or 1.0)
+    e1 = V[:, 2]
+    e2 = np.cross(n, e1)
+    uv = np.stack([Q @ e1, Q @ e2], 1)
+    keep = (np.abs(uv - np.median(uv, 0)) < np.percentile(np.abs(uv - np.median(uv, 0)), 99, axis=0) + 1e-6).all(1)   # a few stray points move the rectangle
+    (cx, cy), (rw, rh), ang = cv2.minAreaRect(uv[keep].astype(np.float32))
+    a = np.radians(ang)
+    ax, ay = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
+    if rw < rh:
+        rw, rh, ax, ay = rh, rw, ay, -ax
+    long3, short3 = ax[0] * e1 + ax[1] * e2, ay[0] * e1 + ay[1] * e2
+    mid = c + cx * e1 + cy * e2
+    sure = bool(rw > BAG_LONG_SEEN)   # longer than the bag's short side can look: this is its long side. A shorter piece may be either side, half hidden
+    tilt = float(np.degrees(np.arccos(np.clip(n[2], -1, 1))))
+    out = {"center": mid, "normal": n, "tilt_deg": tilt, "lies": "flat" if tilt < 25 else "leaning" if tilt < 60 else "standing",
+           "long": long3, "short": short3, "seen_mm": [round(rw * 1000), round(rh * 1000)], "long_sure": sure,
+           "heading_deg": float(np.degrees(np.arctan2(long3[1], long3[0]))) % 180.0, "edges": []}
+    others = None if rest is None or len(rest) == 0 else np.asarray(rest, float)
+    for d, half, across, length, kind in ((long3, rw / 2, short3, rh, "seam"), (-long3, rw / 2, short3, rh, "seam"),
+                                          (short3, rh / 2, long3, rw, "side"), (-short3, rh / 2, long3, rw, "side")):
+        m = mid + d * half
+        room = None
+        if others is not None:   # what is seen just past the edge: under the face (room for a finger) or level with it (a neighbour)
+            r = others - m
+            k = (r @ d > 0.005) & (r @ d < 0.035) & (np.abs(r @ across) < 0.03) & (np.abs(r @ n) < 0.12)
+            if k.sum() >= 6:
+                room = float(np.median(r[k] @ -n))
+        out["edges"].append({"kind": kind if sure else "?", "mid": m, "out": d, "len_mm": round(length * 1000), "rise_mm": round(float(d[2] * half) * 1000),
+                             "room_mm": None if room is None else round(room * 1000), "free": bool(room is not None and room >= EDGE_ROOM)})
+    return out
+
+
+def _edge_bites(pcs, rest, basket, c_all, long_, pose=None):
     """Bites on a raised edge of a bag: one pad over the film, the other behind it, coming down along the film.
 
     A chips bag is wider than the opening everywhere but where its film stands up (the bag leans on something, or a
@@ -297,8 +346,15 @@ def _edge_bites(pcs, rest, basket, c_all, long_):
                 s_cen = float(np.exp(-(np.linalg.norm(p[:2] - c_all) / max(0.35 * long_, 0.03)) ** 2))
                 # above every pinch (1.0 at most): a pinch across a bag's face holds only a bulge of it
                 sc = 1.0 + 0.20 * s_hold + 0.10 * s_lean + 0.05 * s_cen + 0.15 * _arm_prior(tilt, az) + 0.05 * float((a * z).sum())
+                at = None
+                if pose is not None:   # which edge of the bag this is: a bite on a sealed seam, coming in from outside, holds the fin
+                    k = int(np.argmin([np.linalg.norm(E - e["mid"]) for e in pose["edges"]]))
+                    e = pose["edges"][k]
+                    if float(((E - e["mid"]) * e["out"]).sum()) > -0.03 and float((a * -e["out"]).sum()) > 0.3:
+                        at = e["kind"]
+                        sc += 0.10 if at == "seam" else 0.0
                 rows.append({"score": float(sc), "tilt": tilt, "az": az, "roll": 0.0, "e": float(EDGE_BITE), "w": 0.0, "tcp": p, "R": R,
-                             "soft": True, "unknown": 1, "tier": 1, "edge": True})
+                             "soft": True, "unknown": 1, "tier": 1, "edge": True, "at": at})
     return rows
 
 
@@ -368,9 +424,10 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
     n_tier1 = len(rows)
     if n_tier1 < 24 and rest is not None:   # crowded: also the pinches that need the neighbours pushed 3 cm aside, ranked after the clean ones
         rows += scan(0.03, 0.010, 0.7)
-    n_edge, n_give = 0, len(rows) - n_tier1
+    n_edge, n_give, pose = 0, len(rows) - n_tier1, None
     if D["kind"] == "bag":   # a bag is wider than the opening: bite a raised edge of its film before pressing into its face
-        edge = _edge_bites(pcs, rest, basket, c_all, D["long"])
+        pose = bag_pose(pcs, rest)
+        edge = _edge_bites(pcs, rest, basket, c_all, D["long"], pose)
         n_edge = len(edge)
         rows += edge
     rows.sort(key=lambda r: -r["score"])
@@ -406,12 +463,18 @@ def shape_grasps(pc, rest=None, basket=None, n_max=96, hint=None, push=0.02, sin
             out.append({"score": 0.2 * _arm_prior(tilt, az), "tilt": tilt, "az": az, "roll": roll, "e": push + PAD_HALF, "w": float("nan"), "tcp": cc,
                         "R": R, "soft": True, "unknown": 0})
     g = np.array([_pose(r["tcp"], r["R"]) for r in out]).reshape(-1, 4, 4)
-    why = (f"{D['kind']}: {D['long'] * 100:.0f} x {D['short'] * 100:.0f} cm, top {D['top_z']:+.3f}; "
+    lie = "" if pose is None else (f"{pose['lies']} (face {pose['tilt_deg']:.0f} deg), long side "
+                                   + (f"heading {pose['heading_deg']:.0f} deg" if pose["long_sure"] else "not told") + ", free edges: "
+                                   + (", ".join(f"{e['kind']} {'up' if e['rise_mm'] > 15 else 'down' if e['rise_mm'] < -15 else 'level'}" for e in pose["edges"] if e["free"]) or "none") + "; ")
+    why = (f"{D['kind']}: {D['long'] * 100:.0f} x {D['short'] * 100:.0f} cm, top {D['top_z']:+.3f}; " + lie + 
            f"{n_tier1} pinchable of {len(anchors) * len(TILTS) * len(AZS) * len(ROLLS)} tried"
            + (f" (+{n_give} if neighbours give 3 cm)" if n_give else "") + (f", {n_edge} edge bites" if n_edge else "") + f", {n_pinch} kept"
            + (f", {len(out) - n_pinch} press-in" if len(out) > n_pinch else "") + ("" if n_pinch else "; no pinchable width"))
     info = {"kind": D["kind"], "size": {k: D[k] for k in ("long", "short", "height", "top_z", "long_axis_deg", "top_fill")},
             "center": D["center"], "top_center": D["top_center"], "scores": [r["score"] for r in out], "soft": bool(soft),
             "soft_each": [bool(r["soft"]) for r in out], "n_pinch": n_pinch, "n_edge": n_edge, "why": why,
-            "cand": [{k: (np.round(r[k], 4).tolist() if k == "tcp" else r.get(k)) for k in ("tilt", "az", "roll", "e", "w", "tcp", "score", "soft", "tier", "edge")} for r in out]}
+            "pose": None if pose is None else {k: (np.round(v, 3).tolist() if isinstance(v, np.ndarray) else
+                                                  [{kk: (np.round(vv, 3).tolist() if isinstance(vv, np.ndarray) else vv) for kk, vv in e.items()} for e in v] if k == "edges" else
+                                                  round(v, 1) if isinstance(v, float) else v) for k, v in pose.items()},
+            "cand": [{k: (np.round(r[k], 4).tolist() if k == "tcp" else r.get(k)) for k in ("tilt", "az", "roll", "e", "w", "tcp", "score", "soft", "tier", "edge", "at")} for r in out]}
     return g, np.full(len(g), GAP_CMD), info
