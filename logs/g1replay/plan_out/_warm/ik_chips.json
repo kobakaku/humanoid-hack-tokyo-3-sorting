@@ -1,0 +1,172 @@
+{
+ "item": "chips",
+ "waist": [
+  -0.004,
+  -0.021,
+  -0.014
+ ],
+ "basket": {
+  "center": [
+   0.4410591721534729,
+   0.06693419814109802
+  ],
+  "size": [
+   0.37833651900291443,
+   0.4812692105770111
+  ],
+  "deg": 6.6771135330200195,
+  "rim": 0.10555291343191939,
+  "floor": -0.14744708656808062
+ },
+ "time": {
+  "basket_s": 13.446139574050903,
+  "ik_load_s": 13.730201244354248,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 2.38,
+  "total_s": 44.37
+ },
+ "look_renamed": 0,
+ "n_targets": 12,
+ "tries": [
+  {
+   "target": 0,
+   "yaw": 0.0,
+   "gen": {
+    "shape": 96,
+    "kind": "bag",
+    "n_pinch": 96,
+    "why": "bag: 12 x 4 cm, top +0.049; standing (face 78 deg), long side not told, free edges: none; 430 pinchable of 1000 tried, 6 edge bites, 96 kept"
+   },
+   "n_raw": 96,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.42,
+    0.028,
+    0.017
+   ],
+   "graspgenx_s": 0.83,
+   "n_grasps": 96,
+   "ik_pre": 67,
+   "ik_grasp": 34,
+   "ik_both": 20,
+   "ik_s": 3.47,
+   "why": [
+    {
+     "grasp": 3,
+     "lift": "only 0.24 m (joint jump (pulled in)); looking for a higher one"
+    },
+    {
+     "grasp": 4,
+     "lift": "joint jump at 0.00 m"
+    },
+    {
+     "grasp": 8,
+     "lift": "only 0.24 m (joint jump (pulled in)); looking for a higher one"
+    },
+    {
+     "grasp": 32,
+     "reach hits": {
+      "wall_a-": 46
+     }
+    }
+   ],
+   "check_view": {
+    "up": 0.24,
+    "visible": true,
+    "in_image": 1.0,
+    "column": 0.099
+   },
+   "check_ok": true,
+   "mode": "ik",
+   "tried": 5,
+   "lift_m": 0.36,
+   "lift_stop": "no IK (pulled in)",
+   "plan_s": 10.45,
+   "retreat": "over",
+   "turn": {
+    "deg": -45.0,
+    "arm_ok": true,
+    "arm_stop_deg": null,
+    "item_ok": true,
+    "item_stop_deg": null
+   },
+   "n_planned": 2,
+   "hang": {
+    "m": 0.15,
+    "carry_clear": 0.32,
+    "place_clear": 0.2
+   },
+   "carry": {
+    "tcp_z": 0.4255529046058655,
+    "added": 0.025,
+    "pull": 0.0,
+    "jump": 0.37,
+    "ok": true,
+    "above_rim": 0.32
+   }
+  }
+ ],
+ "plan": {
+  "mode": "ik",
+  "reach_yaw_deg": 0.0,
+  "target": 0,
+  "grasp_xyz": [
+   0.376,
+   0.079,
+   0.132
+  ],
+  "approach_down": 0.82,
+  "closing_vertical": 0.53,
+  "gap_m": 0.095,
+  "approach": {
+   "steps": 72,
+   "sec": 1.8
+  },
+  "reach": {
+   "steps": 75,
+   "sec": 1.88
+  },
+  "lift": {
+   "steps": 186,
+   "sec": 4.65
+  },
+  "tcp_xyz": [
+   0.421,
+   0.034,
+   0.041
+  ],
+  "lift_m": 0.36,
+  "turn": {
+   "deg": -45.0,
+   "arm_ok": true,
+   "arm_stop_deg": null,
+   "item_ok": true,
+   "item_stop_deg": null
+  },
+  "turn_init": {
+   "deg": -45.0,
+   "arm_ok": true,
+   "arm_stop_deg": null,
+   "item_ok": true,
+   "item_stop_deg": null
+  },
+  "check_view": {
+   "up": 0.24,
+   "visible": true,
+   "in_image": 1.0,
+   "column": 0.099
+  },
+  "check_shift_m": 0.0,
+  "check_ok": true,
+  "place": null,
+  "carry": {
+   "tcp_z": 0.4255529046058655,
+   "added": 0.025,
+   "pull": 0.0,
+   "jump": 0.37,
+   "ok": true,
+   "above_rim": 0.32
+  }
+ },
+ "result": "planned"
+}

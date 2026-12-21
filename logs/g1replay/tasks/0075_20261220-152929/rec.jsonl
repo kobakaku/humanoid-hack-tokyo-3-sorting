@@ -1,0 +1,64 @@
+{"t": 1797748169.684, "task": {"id": 75, "item": "\u30df\u30eb\u30af\u30ad\u30e3\u30e9\u30e1\u30eb", "item_en": "Milk caramel", "box": 6, "sim": true, "boxes": {"3": [-2.2661, 0.2682, 0.204], "5": [-2.6793, -0.0946, 0.05], "2": [-2.2327, 0.4348, 0.204], "4": [-2.2751, 0.1015, 0.204]}}}
+{"t": 1797748169.684, "note": "approach: looking at the basket marker"}
+{"t": 1797748169.884, "stage": "approach"}
+{"t": 1797748169.969, "approach": "1797748169.968439 [0]     python: enP2p1s0: does not match an available interface."}
+{"t": 1797748169.969, "approach": "[ChannelFactory] create domain error. msg: Occurred upon initialisation of a cyclonedds.domain.Domain"}
+{"t": 1797748169.969, "approach": "cannot open enP2p1s0. Is the LAN cable to the G1 plugged in?"}
+{"t": 1797748170.025, "note": "approach: Sim: dry run only (no marker); planning first: the arm moves to init once the plan is made"}
+{"t": 1797748170.087, "stage": "plan"}
+{"t": 1797748170.287, "stage": "plan"}
+{"t": 1797748170.488, "stage": "plan"}
+{"t": 1797748170.688, "stage": "plan"}
+{"t": 1797748170.888, "stage": "plan"}
+{"t": 1797748171.088, "stage": "plan"}
+{"t": 1797748171.289, "stage": "plan"}
+{"t": 1797748171.489, "stage": "plan"}
+{"t": 1797748171.689, "stage": "plan"}
+{"t": 1797748171.893, "stage": "plan"}
+{"t": 1797748172.093, "stage": "plan"}
+{"t": 1797748172.293, "stage": "plan"}
+{"t": 1797748172.493, "stage": "plan"}
+{"t": 1797748172.694, "stage": "plan"}
+{"t": 1797748172.894, "stage": "plan"}
+{"t": 1797748173.094, "stage": "plan"}
+{"t": 1797748173.294, "stage": "plan"}
+{"t": 1797748173.495, "stage": "plan"}
+{"t": 1797748173.695, "stage": "plan"}
+{"t": 1797748173.895, "stage": "plan"}
+{"t": 1797748174.095, "stage": "plan"}
+{"t": 1797748174.298, "stage": "plan"}
+{"t": 1797748174.498, "stage": "plan"}
+{"t": 1797748174.698, "stage": "plan"}
+{"t": 1797748174.898, "stage": "plan"}
+{"t": 1797748175.098, "stage": "plan"}
+{"t": 1797748175.301, "stage": "plan"}
+{"t": 1797748175.501, "stage": "plan"}
+{"t": 1797748175.702, "stage": "plan"}
+{"t": 1797748175.903, "stage": "plan"}
+{"t": 1797748176.105, "stage": "plan"}
+{"t": 1797748176.306, "stage": "plan"}
+{"t": 1797748176.506, "stage": "plan"}
+{"t": 1797748176.706, "stage": "plan"}
+{"t": 1797748176.906, "stage": "plan"}
+{"t": 1797748177.106, "stage": "plan"}
+{"t": 1797748177.307, "stage": "plan"}
+{"t": 1797748177.507, "stage": "plan"}
+{"t": 1797748177.707, "stage": "plan"}
+{"t": 1797748177.907, "stage": "plan"}
+{"t": 1797748178.107, "stage": "plan"}
+{"t": 1797748178.307, "stage": "plan"}
+{"t": 1797748178.508, "stage": "plan"}
+{"t": 1797748178.708, "stage": "plan"}
+{"t": 1797748178.908, "stage": "plan"}
+{"t": 1797748179.108, "stage": "plan"}
+{"t": 1797748179.153, "end": {"state": "failed", "error": "stopped: Stop pressed"}}
+{"t": 1797748179.308, "stage": "plan"}
+{"t": 1797748179.508, "stage": "plan"}
+{"t": 1797748179.709, "stage": "plan"}
+{"t": 1797748179.909, "stage": "plan"}
+{"t": 1797748180.109, "stage": "plan"}
+{"t": 1797748180.31, "stage": "plan"}
+{"t": 1797748180.51, "stage": "plan"}
+{"t": 1797748180.71, "stage": "plan"}
+{"t": 1797748180.911, "stage": "plan"}
+{"t": 1797748181.111, "stage": "plan"}

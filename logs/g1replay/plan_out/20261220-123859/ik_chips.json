@@ -1,0 +1,225 @@
+{
+ "item": "chips",
+ "waist": [
+  -0.004,
+  -0.024,
+  -0.016
+ ],
+ "basket": {
+  "center": [
+   0.36954739689826965,
+   0.05870084464550018
+  ],
+  "size": [
+   0.3548719584941864,
+   0.44075098633766174
+  ],
+  "deg": 17.843080520629883,
+  "rim": 0.11893079695996864,
+  "floor": -0.13406920304003137
+ },
+ "time": {
+  "basket_s": 0.957719087600708,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 2.31,
+  "total_s": 20.95
+ },
+ "look_renamed": 2,
+ "n_targets": 9,
+ "tries": [
+  {
+   "target": 0,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 30,
+    "kind": "bag",
+    "n_pinch": 30,
+    "why": "bag: 13 x 7 cm, top -0.009; leaning (face 30 deg), long side not told, free edges: ? up; 57 pinchable of 800 tried, 30 kept"
+   },
+   "n_raw": 30,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.408,
+    -0.009,
+    -0.025
+   ],
+   "graspgenx_s": 0.74,
+   "n_grasps": 30,
+   "ik_pre": 23,
+   "ik_grasp": 8,
+   "ik_both": 0,
+   "ik_s": 0.04,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 0.04
+  },
+  {
+   "target": 1,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 51,
+    "kind": "bag",
+    "n_pinch": 51,
+    "why": "bag: 14 x 4 cm, top +0.062; standing (face 83 deg), long side not told, free edges: ? level, ? level; 179 pinchable of 800 tried, 51 kept"
+   },
+   "n_raw": 51,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.286,
+    -0.02,
+    0.034
+   ],
+   "graspgenx_s": 0.94,
+   "n_grasps": 51,
+   "ik_pre": 0,
+   "ik_grasp": 28,
+   "ik_both": 0,
+   "ik_s": 3.62,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 3.62
+  },
+  {
+   "target": 2,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 91,
+    "kind": "bag",
+    "n_pinch": 91,
+    "why": "bag: 16 x 5 cm, top +0.058; standing (face 78 deg), long side heading 112 deg, free edges: none; 418 pinchable of 1000 tried, 91 kept"
+   },
+   "n_raw": 91,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.285,
+    0.089,
+    0.023
+   ],
+   "graspgenx_s": 1.03,
+   "n_grasps": 91,
+   "ik_pre": 5,
+   "ik_grasp": 40,
+   "ik_both": 5,
+   "ik_s": 3.42,
+   "why": [
+    {
+     "grasp": 8,
+     "lift": "joint jump at 0.00 m"
+    },
+    {
+     "grasp": 17,
+     "lift": "0.40 m (no IK (pulled in)), the check is not seen by the head camera; looking for another"
+    },
+    {
+     "grasp": 28,
+     "lift": "joint jump at 0.00 m"
+    },
+    {
+     "grasp": 29,
+     "lift": "joint jump at 0.00 m"
+    },
+    {
+     "grasp": 43,
+     "lift": "only 0.32 m (no IK (pulled in)); looking for a higher one"
+    }
+   ],
+   "check_ok": true,
+   "check_view": {
+    "up": 0.24,
+    "visible": true,
+    "in_image": 0.88,
+    "column": 0.088
+   },
+   "mode": "ik",
+   "tried": 5,
+   "lift_m": 0.32,
+   "lift_stop": "no IK (pulled in)",
+   "plan_s": 10.97,
+   "retreat": "over",
+   "turn": {
+    "deg": -30.0,
+    "arm_ok": true,
+    "arm_stop_deg": null,
+    "item_ok": true,
+    "item_stop_deg": null
+   },
+   "n_planned": 1,
+   "hang": {
+    "m": 0.16,
+    "carry_clear": 0.24,
+    "place_clear": 0.21
+   },
+   "carry": {
+    "tcp_z": 0.3666645884513855,
+    "added": 0.0,
+    "ok": true,
+    "above_rim": 0.248
+   }
+  }
+ ],
+ "plan": {
+  "mode": "ik",
+  "reach_yaw_deg": -15.0,
+  "target": 2,
+  "grasp_xyz": [
+   0.268,
+   0.104,
+   0.147
+  ],
+  "approach_down": 0.91,
+  "closing_vertical": 0.16,
+  "gap_m": 0.095,
+  "approach": {
+   "steps": 139,
+   "sec": 3.48
+  },
+  "reach": {
+   "steps": 28,
+   "sec": 0.7
+  },
+  "lift": {
+   "steps": 147,
+   "sec": 3.68
+  },
+  "tcp_xyz": [
+   0.292,
+   0.063,
+   0.047
+  ],
+  "lift_m": 0.32,
+  "turn": {
+   "deg": -30.0,
+   "arm_ok": true,
+   "arm_stop_deg": null,
+   "item_ok": true,
+   "item_stop_deg": null
+  },
+  "turn_init": {
+   "deg": -45.0,
+   "arm_ok": true,
+   "arm_stop_deg": null,
+   "item_ok": true,
+   "item_stop_deg": null
+  },
+  "check_view": {
+   "up": 0.24,
+   "visible": true,
+   "in_image": 0.88,
+   "column": 0.088
+  },
+  "check_shift_m": 0.0,
+  "check_ok": true,
+  "place": null,
+  "carry": {
+   "tcp_z": 0.3666645884513855,
+   "added": 0.0,
+   "ok": true,
+   "above_rim": 0.248
+  }
+ },
+ "result": "planned",
+ "shown_target": 2,
+ "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-123902-ik-chips"
+}

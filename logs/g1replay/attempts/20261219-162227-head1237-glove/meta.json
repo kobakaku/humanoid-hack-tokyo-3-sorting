@@ -1,0 +1,74 @@
+{
+ "name": "20261219-162227-head1237-glove",
+ "started": "2026-12-19 16:22:27",
+ "time_s": {
+  "observe": 0.07,
+  "sam3": 13.77,
+  "graspgenx_load": 2.03,
+  "graspgenx": 2.27,
+  "curobo_load": 33.7,
+  "ik": 7.86,
+  "curobo_plan": 1.74
+ },
+ "counts": {
+  "masks": 1,
+  "grasps_raw": 400,
+  "not_down": 306,
+  "hits_scene": 84,
+  "grasps": 10,
+  "ik_checked": 10,
+  "ik_pre_ok": 0,
+  "ik_grasp_ok": 0,
+  "ik_ok": 0
+ },
+ "status": "fail",
+ "fail_stage": "ik",
+ "reason": "no grasp with IK at both pre-grasp and grasp (10 checked: pre: unreachable 10); plan_pick found none either",
+ "pipeline": "/tmp/g1grasp",
+ "start": "ready",
+ "item": "glove",
+ "prompts": [
+  "glove",
+  "can",
+  "chips bag"
+ ],
+ "source": "frames/head_1237.npz",
+ "stage": "curobo_plan",
+ "q_assumed": "frame has no lowstate; waist [0.0, 0.0, 0.0], left arm = ready pose, rest 0",
+ "q_waist": [
+  0.0,
+  0.0,
+  0.0
+ ],
+ "q_left_arm": [
+  -1.922,
+  2.2,
+  -1.769,
+  -0.938,
+  1.745,
+  -0.05,
+  -0.05
+ ],
+ "T_base_cam_xyz": [
+  0.054,
+  0.018,
+  0.474
+ ],
+ "table_z": -0.055,
+ "depth_valid": 0.968,
+ "target": 0,
+ "target_name": "glove",
+ "items": [
+  {
+   "prompt": "glove",
+   "score": 0.97,
+   "n": 4290,
+   "center": [
+    0.667,
+    0.065,
+    -0.024
+   ]
+  }
+ ],
+ "total_s": 61.6
+}

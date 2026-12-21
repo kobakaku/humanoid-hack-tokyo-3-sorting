@@ -1,0 +1,4 @@
+{"start_q": [-1.871, 0.563, -0.556, 1.405, 0.646, 0.071, -1.145], "start_tcp": [0.46299999952316284, 0.1940000057220459, 0.3720000088214874], "start_hits_basket": 0}
+{"attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-125202-ik-pringles"}
+{"item": "pringles", "waist": [-0.004, -0.029, -0.007], "basket": {"center": [0.840714693069458, 0.023632168769836426], "size": [0.14680980145931244, 0.4717864394187927], "deg": 3.2616782188415527, "rim": 0.13663359575621298, "floor": -0.11636640424378702}, "look_renamed": 1, "n_targets": 0, "tries": [], "result": "item not seen", "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-125202-ik-pringles"}
+{"plan_server": {"exit": 0, "s": 3.11}}

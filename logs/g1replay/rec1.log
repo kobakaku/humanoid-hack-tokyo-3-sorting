@@ -1,0 +1,296 @@
+/home/user/humanoid-hack-tokyo-3-sorting/external/sam3/sam3/model_builder.py:8: UserWarning: pkg_resources is deprecated as an API. See https://setuptools.pypa.io/en/latest/pkg_resources.html. The pkg_resources package is slated for removal as early as 2025-11-30. Refrain from using this package or pin to Setuptools<81.
+  import pkg_resources
+/home/user/humanoid-hack-tokyo-3-sorting/.venv/lib/python3.12/site-packages/torch/jit/_script.py:1491: FutureWarning: `torch.jit.script` is deprecated. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+/home/user/humanoid-hack-tokyo-3-sorting/.venv/lib/python3.12/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+INFO:graspgenx.models.discriminator:Pose representation is mlp
+attempt /tmp/g1replay/attempts/20261219-162040-head1237-glove
+Generator checkpoint : /home/user/humanoid-hack-tokyo-3-sorting/external/GraspGenX/ext/graspgenx_checkpoints/release/gen/epoch_736.pth
+Discriminator checkpoint: /home/user/humanoid-hack-tokyo-3-sorting/external/GraspGenX/ext/graspgenx_checkpoints/release/dis/epoch_1056.pth
+Generator      : backbone=ptv3vanilla, gripper=sweep_volume_v2, obj_dim=512, embed_dim=512, pointnet_ver=v2
+  DDPM         : train_steps=20, eval_steps=20, beta_schedule=squaredcos_cap_v2, clip_sample=True, compositional=True
+  Grasp        : grasp_repr=r3_so3, kappa(noise_scale)=3.27, pose_repr=mlp
+Discriminator  : backbone=ptv3vanilla, gripper=sweep_volume_v2, obj_dim=512, embed_dim=256, pointnet_ver=v2
+  Grasp        : grasp_repr=r3_so3, kappa(noise_scale)=3.27, pose_repr=mlp
+[WARNING] points.json not found for unitree_dex1_1, using dummy values.
+[WARNING] proc_gripper_only_pointnet_vae_repr.json not found for unitree_dex1_1, using dummy values.
+[WARNING] tsdf.npy not found for unitree_dex1_1, using dummy values.
+2026-12-19 16:20:55,797 - graspgenx.models.discriminator - INFO - Pose representation is mlp
+INFO:graspgenx.models.grasp_gen:Loading generator checkpoint from /home/user/humanoid-hack-tokyo-3-sorting/external/GraspGenX/ext/graspgenx_checkpoints/release/gen/epoch_736.pth
+2026-12-19 16:20:55,801 - graspgenx.models.grasp_gen - INFO - Loading generator checkpoint from /home/user/humanoid-hack-tokyo-3-sorting/external/GraspGenX/ext/graspgenx_checkpoints/release/gen/epoch_736.pth
+INFO:graspgenx.models.grasp_gen:Loading discriminator checkpoint from /home/user/humanoid-hack-tokyo-3-sorting/external/GraspGenX/ext/graspgenx_checkpoints/release/dis/epoch_1056.pth
+2026-12-19 16:20:56,087 - graspgenx.models.grasp_gen - INFO - Loading discriminator checkpoint from /home/user/humanoid-hack-tokyo-3-sorting/external/GraspGenX/ext/graspgenx_checkpoints/release/dis/epoch_1056.pth
+/home/user/humanoid-hack-tokyo-3-sorting/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+INFO:graspgenx.grasp_server:Confidences min: 0.01299, max: 0.91820
+2026-12-19 16:20:57,149 - graspgenx.grasp_server - INFO - Confidences min: 0.01299, max: 0.91820
+INFO:graspgenx.grasp_server:Thresholding grasps @ -1.0. Only 1000/1000 grasps remaining
+2026-12-19 16:20:57,149 - graspgenx.grasp_server - INFO - Thresholding grasps @ -1.0. Only 1000/1000 grasps remaining
+INFO:graspgenx.grasp_server:Found 400 grasps in iteration 1, total grasps: 400
+2026-12-19 16:20:57,158 - graspgenx.grasp_server - INFO - Found 400 grasps in iteration 1, total grasps: 400
+INFO:graspgenx.grasp_server:Time taken for inference: 0.8489413261413574 seconds
+2026-12-19 16:20:57,158 - graspgenx.grasp_server - INFO - Time taken for inference: 0.8489413261413574 seconds
+INFO:curobo:CuRobo kernel backend: 'cuda_core'
+2026-12-19 16:21:02,089 - curobo - INFO - CuRobo kernel backend: 'cuda_core'
+INFO:curobo:cuda.core backend initialized: sm_110
+2026-12-19 16:21:02,090 - curobo - INFO - cuda.core backend initialized: sm_110
+INFO:curobo:Compiling kernel: curobo::kinematics::kinematics_forward_kernel<47, false>
+2026-12-19 16:21:02,090 - curobo - INFO - Compiling kernel: curobo::kinematics::kinematics_forward_kernel<47, false>
+INFO:curobo:Successfully compiled kernel: curobo::kinematics::kinematics_forward_kernel<47, false>
+2026-12-19 16:21:02,250 - curobo - INFO - Successfully compiled kernel: curobo::kinematics::kinematics_forward_kernel<47, false>
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,302 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,303 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,303 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,306 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,307 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,308 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 16:21:02,311 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 16:21:02,311 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 16:21:02,312 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 16:21:02,312 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 16:21:02,315 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 16:21:02,316 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 16:21:02,316 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 16:21:02,316 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 16:21:02,317 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 16:21:02,318 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Seed IK Solver initialized for robot with 7 DOF
+2026-12-19 16:21:02,324 - curobo - INFO - Seed IK Solver initialized for robot with 7 DOF
+INFO:curobo:Controlled links: ['left_dex1_tcp']
+2026-12-19 16:21:02,324 - curobo - INFO - Controlled links: ['left_dex1_tcp']
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,327 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,328 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,328 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,332 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,333 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,333 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 16:21:02,337 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 16:21:02,337 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 16:21:02,338 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 16:21:02,338 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 16:21:02,341 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 16:21:02,342 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 16:21:02,343 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 16:21:02,343 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 16:21:02,343 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 16:21:02,344 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,351 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,351 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,352 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,355 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,356 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,356 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,359 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,360 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 16:21:02,360 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Compiling kernel: curobo::kinematics::kinematics_forward_spheres_kernel<47, 32>
+2026-12-19 16:21:02,364 - curobo - INFO - Compiling kernel: curobo::kinematics::kinematics_forward_spheres_kernel<47, 32>
+INFO:curobo:Successfully compiled kernel: curobo::kinematics::kinematics_forward_spheres_kernel<47, 32>
+2026-12-19 16:21:02,530 - curobo - INFO - Successfully compiled kernel: curobo::kinematics::kinematics_forward_spheres_kernel<47, 32>
+INFO:curobo:Setting batch size to 1
+2026-12-19 16:21:02,555 - curobo - INFO - Setting batch size to 1
+INFO:curobo:Setting batch size to 32
+2026-12-19 16:21:02,558 - curobo - INFO - Setting batch size to 32
+INFO:curobo:Recording CUDA Graph for _compute_pose_error_and_jacobian
+2026-12-19 16:21:02,562 - curobo - INFO - Recording CUDA Graph for _compute_pose_error_and_jacobian
+INFO:curobo:Compiling kernel: curobo::kinematics::kinematics_forward_spheres_jacobian_kernel<47, 32>
+2026-12-19 16:21:02,781 - curobo - INFO - Compiling kernel: curobo::kinematics::kinematics_forward_spheres_jacobian_kernel<47, 32>
+INFO:curobo:Successfully compiled kernel: curobo::kinematics::kinematics_forward_spheres_jacobian_kernel<47, 32>
+2026-12-19 16:21:02,974 - curobo - INFO - Successfully compiled kernel: curobo::kinematics::kinematics_forward_spheres_jacobian_kernel<47, 32>
+INFO:curobo:Compiling kernel: curobo::kinematics::kinematics_backward_kernel<float, float, 16, true, false, false>
+2026-12-19 16:21:02,988 - curobo - INFO - Compiling kernel: curobo::kinematics::kinematics_backward_kernel<float, float, 16, true, false, false>
+INFO:curobo:Successfully compiled kernel: curobo::kinematics::kinematics_backward_kernel<float, float, 16, true, false, false>
+2026-12-19 16:21:03,177 - curobo - INFO - Successfully compiled kernel: curobo::kinematics::kinematics_backward_kernel<float, float, 16, true, false, false>
+INFO:curobo:Recording CUDA Graph for _levenberg_marquardt_step_inner_iterations_impl
+2026-12-19 16:21:03,192 - curobo - INFO - Recording CUDA Graph for _levenberg_marquardt_step_inner_iterations_impl
+INFO:curobo:exploration_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (32, 4)
+2026-12-19 16:21:03,728 - curobo - INFO - exploration_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (32, 4)
+INFO:curobo:selected_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (32, 4)
+2026-12-19 16:21:03,728 - curobo - INFO - selected_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (32, 4)
+INFO:curobo:exploration_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (32, 4)
+2026-12-19 16:21:03,728 - curobo - INFO - exploration_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (32, 4)
+INFO:curobo:selected_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (32, 4)
+2026-12-19 16:21:03,728 - curobo - INFO - selected_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (32, 4)
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 16:21:03,728 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 16:21:03,730 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 16:21:03,731 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Compiling kernel: curobo::geometry::self_collision::self_collision_max_block_kernel<false>
+2026-12-19 16:21:03,748 - curobo - INFO - Compiling kernel: curobo::geometry::self_collision::self_collision_max_block_kernel<false>
+INFO:curobo:Successfully compiled kernel: curobo::geometry::self_collision::self_collision_max_block_kernel<false>
+2026-12-19 16:21:03,921 - curobo - INFO - Successfully compiled kernel: curobo::geometry::self_collision::self_collision_max_block_kernel<false>
+INFO:curobo:Compiling kernel: curobo::geometry::self_collision::self_collision_max_reduce_kernel
+2026-12-19 16:21:03,922 - curobo - INFO - Compiling kernel: curobo::geometry::self_collision::self_collision_max_reduce_kernel
+INFO:curobo:Successfully compiled kernel: curobo::geometry::self_collision::self_collision_max_reduce_kernel
+2026-12-19 16:21:04,023 - curobo - INFO - Successfully compiled kernel: curobo::geometry::self_collision::self_collision_max_reduce_kernel
+INFO:curobo:Compiling kernel: curobo::optimization::line_search::kernel_line_search<float, 4>
+2026-12-19 16:21:04,036 - curobo - INFO - Compiling kernel: curobo::optimization::line_search::kernel_line_search<float, 4>
+INFO:curobo:Successfully compiled kernel: curobo::optimization::line_search::kernel_line_search<float, 4>
+2026-12-19 16:21:04,120 - curobo - INFO - Successfully compiled kernel: curobo::optimization::line_search::kernel_line_search<float, 4>
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:04,122 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Recording CUDA Graph for _opt_iters
+2026-12-19 16:21:04,122 - curobo - INFO - Recording CUDA Graph for _opt_iters
+INFO:curobo:Compiling kernel: curobo::optimization::kernel_lbfgs_step_shared_memory<float, false, 7>
+2026-12-19 16:21:04,362 - curobo - INFO - Compiling kernel: curobo::optimization::kernel_lbfgs_step_shared_memory<float, false, 7>
+INFO:curobo:Successfully compiled kernel: curobo::optimization::kernel_lbfgs_step_shared_memory<float, false, 7>
+2026-12-19 16:21:04,467 - curobo - INFO - Successfully compiled kernel: curobo::optimization::kernel_lbfgs_step_shared_memory<float, false, 7>
+INFO:curobo:Recording CUDA Graph for _compute_metrics_from_action_impl
+2026-12-19 16:21:04,846 - curobo - INFO - Recording CUDA Graph for _compute_metrics_from_action_impl
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 16:21:05,071 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:exploration_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (4, 4)
+2026-12-19 16:21:05,100 - curobo - INFO - exploration_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (4, 4)
+INFO:curobo:selected_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (4, 4)
+2026-12-19 16:21:05,100 - curobo - INFO - selected_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (4, 4)
+INFO:curobo:exploration_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (4, 4)
+2026-12-19 16:21:05,101 - curobo - INFO - exploration_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (4, 4)
+INFO:curobo:selected_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (4, 4)
+2026-12-19 16:21:05,101 - curobo - INFO - selected_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (4, 4)
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 16:21:05,101 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 16:21:05,104 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 16:21:05,107 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 16:21:05,108 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Compiling kernel: curobo::trajectory::bspline::interpolate_bspline_kernel<float, 3, (curobo::trajectory::bspline::BasisBackend)2>
+2026-12-19 16:21:05,110 - curobo - INFO - Compiling kernel: curobo::trajectory::bspline::interpolate_bspline_kernel<float, 3, (curobo::trajectory::bspline::BasisBackend)2>
+INFO:curobo:Successfully compiled kernel: curobo::trajectory::bspline::interpolate_bspline_kernel<float, 3, (curobo::trajectory::bspline::BasisBackend)2>
+2026-12-19 16:21:05,243 - curobo - INFO - Successfully compiled kernel: curobo::trajectory::bspline::interpolate_bspline_kernel<float, 3, (curobo::trajectory::bspline::BasisBackend)2>
+INFO:curobo:Compiling kernel: curobo::trajectory::bspline::bspline_backward_kernel<3, float, (curobo::trajectory::bspline::BasisBackend)2>
+2026-12-19 16:21:05,278 - curobo - INFO - Compiling kernel: curobo::trajectory::bspline::bspline_backward_kernel<3, float, (curobo::trajectory::bspline::BasisBackend)2>
+INFO:curobo:Successfully compiled kernel: curobo::trajectory::bspline::bspline_backward_kernel<3, float, (curobo::trajectory::bspline::BasisBackend)2>
+2026-12-19 16:21:05,417 - curobo - INFO - Successfully compiled kernel: curobo::trajectory::bspline::bspline_backward_kernel<3, float, (curobo::trajectory::bspline::BasisBackend)2>
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:05,419 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Recording CUDA Graph for _opt_iters
+2026-12-19 16:21:05,419 - curobo - INFO - Recording CUDA Graph for _opt_iters
+INFO:curobo:Compiling kernel: curobo::optimization::kernel_lbfgs_step_shared_memory<float, false, 27>
+2026-12-19 16:21:05,664 - curobo - INFO - Compiling kernel: curobo::optimization::kernel_lbfgs_step_shared_memory<float, false, 27>
+INFO:curobo:Successfully compiled kernel: curobo::optimization::kernel_lbfgs_step_shared_memory<float, false, 27>
+2026-12-19 16:21:05,808 - curobo - INFO - Successfully compiled kernel: curobo::optimization::kernel_lbfgs_step_shared_memory<float, false, 27>
+INFO:curobo:Recording CUDA Graph for _compute_metrics_from_action_impl
+2026-12-19 16:21:09,082 - curobo - INFO - Recording CUDA Graph for _compute_metrics_from_action_impl
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 16:21:09,320 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Compiling kernel: curobo::trajectory::bspline::interpolate_bspline_single_dt_kernel<float, 3, (curobo::trajectory::bspline::BasisBackend)2>
+2026-12-19 16:21:09,363 - curobo - INFO - Compiling kernel: curobo::trajectory::bspline::interpolate_bspline_single_dt_kernel<float, 3, (curobo::trajectory::bspline::BasisBackend)2>
+INFO:curobo:Successfully compiled kernel: curobo::trajectory::bspline::interpolate_bspline_single_dt_kernel<float, 3, (curobo::trajectory::bspline::BasisBackend)2>
+2026-12-19 16:21:09,511 - curobo - INFO - Successfully compiled kernel: curobo::trajectory::bspline::interpolate_bspline_single_dt_kernel<float, 3, (curobo::trajectory::bspline::BasisBackend)2>
+INFO:curobo:Recording CUDA Graph for _compute_metrics_from_state_impl
+2026-12-19 16:21:09,525 - curobo - INFO - Recording CUDA Graph for _compute_metrics_from_state_impl
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:11,090 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+/tmp/g1grasp/core/plan.py:136: UserWarning: Creating a tensor from a list of numpy.ndarrays is extremely slow. Please consider converting the list to a single numpy.ndarray with numpy.array() before converting to a tensor. (Triggered internally at /__w/pytorch/pytorch/torch/csrc/utils/tensor_new.cpp:249.)
+  return JointState.from_position(torch.tensor([q], device="cuda", dtype=torch.float32), joint_names=ARM)
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:13,562 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:13,900 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:14,246 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:14,589 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:14,925 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:15,262 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:15,601 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:15,915 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:16,139 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:16,337 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:16,606 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:16,867 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:17,133 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:17,399 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:17,672 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:17,939 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:18,207 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:18,479 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:18,749 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:19,021 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:19,292 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:19,562 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:19,853 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:20,172 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:20,496 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:20,850 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:21,200 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:21,553 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:21,936 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:22,287 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:22,639 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+INFO:curobo:Running optimizer 1/1: LBFGSOpt
+2026-12-19 16:21:22,992 - curobo - INFO - Running optimizer 1/1: LBFGSOpt
+done

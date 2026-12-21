@@ -1,0 +1,207 @@
+{
+ "name": "20261220-123604-ik-chips",
+ "started": "2026-12-20 12:36:04",
+ "time_s": {},
+ "counts": {
+  "masks": 13,
+  "grasps_raw": 75,
+  "ik_ok": 6,
+  "chosen": 38
+ },
+ "status": "ok",
+ "fail_stage": null,
+ "reason": "ik plan, grasp #38",
+ "stage": "cycle done",
+ "events": [
+  {
+   "t": 1797737764.87,
+   "stage": "camera"
+  },
+  {
+   "t": 1797737764.92,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797737767.48,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797737768.31,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 37,
+   "yaw": 0.0
+  },
+  {
+   "t": 1797737771.66,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797737771.71,
+   "stage": "graspgenx",
+   "target": 1,
+   "mode": "shape"
+  },
+  {
+   "t": 1797737772.37,
+   "stage": "ik",
+   "target": 1,
+   "grasps": 75,
+   "yaw": 0.0
+  },
+  {
+   "t": 1797737779.23,
+   "stage": "plan",
+   "ik_ok": 6
+  },
+  {
+   "t": 1797737786.87,
+   "stage": "stage",
+   "phase": "pick"
+  },
+  {
+   "t": 1797737786.88,
+   "stage": "plan start"
+  },
+  {
+   "t": 1797737787.38,
+   "stage": "open"
+  },
+  {
+   "t": 1797737788.41,
+   "stage": "approach"
+  },
+  {
+   "t": 1797737791.69,
+   "stage": "reach"
+  },
+  {
+   "t": 1797737793.19,
+   "stage": "close"
+  },
+  {
+   "t": 1797737794.71,
+   "stage": "lift"
+  },
+  {
+   "t": 1797737796.98,
+   "stage": "stage",
+   "phase": "check"
+  },
+  {
+   "t": 1797737796.98,
+   "stage": "checking grasp lift"
+  },
+  {
+   "t": 1797737799.08,
+   "stage": "grasp check",
+   "where": "lift",
+   "held": true,
+   "verdict": "held",
+   "info": "n=10170, thr=1000, visible=True"
+  },
+  {
+   "t": 1797737799.08,
+   "stage": "stage",
+   "phase": "carry"
+  },
+  {
+   "t": 1797737799.09,
+   "stage": "lift"
+  },
+  {
+   "t": 1797737799.85,
+   "stage": "carry"
+  },
+  {
+   "t": 1797737799.88,
+   "stage": "turning waist",
+   "deg": -90.0
+  },
+  {
+   "t": 1797737804.8,
+   "stage": "checking grasp carry"
+  },
+  {
+   "t": 1797737806.81,
+   "stage": "grasp check",
+   "where": "carry",
+   "held": true,
+   "verdict": "unknown (kept)",
+   "info": "n=0, thr=1000, visible=False"
+  },
+  {
+   "t": 1797737806.81,
+   "stage": "stage",
+   "phase": "place"
+  },
+  {
+   "t": 1797737806.81,
+   "stage": "opening"
+  },
+  {
+   "t": 1797737808.34,
+   "stage": "stage",
+   "phase": "return"
+  },
+  {
+   "t": 1797737808.34,
+   "stage": "turning back"
+  },
+  {
+   "t": 1797737813.26,
+   "stage": "carry back"
+  },
+  {
+   "t": 1797737813.29,
+   "stage": "returning to init"
+  },
+  {
+   "t": 1797737819.07,
+   "stage": "task",
+   "result": "failed",
+   "why": "no place target: dropped over the basket",
+   "item": "chips"
+  },
+  {
+   "t": 1797737819.07,
+   "stage": "stage",
+   "phase": "init"
+  },
+  {
+   "t": 1797737819.07,
+   "stage": "cycle done",
+   "result": "held",
+   "placed": 1,
+   "empty": 1
+  }
+ ],
+ "q_waist": [
+  -0.003,
+  -0.027,
+  -0.018
+ ],
+ "q_left_arm": [
+  -1.754,
+  0.542,
+  -0.564,
+  1.428,
+  0.648,
+  0.076,
+  -1.157
+ ],
+ "T_base_cam_xyz": [
+  0.046,
+  0.029,
+  0.474
+ ],
+ "target": 11,
+ "target_name": "chips",
+ "table_z": -0.14269944792925837,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 21.9
+}

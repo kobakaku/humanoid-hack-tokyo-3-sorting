@@ -1,0 +1,1 @@
+{"key": "ef28c044220df58c41d7bde6c7106a35ba02130980e415619762ff5d002e7a4e", "text": "Left elbow changed by 1.44 rad during planning.\nNext check: Compare the measured arm motion with the commanded hold, controller timing and motor fault logs before another real run."}

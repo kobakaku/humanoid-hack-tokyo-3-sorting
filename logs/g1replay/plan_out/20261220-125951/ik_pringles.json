@@ -1,0 +1,397 @@
+{
+ "item": "pringles",
+ "waist": [
+  -0.001,
+  0.013,
+  -0.056
+ ],
+ "basket": {
+  "center": [
+   0.3677895963191986,
+   -0.005416363477706909
+  ],
+  "size": [
+   0.3567814230918884,
+   0.5191020965576172
+  ],
+  "deg": 12.329625129699707,
+  "rim": 0.0974192059299084,
+  "floor": -0.15558079407009162
+ },
+ "time": {
+  "basket_s": 0.9794952869415283,
+  "ik_load_s": 3.833141326904297,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 2.22,
+  "total_s": 56.34
+ },
+ "look_renamed": 0,
+ "n_targets": 3,
+ "tries": [
+  {
+   "target": 0,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 0,
+    "kind": "cylinder",
+    "n_pinch": 0,
+    "why": "cylinder: 3 x 2 cm, top -0.072; shape not fitted; 9 pinchable of 200 tried (+13 if neighbours give 3 cm), 0 kept; no pinchable width"
+   },
+   "n_raw": 0,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.3,
+    -0.03,
+    -0.082
+   ],
+   "graspgenx_s": 0.19,
+   "n_grasps": 0
+  },
+  {
+   "target": 1,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 7,
+    "kind": "cylinder",
+    "n_pinch": 7,
+    "why": "cylinder: 9 x 5 cm, top -0.041; fitted (96 % of the points on it, 1.2 mm off), 7 grips on the fitted shape; 14 pinchable of 400 tried (+14 if neighbours give 3 cm), 7 kept"
+   },
+   "n_raw": 7,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.452,
+    -0.179,
+    -0.047
+   ],
+   "graspgenx_s": 0.85,
+   "n_grasps": 7,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 3.64,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 3.64
+  },
+  {
+   "target": 2,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 63,
+    "kind": "cylinder",
+    "n_pinch": 63,
+    "why": "cylinder: 10 x 5 cm, top +0.006; fitted (97 % of the points on it, 1.0 mm off), 63 grips on the fitted shape; 94 pinchable of 600 tried, 63 kept"
+   },
+   "n_raw": 63,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.354,
+    -0.08,
+    -0.014
+   ],
+   "graspgenx_s": 0.66,
+   "n_grasps": 63,
+   "ik_pre": 1,
+   "ik_grasp": 8,
+   "ik_both": 0,
+   "ik_s": 7.66,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 7.66
+  },
+  {
+   "target": 0,
+   "yaw": 0.0,
+   "gen": {
+    "shape": 0,
+    "kind": "cylinder",
+    "n_pinch": 0,
+    "why": "cylinder: 3 x 2 cm, top -0.072; shape not fitted; 11 pinchable of 200 tried (+17 if neighbours give 3 cm), 0 kept; no pinchable width"
+   },
+   "n_raw": 0,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.3,
+    -0.03,
+    -0.082
+   ],
+   "graspgenx_s": 0.21,
+   "n_grasps": 0
+  },
+  {
+   "target": 1,
+   "yaw": -30.0,
+   "gen": {
+    "shape": 5,
+    "kind": "cylinder",
+    "n_pinch": 5,
+    "why": "cylinder: 9 x 5 cm, top -0.041; fitted (96 % of the points on it, 1.2 mm off), 5 grips on the fitted shape; 7 pinchable of 400 tried (+7 if neighbours give 3 cm), 5 kept"
+   },
+   "n_raw": 5,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.452,
+    -0.179,
+    -0.047
+   ],
+   "graspgenx_s": 0.81,
+   "n_grasps": 5,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 3.6,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 3.6
+  },
+  {
+   "target": 2,
+   "yaw": 0.0,
+   "gen": {
+    "shape": 62,
+    "kind": "cylinder",
+    "n_pinch": 62,
+    "why": "cylinder: 10 x 5 cm, top +0.006; fitted (97 % of the points on it, 1.0 mm off), 62 grips on the fitted shape; 61 pinchable of 400 tried, 62 kept"
+   },
+   "n_raw": 62,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.354,
+    -0.08,
+    -0.014
+   ],
+   "graspgenx_s": 0.48,
+   "n_grasps": 62,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 3.72,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 3.72
+  },
+  {
+   "target": 0,
+   "yaw": -30.0,
+   "gen": {
+    "shape": 0,
+    "kind": "cylinder",
+    "n_pinch": 0,
+    "why": "cylinder: 3 x 2 cm, top -0.072; shape not fitted; 4 pinchable of 200 tried (+10 if neighbours give 3 cm), 0 kept; no pinchable width"
+   },
+   "n_raw": 0,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.3,
+    -0.03,
+    -0.082
+   ],
+   "graspgenx_s": 0.22,
+   "n_grasps": 0
+  },
+  {
+   "target": 1,
+   "yaw": -45.0,
+   "gen": {
+    "shape": 3,
+    "kind": "cylinder",
+    "n_pinch": 3,
+    "why": "cylinder: 9 x 5 cm, top -0.041; fitted (96 % of the points on it, 1.2 mm off), 3 grips on the fitted shape; 1 pinchable of 400 tried (+1 if neighbours give 3 cm), 3 kept"
+   },
+   "n_raw": 3,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.452,
+    -0.179,
+    -0.047
+   ],
+   "graspgenx_s": 0.82,
+   "n_grasps": 3,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 3.67,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 3.67
+  },
+  {
+   "target": 2,
+   "yaw": -30.0,
+   "gen": {
+    "shape": 44,
+    "kind": "cylinder",
+    "n_pinch": 44,
+    "why": "cylinder: 10 x 5 cm, top +0.006; fitted (97 % of the points on it, 1.0 mm off), 44 grips on the fitted shape; 75 pinchable of 400 tried, 44 kept"
+   },
+   "n_raw": 44,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.354,
+    -0.08,
+    -0.014
+   ],
+   "graspgenx_s": 0.47,
+   "n_grasps": 44,
+   "ik_pre": 0,
+   "ik_grasp": 16,
+   "ik_both": 0,
+   "ik_s": 6.72,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 6.72
+  },
+  {
+   "target": 0,
+   "yaw": -45.0,
+   "gen": {
+    "shape": 0,
+    "kind": "cylinder",
+    "n_pinch": 0,
+    "why": "cylinder: 3 x 2 cm, top -0.072; shape not fitted; 3 pinchable of 200 tried (+8 if neighbours give 3 cm), 0 kept; no pinchable width"
+   },
+   "n_raw": 0,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.3,
+    -0.03,
+    -0.082
+   ],
+   "graspgenx_s": 0.25,
+   "n_grasps": 0
+  },
+  {
+   "target": 1,
+   "yaw": 0.0,
+   "gen": {
+    "shape": 5,
+    "kind": "cylinder",
+    "n_pinch": 5,
+    "why": "cylinder: 9 x 5 cm, top -0.041; fitted (96 % of the points on it, 1.2 mm off), 5 grips on the fitted shape; 20 pinchable of 400 tried (+20 if neighbours give 3 cm), 5 kept"
+   },
+   "n_raw": 5,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.452,
+    -0.179,
+    -0.047
+   ],
+   "graspgenx_s": 0.87,
+   "n_grasps": 5,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 3.24,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 3.24
+  },
+  {
+   "target": 2,
+   "yaw": -45.0,
+   "gen": {
+    "shape": 48,
+    "kind": "cylinder",
+    "n_pinch": 48,
+    "why": "cylinder: 10 x 5 cm, top +0.006; fitted (97 % of the points on it, 1.0 mm off), 48 grips on the fitted shape; 75 pinchable of 400 tried, 48 kept"
+   },
+   "n_raw": 48,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.354,
+    -0.08,
+    -0.014
+   ],
+   "graspgenx_s": 0.47,
+   "n_grasps": 48,
+   "ik_pre": 1,
+   "ik_grasp": 22,
+   "ik_both": 1,
+   "ik_s": 6.64,
+   "why": [
+    {
+     "grasp": 32,
+     "lift": "only 0.32 m (joint jump (pulled in)); looking for a higher one"
+    }
+   ],
+   "check_ok": true,
+   "mode": "ik",
+   "tried": 1,
+   "lift_m": 0.32,
+   "lift_stop": "joint jump (pulled in)",
+   "plan_s": 10.01,
+   "retreat": "over",
+   "n_planned": 1,
+   "hang": {
+    "m": 0.08,
+    "carry_clear": 0.16,
+    "place_clear": 0.13
+   },
+   "carry": {
+    "tcp_z": 0.30835533142089844,
+    "added": 0.0,
+    "ok": true,
+    "above_rim": 0.211
+   }
+  }
+ ],
+ "plan": {
+  "mode": "ik",
+  "reach_yaw_deg": -45.0,
+  "target": 2,
+  "grasp_xyz": [
+   0.345,
+   -0.06,
+   0.086
+  ],
+  "approach_down": 0.88,
+  "closing_vertical": 0.21,
+  "gap_m": 0.095,
+  "approach": {
+   "steps": 135,
+   "sec": 3.38
+  },
+  "reach": {
+   "steps": 44,
+   "sec": 1.1
+  },
+  "lift": {
+   "steps": 129,
+   "sec": 3.23
+  },
+  "tcp_xyz": [
+   0.367,
+   -0.108,
+   -0.012
+  ],
+  "lift_m": 0.32,
+  "turn": null,
+  "turn_init": {
+   "deg": -45.0,
+   "arm_ok": true,
+   "arm_stop_deg": null,
+   "item_ok": true,
+   "item_stop_deg": null
+  },
+  "check_view": null,
+  "check_shift_m": 0.0,
+  "check_ok": true,
+  "place": null,
+  "carry": {
+   "tcp_z": 0.30835533142089844,
+   "added": 0.0,
+   "ok": true,
+   "above_rim": 0.211
+  }
+ },
+ "result": "planned",
+ "shown_target": 2,
+ "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-125957-ik-pringles"
+}

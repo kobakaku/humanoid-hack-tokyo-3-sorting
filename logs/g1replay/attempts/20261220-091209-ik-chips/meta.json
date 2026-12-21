@@ -1,0 +1,85 @@
+{
+ "name": "20261220-091209-ik-chips",
+ "started": "2026-12-20 09:12:09",
+ "time_s": {},
+ "counts": {
+  "masks": 19
+ },
+ "status": "running",
+ "fail_stage": null,
+ "reason": null,
+ "stage": "graspgenx",
+ "events": [
+  {
+   "t": 1797725529.87,
+   "stage": "camera"
+  },
+  {
+   "t": 1797725529.93,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797725531.86,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797725532.62,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 96,
+   "yaw": -15.0
+  },
+  {
+   "t": 1797725532.67,
+   "stage": "plan",
+   "ik_ok": 33
+  },
+  {
+   "t": 1797725543.54,
+   "stage": "graspgenx",
+   "target": 1,
+   "mode": "shape"
+  },
+  {
+   "t": 1797725543.95,
+   "stage": "ik",
+   "target": 1,
+   "grasps": 49,
+   "yaw": -15.0
+  },
+  {
+   "t": 1797725546.36,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797725546.42,
+   "stage": "graspgenx",
+   "target": 2,
+   "mode": "shape"
+  }
+ ],
+ "q_waist": [
+  -0.003,
+  -0.002,
+  0.002
+ ],
+ "q_left_arm": [
+  -1.768,
+  0.541,
+  -0.561,
+  1.435,
+  0.642,
+  0.074,
+  -1.156
+ ],
+ "T_base_cam_xyz": [
+  0.055,
+  0.018,
+  0.474
+ ],
+ "target": 9,
+ "target_name": "chips"
+}

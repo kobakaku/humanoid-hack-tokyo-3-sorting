@@ -1,0 +1,139 @@
+{
+ "name": "20261219-214911-ik-chips",
+ "started": "2026-12-19 21:49:11",
+ "time_s": {},
+ "counts": {
+  "masks": 15,
+  "grasps_raw": 96,
+  "ik_ok": 50,
+  "chosen": 7
+ },
+ "status": "ok",
+ "fail_stage": null,
+ "reason": "ik plan, grasp #7",
+ "stage": "cycle done",
+ "events": [
+  {
+   "t": 1797684551.52,
+   "stage": "camera"
+  },
+  {
+   "t": 1797684551.58,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797684553.41,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797684554.11,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 96,
+   "yaw": -30.0
+  },
+  {
+   "t": 1797684554.15,
+   "stage": "plan",
+   "ik_ok": 50
+  },
+  {
+   "t": 1797684559.2,
+   "stage": "plan start"
+  },
+  {
+   "t": 1797684559.72,
+   "stage": "turning waist",
+   "deg": -30.0
+  },
+  {
+   "t": 1797684561.87,
+   "stage": "open"
+  },
+  {
+   "t": 1797684562.89,
+   "stage": "approach"
+  },
+  {
+   "t": 1797684567.74,
+   "stage": "reach"
+  },
+  {
+   "t": 1797684570.93,
+   "stage": "close"
+  },
+  {
+   "t": 1797684572.44,
+   "stage": "lift"
+  },
+  {
+   "t": 1797684576.74,
+   "stage": "checking grasp"
+  },
+  {
+   "t": 1797684578.68,
+   "stage": "grasp check",
+   "held": true,
+   "info": "n 6112, thr 120, visible True"
+  },
+  {
+   "t": 1797684578.68,
+   "stage": "lift"
+  },
+  {
+   "t": 1797684588.3,
+   "stage": "turning waist",
+   "deg": -45.0
+  },
+  {
+   "t": 1797684589.6,
+   "stage": "opening"
+  },
+  {
+   "t": 1797684591.12,
+   "stage": "turning back"
+  },
+  {
+   "t": 1797684592.41,
+   "stage": "returning to init"
+  },
+  {
+   "t": 1797684607.0,
+   "stage": "turning back"
+  },
+  {
+   "t": 1797684609.17,
+   "stage": "cycle done",
+   "result": "held",
+   "placed": 6,
+   "empty": 1
+  }
+ ],
+ "q_waist": [
+  0.02,
+  0.008,
+  0.01
+ ],
+ "q_left_arm": [
+  -1.237,
+  0.539,
+  -0.563,
+  1.024,
+  0.562,
+  0.19,
+  -1.514
+ ],
+ "T_base_cam_xyz": [
+  0.058,
+  0.015,
+  0.473
+ ],
+ "target": 8,
+ "target_name": "chips",
+ "table_z": -0.1587046338965529,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 6.0
+}

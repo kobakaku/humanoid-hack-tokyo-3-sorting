@@ -1,0 +1,145 @@
+{
+ "name": "20261219-203201-ik-chips",
+ "started": "2026-12-19 20:32:01",
+ "time_s": {},
+ "counts": {
+  "masks": 19,
+  "grasps_raw": 80,
+  "ik_ok": 5,
+  "chosen": 60
+ },
+ "status": "ok",
+ "fail_stage": null,
+ "reason": "ik plan, grasp #60",
+ "stage": "released",
+ "events": [
+  {
+   "t": 1797679921.56,
+   "stage": "camera"
+  },
+  {
+   "t": 1797679921.62,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797679923.62,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "direct"
+  },
+  {
+   "t": 1797679923.62,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 80
+  },
+  {
+   "t": 1797679926.1,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797679926.15,
+   "stage": "graspgenx",
+   "target": 1,
+   "mode": "direct"
+  },
+  {
+   "t": 1797679926.16,
+   "stage": "ik",
+   "target": 1,
+   "grasps": 80
+  },
+  {
+   "t": 1797679928.64,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797679928.69,
+   "stage": "graspgenx",
+   "target": 2,
+   "mode": "direct"
+  },
+  {
+   "t": 1797679928.7,
+   "stage": "ik",
+   "target": 2,
+   "grasps": 80
+  },
+  {
+   "t": 1797679931.2,
+   "stage": "plan",
+   "ik_ok": 5
+  },
+  {
+   "t": 1797679940.82,
+   "stage": "init path"
+  },
+  {
+   "t": 1797679953.53,
+   "stage": "plan start"
+  },
+  {
+   "t": 1797679954.04,
+   "stage": "open"
+  },
+  {
+   "t": 1797679955.05,
+   "stage": "approach"
+  },
+  {
+   "t": 1797679959.11,
+   "stage": "reach"
+  },
+  {
+   "t": 1797679963.21,
+   "stage": "close"
+  },
+  {
+   "t": 1797679964.73,
+   "stage": "lift"
+  },
+  {
+   "t": 1797679966.84,
+   "stage": "holding"
+  },
+  {
+   "t": 1797680066.91,
+   "stage": "returning to init"
+  },
+  {
+   "t": 1797680073.01,
+   "stage": "returning the same way"
+  },
+  {
+   "t": 1797680088.24,
+   "stage": "released"
+  }
+ ],
+ "q_waist": [
+  -0.002,
+  0.001,
+  -0.03
+ ],
+ "q_left_arm": [
+  0.224,
+  0.226,
+  -0.032,
+  1.183,
+  0.009,
+  0.013,
+  0.046
+ ],
+ "T_base_cam_xyz": [
+  0.041,
+  0.017,
+  0.475
+ ],
+ "target": 9,
+ "target_name": "chips",
+ "table_z": -0.17632070358689825,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 9.7
+}

@@ -1,0 +1,70 @@
+{
+ "3": {
+  "xyz": [
+   -3.1619,
+   0.9024,
+   0.204
+  ],
+  "t": 1797726030.197809,
+  "source": "s1_read_number + walk + walk + walk + walk + walk + walk + w",
+  "given": {
+   "frame": "pelvis",
+   "xyz": [
+    0.481,
+    -0.011,
+    0.204
+   ]
+  }
+ },
+ "5": {
+  "xyz": [
+   -3.6711,
+   0.6947,
+   0.05
+  ],
+  "t": 1797691123.384166,
+  "source": "eval + walk + walk + walk + walk + walk + walk + walk + walk",
+  "given": {
+   "frame": "pelvis",
+   "xyz": [
+    0.15,
+    -0.45,
+    0.05
+   ]
+  }
+ },
+ "2": {
+  "xyz": [
+   -3.0758,
+   1.0488,
+   0.204
+  ],
+  "t": 1797726030.197771,
+  "source": "s1_read_number + walk + walk + walk + walk + walk + walk + w",
+  "given": {
+   "frame": "pelvis",
+   "xyz": [
+    0.48,
+    0.159,
+    0.204
+   ]
+  }
+ },
+ "4": {
+  "xyz": [
+   -3.2249,
+   0.7478,
+   0.204
+  ],
+  "t": 1797726030.1978338,
+  "source": "s1_read_number + walk + walk + walk + walk + walk + walk + w",
+  "given": {
+   "frame": "pelvis",
+   "xyz": [
+    0.506,
+    -0.176,
+    0.204
+   ]
+  }
+ }
+}

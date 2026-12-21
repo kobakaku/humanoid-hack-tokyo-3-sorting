@@ -1,0 +1,4 @@
+{"start_q": [-1.353, 0.573, -0.547, 1.005, 0.566, 0.19, -1.513], "start_tcp": [0.41499999165534973, 0.1850000023841858, 0.1809999942779541], "start_hits_basket": 0}
+{"attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-005005-ik-caramel"}
+{"item": "caramel", "waist": [0.02, 0.008, 0.01], "basket": {"center": [0.48336857557296753, -0.023533940315246582], "size": [0.4083920121192932, 0.5079220533370972], "deg": 0.5015199780464172, "rim": 0.09430031328926979, "floor": -0.1586996867107302}, "n_targets": 0, "tries": [], "result": "item not seen", "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-005005-ik-caramel"}
+{"plan_server": {"exit": 0, "s": 2.41}}

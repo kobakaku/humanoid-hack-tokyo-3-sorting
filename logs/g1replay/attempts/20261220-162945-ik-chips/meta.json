@@ -1,0 +1,154 @@
+{
+ "name": "20261220-162945-ik-chips",
+ "started": "2026-12-20 16:29:45",
+ "time_s": {},
+ "counts": {
+  "masks": 19,
+  "grasps_raw": 96,
+  "ik_ok": 30,
+  "chosen": 63
+ },
+ "status": "ok",
+ "fail_stage": null,
+ "reason": "ik plan, grasp #63",
+ "stage": "cycle done",
+ "events": [
+  {
+   "t": 1797751785.11,
+   "stage": "camera"
+  },
+  {
+   "t": 1797751785.17,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797751787.67,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797751788.4,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 96,
+   "yaw": -15.0
+  },
+  {
+   "t": 1797751788.52,
+   "stage": "plan",
+   "ik_ok": 30
+  },
+  {
+   "t": 1797751792.38,
+   "stage": "stage",
+   "phase": "pick"
+  },
+  {
+   "t": 1797751792.38,
+   "stage": "plan start"
+  },
+  {
+   "t": 1797751792.9,
+   "stage": "turning waist",
+   "deg": -15.0
+  },
+  {
+   "t": 1797751794.07,
+   "stage": "open"
+  },
+  {
+   "t": 1797751795.08,
+   "stage": "approach"
+  },
+  {
+   "t": 1797751797.51,
+   "stage": "reach"
+  },
+  {
+   "t": 1797751799.61,
+   "stage": "close"
+  },
+  {
+   "t": 1797751801.13,
+   "stage": "lift"
+  },
+  {
+   "t": 1797751804.3,
+   "stage": "stage",
+   "phase": "check"
+  },
+  {
+   "t": 1797751804.3,
+   "stage": "checking grasp lift"
+  },
+  {
+   "t": 1797751805.99,
+   "stage": "grasp check",
+   "where": "lift",
+   "held": false,
+   "verdict": "unknown",
+   "info": "n=0, thr=1000, visible=False"
+  },
+  {
+   "t": 1797751805.99,
+   "stage": "stage",
+   "phase": "return"
+  },
+  {
+   "t": 1797751805.99,
+   "stage": "opening"
+  },
+  {
+   "t": 1797751807.0,
+   "stage": "returning to init"
+  },
+  {
+   "t": 1797751811.28,
+   "stage": "turning back"
+  },
+  {
+   "t": 1797751812.45,
+   "stage": "task",
+   "result": "retry",
+   "item": "chips"
+  },
+  {
+   "t": 1797751812.45,
+   "stage": "stage",
+   "phase": "init"
+  },
+  {
+   "t": 1797751812.46,
+   "stage": "cycle done",
+   "result": "empty",
+   "placed": 0,
+   "empty": 2
+  }
+ ],
+ "q_waist": [
+  -0.004,
+  -0.054,
+  -0.007
+ ],
+ "q_left_arm": [
+  -1.756,
+  0.542,
+  -0.557,
+  1.429,
+  0.647,
+  0.069,
+  -1.156
+ ],
+ "T_base_cam_xyz": [
+  0.051,
+  0.041,
+  0.473
+ ],
+ "target": 7,
+ "target_name": "chips",
+ "table_z": -0.15053724166460936,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 7.2
+}

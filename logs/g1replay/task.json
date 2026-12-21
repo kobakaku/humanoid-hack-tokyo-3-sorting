@@ -1,0 +1,33 @@
+{
+ "id": 85,
+ "item": "ポテトチップス",
+ "item_en": "Potato chips",
+ "box": 1,
+ "box_xyz": null,
+ "state": "failed",
+ "stage": "plan",
+ "error": "stopped: Release pressed",
+ "source": "page",
+ "note": "",
+ "age": 129.7,
+ "elapsed": 129.6,
+ "empties": 2,
+ "plan_fails": 0,
+ "max_empty": 3,
+ "check": {
+  "where": "lift",
+  "verdict": "unknown",
+  "line": "grasp check lift: unknown (still 0.5 s, camera=unknown, n=0, thr=1000, visible=False)",
+  "t": 1797751806.0024703
+ },
+ "retrying": false,
+ "side_step": null,
+ "approach": [
+  "walking service answers (fsm id 501)",
+  "marker at x 0.604, y +0.051, z +0.053 m (median of 2/3, from id1); error +0.054, +0.051 m; out of reach",
+  "basket direction +1.9 deg (spread 0.1 deg, face ID 1); align: would within 5 deg: no turn; IMU yaw -47.9 deg",
+  "close enough (error under 0.08 m, or x <= 0.62 and |y| <= 0.15 m): would not walk",
+  "nothing sent (add --go to walk)"
+ ],
+ "approach_warn": null
+}

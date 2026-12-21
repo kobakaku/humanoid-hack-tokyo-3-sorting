@@ -1,0 +1,68 @@
+{
+ "name": "20261220-145151-ik-chips",
+ "started": "2026-12-20 14:51:51",
+ "time_s": {},
+ "counts": {
+  "masks": 18,
+  "grasps_raw": 96,
+  "ik_ok": 54,
+  "chosen": 6
+ },
+ "status": "ok",
+ "fail_stage": null,
+ "reason": "ik plan, grasp #6",
+ "stage": "plan",
+ "events": [
+  {
+   "t": 1797745911.91,
+   "stage": "camera"
+  },
+  {
+   "t": 1797745911.97,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797745914.09,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797745914.97,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 96,
+   "yaw": -30.0
+  },
+  {
+   "t": 1797745915.02,
+   "stage": "plan",
+   "ik_ok": 54
+  }
+ ],
+ "q_waist": [
+  -0.004,
+  -0.021,
+  -0.014
+ ],
+ "q_left_arm": [
+  -1.769,
+  0.542,
+  -0.565,
+  1.429,
+  0.639,
+  0.069,
+  -1.149
+ ],
+ "T_base_cam_xyz": [
+  0.048,
+  0.026,
+  0.474
+ ],
+ "target": 14,
+ "target_name": "chips",
+ "table_z": -0.14744582375879212,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 10.9
+}

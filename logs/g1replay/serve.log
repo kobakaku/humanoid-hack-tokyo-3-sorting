@@ -1,0 +1,1125 @@
+lowstate subscriber on enP2p1s0
+╭────── viser (listening *:8071) ───────╮
+│             ╷                         │
+│   HTTP      │ http://localhost:8071   │
+│   Websocket │ ws://localhost:8071     │
+│             ╵                         │
+╰───────────────────────────────────────╯
+g1replay viewer on :8070 (3D on :8071), watching /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts
+(viser) Connection opened (0, 1 total), 175 persistent messages
+/home/user/humanoid-hack-tokyo-3-sorting/code/real/s2b_find_boxes/marker_pose.py:124: UserWarning: marker 17 (DICT_4X4_50) is not in the config; ignored
+  warnings.warn(f"marker {mid} ({self.family}) is not in the config; ignored")
+16:10:02 /api/mode {'sim': '0'} -> Mode: Real (every task that arrives moves the G1) from 192.168.35.27
+16:10:37 task 77 ポテトチップス -> box 3 from page (Real)
+16:10:37 16:10:37approach:  start -> Task started: approach the basket, then plan (the arm stays down), then init/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0a_connect/approach_basket.py
+16:10:37 /api/conduct {'send': '1', 'item': 'ポテトチップス', 'box': '3'} -> Task #77: running
+ from 192.168.35.27
+approach: walking service answers (fsm id 802)
+approach: the walking service is in FSM 802, which takes velocity commands without walking: switch it with python code/real/s0a_connect/set_fsm.py --go --fsm 501 (gantry, a person at the emergency stop)
+approach: marker at x 0.819, y +0.053, z +0.014 m (median of 3/3, from id1); error +0.269, +0.053 m; out of reach
+approach: basket direction -2.6 deg (spread 0.0 deg, line); align: would within 5 deg: no turn; IMU yaw -35.8 deg
+approach: first step would be: +0.189 m forward, +0.037 m left at 0.2 m/s (0.9 s)
+approach: nothing sent (add --go to walk)
+16:10:41 approach: /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0a_connect/approach_basket.py --go --page-task 77
+approach: other senders are running on rt/arm_sdk; stop them first:
+approach:   19470 /home/user/humanoid-hack-tokyo-3-sorting/.venv/bin/python -u exec_pick.py --sim --pre-path /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/sim_path_init.json --hold-pose /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json --wait-plan --cycle --sim-state /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/sim_state.json --carry-walk 0.1,-90 --walk-speed 0.2 --turn-speed 0.4
+16:10:41 approach failed, continuing to plan: other senders are running on rt/arm_sdk; stop them first: / 19470 /home/user/humanoid-hack-tokyo-3-sorting/.venv/bin/python -u exec_pick.py --sim --pre-path /home/user/humanoid-hack-tokyo-3-sorting/lo
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 70 is out of bounds for axis 0 with size 70
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 70 is out of bounds for axis 0 with size 70
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 70 is out of bounds for axis 0 with size 70
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 70 is out of bounds for axis 0 with size 70
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 9 is out of bounds for axis 0 with size 9
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 9 is out of bounds for axis 0 with size 9
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 9 is out of bounds for axis 0 with size 9
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 77 is out of bounds for axis 0 with size 77
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 77 is out of bounds for axis 0 with size 77
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 77 is out of bounds for axis 0 with size 77
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 77 is out of bounds for axis 0 with size 77
+(viser) Connection opened (1, 2 total), 281 persistent messages
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 3 is out of bounds for axis 0 with size 3
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 3 is out of bounds for axis 0 with size 3
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 3 is out of bounds for axis 0 with size 3
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 3 is out of bounds for axis 0 with size 3
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 3 is out of bounds for axis 0 with size 3
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 70 is out of bounds for axis 0 with size 70
+16:11:26 task 77 failed stopped: Stop pressed
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 70 is out of bounds for axis 0 with size 70
+16:11:26 POST /api/stop 200 {"result": "Task #77 stopped while planning (the arm did not move)", "task": {"id": 77, "item": "ポテトチップス", "item_en": "Potato chips", "box": 3, "box_xyz": [-2.2661, 0.2682, 0.204], "state": "failed",  from 192.168.35.27
+16:11:27 POST /api/stop 200 {"result": "No task running: nothing to stop", "task": {"id": 77, "item": "ポテトチップス", "item_en": "Potato chips", "box": 3, "box_xyz": [-2.2661, 0.2682, 0.204], "state": "failed", "stage": "plan", "erro from 192.168.35.27
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 70 is out of bounds for axis 0 with size 70
+16:11:27 POST /api/stop 200 {"result": "No task running: nothing to stop", "task": {"id": 77, "item": "ポテトチップス", "item_en": "Potato chips", "box": 3, "box_xyz": [-2.2661, 0.2682, 0.204], "state": "failed", "stage": "plan", "erro from 192.168.35.27
+16:11:28 POST /api/stop 200 {"result": "No task running: nothing to stop", "task": {"id": 77, "item": "ポテトチップス", "item_en": "Potato chips", "box": 3, "box_xyz": [-2.2661, 0.2682, 0.204], "state": "failed", "stage": "plan", "erro from 192.168.35.27
+16:11:28 POST /api/stop 200 {"result": "No task running: nothing to stop", "task": {"id": 77, "item": "ポテトチップス", "item_en": "Potato chips", "box": 3, "box_xyz": [-2.2661, 0.2682, 0.204], "state": "failed", "stage": "plan", "erro from 192.168.35.27
+16:11:29 task video: rendering 0077_20261220-161037 -> /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-161054-ik-chips
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 2 is out of bounds for axis 0 with size 2
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 2 is out of bounds for axis 0 with size 2
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 2 is out of bounds for axis 0 with size 2
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 2 is out of bounds for axis 0 with size 2
+(viser) Connection closed (1, 1 total)
+(viser) Connection opened (2, 2 total), 275 persistent messages
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 80 is out of bounds for axis 0 with size 80
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 80 is out of bounds for axis 0 with size 80
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 80 is out of bounds for axis 0 with size 80
+(viser) Connection closed (2, 1 total)
+(viser) Connection opened (3, 2 total), 281 persistent messages
+(viser) Connection closed (3, 1 total)
+(viser) Connection opened (4, 2 total), 281 persistent messages
+16:13:07 task 78 ポテトチップス -> box 3 from page (Real)
+16:13:07 approach: 16:13:07 start -> Task started: approach the basket, then plan (the arm stays down), then init/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0a_connect/approach_basket.py
+
+16:13:07 /api/conduct {'send': '1', 'item': 'ポテトチップス', 'box': '3'} -> Task #78: running from 192.168.35.27
+approach: walking service answers (fsm id 802)
+approach: the walking service is in FSM 802, which takes velocity commands without walking: switch it with python code/real/s0a_connect/set_fsm.py --go --fsm 501 (gantry, a person at the emergency stop)
+approach: marker at x 0.821, y +0.053, z +0.014 m (median of 3/3, from id1); error +0.271, +0.053 m; out of reach
+approach: basket direction -2.6 deg (spread 0.0 deg, line); align: would within 5 deg: no turn; IMU yaw -35.9 deg
+approach: first step would be: +0.190 m forward, +0.037 m left at 0.2 m/s (0.9 s)
+approach: nothing sent (add --go to walk)
+16:13:11 approach: /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0a_connect/approach_basket.py --go --page-task 78
+approach: other senders are running on rt/arm_sdk; stop them first:
+approach:   19470 /home/user/humanoid-hack-tokyo-3-sorting/.venv/bin/python -u exec_pick.py --sim --pre-path /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/sim_path_init.json --hold-pose /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json --wait-plan --cycle --sim-state /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/sim_state.json --carry-walk 0.1,-90 --walk-speed 0.2 --turn-speed 0.4
+16:13:11 approach failed, continuing to plan: other senders are running on rt/arm_sdk; stop them first: / 19470 /home/user/humanoid-hack-tokyo-3-sorting/.venv/bin/python -u exec_pick.py --sim --pre-path /home/user/humanoid-hack-tokyo-3-sorting/lo
+16:13:15 task 78 failed stopped: Stop pressed
+16:13:15 POST /api/stop 200 {"result": "Task #78 stopped while planning (the arm did not move)", "task": {"id": 78, "item": "ポテトチップス", "item_en": "Potato chips", "box": 3, "box_xyz": [-2.2661, 0.2682, 0.204], "state": "failed",  from 192.168.35.27
+16:13:18 task video: rendering 0078_20261220-161307 -> /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-161313-ik-chips
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 74 is out of bounds for axis 0 with size 74
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 74 is out of bounds for axis 0 with size 74
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 21 is out of bounds for axis 0 with size 21
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 21 is out of bounds for axis 0 with size 21
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 21 is out of bounds for axis 0 with size 21
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 21 is out of bounds for axis 0 with size 21
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 21 is out of bounds for axis 0 with size 21
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 76 is out of bounds for axis 0 with size 76
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 76 is out of bounds for axis 0 with size 76
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 76 is out of bounds for axis 0 with size 76
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 76 is out of bounds for axis 0 with size 76
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 5 is out of bounds for axis 0 with size 5
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 5 is out of bounds for axis 0 with size 5
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 5 is out of bounds for axis 0 with size 5
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 5 is out of bounds for axis 0 with size 5
+16:13:42 task 79 ポテトチップス -> box 3 from page (Real)
+16:13:42 start -> Refused: a plan or an approach is running
+16:13:42 task 79 failed Refused: a plan or an approach is running
+16:13:42 /api/conduct {'send': '1', 'item': 'ポテトチップス', 'box': '3'} -> Task #79: failed (Refused: a plan or an approach is running) from 192.168.35.27
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 73 is out of bounds for axis 0 with size 73
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 73 is out of bounds for axis 0 with size 73
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 73 is out of bounds for axis 0 with size 73
+(viser) Connection closed (4, 1 total)
+(viser) Connection opened (5, 2 total), 281 persistent messages
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 12 is out of bounds for axis 0 with size 12
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 12 is out of bounds for axis 0 with size 12
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 12 is out of bounds for axis 0 with size 12
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 12 is out of bounds for axis 0 with size 12
+(viser) Connection closed (5, 1 total)
+(viser) Connection opened (6, 2 total), 281 persistent messages
+16:14:44 task 80 ポテトチップス -> box 3 from page (Real)
+16:14:44 approach:16:14:44  /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0a_connect/approach_basket.py
+start -> Task started: approach the basket, then plan (the arm stays down), then init
+16:14:44 /api/conduct {'send': '1', 'item': 'ポテトチップス', 'box': '3'} -> Task #80: running from 192.168.35.27
+approach: walking service answers (fsm id 501)
+approach: marker at x 0.771, y +0.201, z +0.073 m (median of 3/3, from id1); error +0.221, +0.201 m; out of reach
+approach: basket direction +8.8 deg (spread 0.0 deg, line); align: would turn +8.8 deg; IMU yaw -47.0 deg
+approach: first step would be: +0.155 m forward, +0.141 m left at 0.2 m/s (0.8 s)
+approach: nothing sent (add --go to walk)
+16:14:49 approach: /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0a_connect/approach_basket.py --go --page-task 80
+approach: walking service answers (fsm id 501)
+approach: arms and waist held
+approach: align start: basket direction +8.8 deg (spread 0.0 deg, line): turn +8.8 deg
+approach: turn: ended after 0.7 s, IMU yaw +6.2 deg
+approach: align start: basket direction +2.0 deg (spread 2.0 deg, line): within 5 deg: no turn
+approach: align start: turned +6.2 deg in all
+approach: round 1: IMU yaw +0.0 deg from the start; basket direction +3.2 deg (spread 0.7 deg, line)
+approach: round 1: marker x 0.821, y +0.149 m (3/3, id1); error +0.271, +0.149
+approach:   walk +0.190 m forward, +0.105 m left
+approach: round 2: IMU yaw +0.0 deg from the start; basket direction +3.6 deg (spread 1.9 deg, face ID 1+face ID 2+line)
+approach: round 2: marker x 0.689, y +0.005 m (3/3, id1+id2+0.30); error +0.139, +0.005
+approach:   walk +0.100 m forward, +0.003 m left  (raised to 0.10 m)
+approach: round 3: IMU yaw -0.6 deg from the start; basket direction +5.7 deg (spread 0.3 deg, line)
+approach: round 3: marker x 0.752, y +0.060 m (3/3, id1); error +0.202, +0.060
+approach:   walk +0.142 m forward, +0.042 m left
+approach:   IMU yaw -2.3 deg off the start: turning back
+approach: turn: ended after 0.2 s, IMU yaw -2.0 deg
+/home/user/humanoid-hack-tokyo-3-sorting/code/real/s2b_find_boxes/marker_pose.py:124: UserWarning: marker 45 (DICT_4X4_50) is not in the config; ignored
+  warnings.warn(f"marker {mid} ({self.family}) is not in the config; ignored")
+approach: round 4: IMU yaw -3.3 deg from the start; basket direction +7.3 deg (spread 0.3 deg, line)
+approach: round 4: marker x 0.642, y +0.141 m (2/3, id1); error +0.092, +0.141
+approach:   walk +0.064 m forward, +0.099 m left
+approach:   IMU yaw -2.4 deg off the start: turning back
+approach: turn: ended after 0.2 s, IMU yaw +1.0 deg
+approach: round 5: IMU yaw -2.4 deg from the start; basket direction +2.2 deg (spread 0.9 deg, face ID 1)
+approach: round 5: marker x 0.572, y +0.062 m (3/3, id1); error +0.021, +0.062
+approach:   close enough (error under 0.08 m, or x <= 0.62 and |y| <= 0.15 m): done
+approach: walked in all (commanded): +0.496 m forward, +0.249 m left
+approach: align end: basket direction +2.9 deg (spread 1.1 deg, face ID 1): within 5 deg: no turn
+approach: align end: turned +0.0 deg in all
+approach: arms given back (weight 0)
+16:15:09 boxes moved by the walk (-0.249, -0.087) m, turns +6.2/+0.0 deg: {'3': [-2.4729, 0.4244, 0.204], '5': [-2.9228, 0.1083, 0.05], '2': [-2.4217, 0.5864, 0.204], '4': [-2.4998, 0.2596, 0.204]}
+/home/user/humanoid-hack-tokyo-3-sorting/code/real/s2b_find_boxes/marker_pose.py:124: UserWarning: marker 37 (DICT_4X4_50) is not in the config; ignored
+  warnings.warn(f"marker {mid} ({self.family}) is not in the config; ignored")
+16:15:36 planned first -> init: Moving to init, then planning there
+16:15:42 exec: /home/user/humanoid-hack-tokyo-3-sorting/.venv/bin/python -u exec_pick.py --pre-path /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/path_init_exec.json --hold-pose /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json --wait-plan --cycle --go --carry-walk 0.1,-90 --walk-speed 0.2 --turn-speed 0.4
+exec: speed: 2x (planned paths at dt = plan dt x 2 / 2; waist 20 deg/s)
+exec: carry walk: 0.10 m back at 0.2 m/s, then turn -90 deg at 0.4 rad/s
+exec:   pre-path /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/path_init_exec.json (made 2026-12-20 16:15:42, arms both): 43 points, largest step 0.250 rad, out of limits: False, 4.22 rad long, about 3.9 s at 1.2 rad/s
+exec:   hold-pose /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json: 0.153 rad from the end of --pre-path (tolerance 0.35), out of limits: False
+exec:   gripper on the way to init: -> 4.60 rad (0 closed, 5.4 open)
+exec: checks: OK
+exec: [Reader] take sample error
+exec: carry walk: walking service answers (fsm id 501)
+exec: stage: init
+exec: init path
+exec: at init; waiting for plan
+16:15:51 exec <- plan /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-161509/ikplan_chips.npz /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-161522-ik-chips
+exec: plan /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-161509/ikplan_chips.npz: start [-1.871, 0.563, -0.556, 1.405, 0.646, 0.071, -1.145], waist [-0.002, -0.013, -0.04]
+exec:   approach  172 steps,  4.30 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False
+exec:   reach      66 steps,  1.65 s, largest step 0.015 rad, max joint speed 0.59 rad/s, out of limits: False
+exec:   lift      120 steps,  3.00 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False
+exec:   carry     102 steps,  2.55 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False (raises the item before the waist turns)
+exec:   retreat   262 steps,  6.55 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False, ends 0.000 rad from the plan start (from the plan)
+exec:   gripper: open 5.0 -> closed 0.0 (planned opening 0.0949 m; the opening is not mapped to rad yet)
+exec:   waist turn -90.0 deg: planned for -45.0 deg, arm clear: True, item clear: True
+exec: plan accepted: /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-161509/ikplan_chips.npz
+exec: stage: pick
+exec: -> plan start
+exec: open
+exec: approach
+exec: reach
+exec: close
+exec: lift
+exec: stage: check
+exec: checking grasp lift
+exec: grasp check lift: held (still 0.5 s, camera=held, n=1655, thr=1000, visible=True)
+exec: stage: carry
+exec: lift (rest)
+exec: carry
+exec: carry: step -0.10 m (0.5 s)
+exec: carry: step: ended after 0.5 s
+exec: carry: turn -90 deg (3.9 s)
+(viser) Connection closed (0, 1 total)
+exec: carry: turn: ended after 5.1 s, IMU yaw -81.3 deg
+exec: carry: done (back 0.10 m, right 90 deg); holding for the place
+exec: task: carried chips
+16:16:15 task 80 done 
+16:16:15 carried: -> drop 3
+exec: holding; Enter (Release) walks back, opens over the basket and goes back to init; drop N walks to box N and drops; Stop walks back and holds at init
+exec: stage: place
+exec: drop: box 3 marker not read (read: []); still holding
+exec: holding; Enter (Release) walks back, opens over the basket and goes back to init; drop N walks to box N and drops; Stop walks back and holds at init
+16:16:17 task video: rendering 0080_20261220-161444 -> /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-161522-ik-chips
+16:16:21 /api/exec {'do': 'release'} -> Returning, then weight -> 0 from 192.168.35.27exec: stage: return
+
+exec: walking back
+exec: back: turn +81 deg (3.5 s)
+exec: back: turn: ended after 4.6 s, IMU yaw +80.7 deg
+exec: back: step +0.10 m (0.5 s)
+exec: back: step: ended after 0.5 s
+exec: back the same way to the basket
+exec: opening
+exec: returning to init
+exec: stage: init
+exec: cycle done: carried (Release: back the same way, then weight 0)
+exec: returning the same way
+exec: released (weight 0)
+/home/user/humanoid-hack-tokyo-3-sorting/code/real/s2b_find_boxes/marker_pose.py:124: UserWarning: marker 9 (DICT_4X4_50) is not in the config; ignored
+  warnings.warn(f"marker {mid} ({self.family}) is not in the config; ignored")
+16:21:26 auto on 
+16:21:26 /api/auto {'on': '1'} -> Auto from 192.168.35.27
+16:21:41 task 81 ポテトチップス -> box 1 from auto (Real)
+16:21:41 approach:16:21:41  /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0a_connect/approach_basket.py
+start -> Task started: approach the basket, then plan (the arm stays down), then init
+16:21:41 auto: display ポテトチップス 1番 -> ('ポテトチップス', 1) sent task #81
+approach: walking service answers (fsm id 501)
+approach: /home/user/humanoid-hack-tokyo-3-sorting/code/real/s2b_find_boxes/marker_pose.py:124: UserWarning: marker 17 (DICT_4X4_50) is not in the config; ignored
+approach:   warnings.warn(f"marker {mid} ({self.family}) is not in the config; ignored")
+approach: marker at x 1.015, y +0.063, z +0.006 m (median of 3/3, from id2+0.30); error +0.465, +0.063 m; out of reach
+approach: basket direction +10.1 deg (spread 0.2 deg, face ID 2); align: would turn +10.1 deg; IMU yaw -50.0 deg
+approach: first step would be: +0.297 m forward, +0.040 m left at 0.2 m/s (1.5 s); capped to 0.3 m
+approach: nothing sent (add --go to walk)
+16:21:45 approach: /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0a_connect/approach_basket.py --go --page-task 81
+approach: walking service answers (fsm id 501)
+approach: arms and waist held
+approach: align start: basket direction +10.2 deg (spread 0.8 deg, face ID 2): turn +10.2 deg
+approach: turn: ended after 0.8 s, IMU yaw +7.8 deg
+approach: align start: basket direction +2.3 deg (spread 0.5 deg, face ID 2): within 5 deg: no turn
+approach: align start: turned +7.8 deg in all
+approach: round 1: IMU yaw -0.1 deg from the start; basket direction +0.6 deg (spread 0.0 deg, face ID 2)
+approach: round 1: marker x 1.064, y -0.062 m (1/3, id2+0.30); error +0.514, -0.062
+approach:   walk +0.298 m forward, -0.036 m left  (capped to 0.3 m)
+approach: round 2: IMU yaw -0.9 deg from the start; basket direction -0.9 deg (spread 0.6 deg, line)
+approach: round 2: marker x 0.842, y -0.051 m (3/3, id1); error +0.292, -0.051
+approach:   walk +0.204 m forward, -0.035 m left
+approach: round 3: IMU yaw -1.5 deg from the start; basket direction -0.4 deg (spread 0.3 deg, line)
+approach: round 3: marker x 0.686, y +0.032 m (3/3, id1); error +0.136, +0.032
+approach:   walk +0.097 m forward, +0.023 m left  (raised to 0.10 m)
+approach: round 4: IMU yaw +0.8 deg from the start; basket direction +0.9 deg (spread 2.9 deg, face ID 1+face ID 2)
+approach: round 4: marker x 0.665, y +0.050 m (2/3, id1+id2+0.30); error +0.115, +0.050
+approach:   walk +0.092 m forward, +0.040 m left  (raised to 0.10 m)
+approach:   IMU yaw -2.6 deg off the start: turning back
+approach: turn: ended after 0.2 s, IMU yaw +0.3 deg
+approach: round 5: IMU yaw -3.4 deg from the start; basket direction +1.4 deg (spread 4.8 deg, face ID 2+line)
+approach: round 5: marker x 0.706, y +0.041 m (3/3, id1+id2+0.30); error +0.156, +0.041
+approach:   walk +0.109 m forward, +0.029 m left
+approach:   IMU yaw -4.3 deg off the start: turning back
+approach: turn: ended after 0.3 s, IMU yaw +1.7 deg
+approach: round 6: IMU yaw -2.1 deg from the start; basket direction -0.4 deg (spread 0.2 deg, line)
+approach: round 6: marker x 0.712, y -0.008 m (3/3, id1); error +0.162, -0.008
+approach:   walk +0.114 m forward, -0.005 m left
+approach:   IMU yaw -2.8 deg off the start: turning back
+approach: turn: ended after 0.2 s, IMU yaw +0.9 deg
+approach: after 6 rounds: marker x 0.718, y -0.023 m
+approach: walked in all (commanded): +0.914 m forward, +0.015 m left
+approach: align end: basket direction -1.1 deg (spread 0.3 deg, line): within 5 deg: no turn
+approach: align end: turned +0.0 deg in all
+approach: arms given back (weight 0)
+16:22:12 boxes moved by the walk (-0.346, +0.039) m, turns +7.8/+0.0 deg: {'3': [-2.7384, 0.7951, 0.204], '5': [-3.2271, 0.543, 0.05], '2': [-2.6657, 0.9486, 0.204], '4': [-2.7874, 0.6355, 0.204]}
+16:22:12 approach failed, continuing to plan: not in reach after walking (marker x 0.72, y -0.02 m); walked +0.35, -0.04 m
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 2 is out of bounds for axis 0 with size 2
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 2 is out of bounds for axis 0 with size 2
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 1 is out of bounds for axis 0 with size 1
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 1 is out of bounds for axis 0 with size 1
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+IndexError: index 3 is out of bounds for axis 0 with size 3
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 3 is out of bounds for axis 0 with size 3
+16:23:08 plan again (before moving) -> Planning (nothing is sent to the robot)
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 25 is out of bounds for axis 0 with size 25
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 25 is out of bounds for axis 0 with size 25
+16:23:35 auto off Stop pressed
+16:23:35 task 81 failed stopped: Stop pressed
+16:23:35 POST /api/stop 200 {"result": "Task #81 stopped while planning (the arm did not move)", "task": {"id": 81, "item": "ポテトチップス", "item_en": "Potato chips", "box": 1, "box_xyz": null, "state": "failed", "stage": "plan", "er from 192.168.35.27
+16:23:38 task video: rendering 0081_20261220-162141 -> /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-161522-ik-chips
+16:23:48 task 82 ポテトチップス -> box 1 from page (Real)
+16:23:48 start -> Refused: a plan or an approach is running
+16:23:48 task 82 failed Refused: a plan or an approach is running
+16:23:48 /api/conduct {'send': '1', 'item': 'ポテトチップス', 'box': '1'} -> Task #82: failed (Refused: a plan or an approach is running) from 192.168.35.27
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 13 is out of bounds for axis 0 with size 13
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 13 is out of bounds for axis 0 with size 13
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 420, in do_GET
+    return self._send(200, head_jpg(), "image/jpeg")
+                           ^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/page.py", line 514, in head_jpg
+    img = RA.head_panel(dd, RA.classes(dd) if "grasps" in dd else np.zeros(0, object))
+                            ^^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 53 is out of bounds for axis 0 with size 53
+Traceback (most recent call last):
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 214, in _loop
+    self.load(safe_load(d))
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/scene3d.py", line 135, in load
+    self.cl = RA.classes(d) if "grasps" in d else np.zeros(0, object)
+              ^^^^^^^^^^^^^
+  File "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s6_integration/render_attempt.py", line 56, in classes
+    if ik is None or not ik["checked"][i]:
+                         ~~~~~~~~~~~~~^^^
+IndexError: index 53 is out of bounds for axis 0 with size 53
+16:24:10 task 83 ポテトチップス -> box 1 from page (Real)
+16:24:10 start -> Refused: a plan or an approach is running
+16:24:10 task 83 failed Refused: a plan or an approach is running
+16:24:10 /api/conduct {'send': '1', 'item': 'ポテトチップス', 'box': '1'} -> Task #83: failed (Refused: a plan or an approach is running) from 192.168.35.27
+16:24:16 plan not used: the task has ended (the arm did not move)
+16:24:16 task 84 ポテトチップス -> box 1 from page (Real)
+16:24:16 approach: /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0a_connect/approach_basket.py16:24:16 start ->
+ Task started: approach the basket, then plan (the arm stays down), then init
+16:24:16 /api/conduct {'send': '1', 'item': 'ポテトチップス', 'box': '1'} -> Task #84: running from 192.168.35.27
+approach: walking service answers (fsm id 501)
+approach: marker at x 1.111, y +0.149, z +0.022 m (median of 3/3, from id2+0.30); error +0.561, +0.149 m; out of reach
+approach: basket direction +6.3 deg (spread 0.4 deg, face ID 2); align: would turn +6.3 deg; IMU yaw -50.4 deg
+approach: first step would be: +0.290 m forward, +0.077 m left at 0.2 m/s (1.4 s); capped to 0.3 m
+approach: nothing sent (add --go to walk)
+16:24:20 approach: /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0a_connect/approach_basket.py --go --page-task 84
+approach: walking service answers (fsm id 501)
+approach: arms and waist held
+approach: align start: basket direction +6.5 deg (spread 0.2 deg, face ID 2): turn +6.5 deg
+approach: turn: ended after 0.5 s, IMU yaw +5.1 deg
+approach: align start: basket direction +1.8 deg (spread 22.5 deg, face ID 2): spread 22.5 deg > 4: no turn
+approach: align start: turned +5.1 deg in all
+approach: round 1: IMU yaw -0.4 deg from the start; basket direction +1.2 deg (spread 1.0 deg, face ID 2)
+approach: round 1: marker x 1.139, y +0.173 m (3/3, id2+0.30); error +0.589, +0.173
+approach:   walk +0.288 m forward, +0.084 m left  (capped to 0.3 m)
+approach: round 2: IMU yaw -0.4 deg from the start; basket direction +1.8 deg (spread 0.6 deg, face ID 2)
+approach: round 2: marker x 0.943, y +0.020 m (2/3, id2+0.30); error +0.393, +0.020
+approach:   walk +0.275 m forward, +0.014 m left
+approach: round 3: IMU yaw -1.7 deg from the start; basket direction +2.9 deg (spread 4.2 deg, face ID 1+face ID 2+line)
+approach: round 3: marker x 0.805, y +0.096 m (3/3, id1+id2+0.30); error +0.255, +0.096
+approach:   walk +0.178 m forward, +0.067 m left
+approach:   IMU yaw -4.3 deg off the start: turning back
+approach: turn: ended after 0.3 s, IMU yaw +3.0 deg
+approach: round 4: IMU yaw -1.7 deg from the start; basket direction +0.3 deg (spread 0.7 deg, line)
+approach: round 4: marker x 0.722, y +0.119 m (3/3, id1); error +0.172, +0.119
+approach:   walk +0.120 m forward, +0.083 m left
+approach:   IMU yaw -4.8 deg off the start: turning back
+approach: turn: ended after 0.4 s, IMU yaw +2.6 deg
+approach: round 5: IMU yaw -0.7 deg from the start; basket direction -0.3 deg (spread 0.4 deg, line)
+approach: round 5: marker x 0.707, y +0.059 m (2/3, id1); error +0.157, +0.059
+approach:   walk +0.110 m forward, +0.042 m left
+approach: round 6: IMU yaw -3.2 deg from the start; basket direction +3.8 deg (spread 3.9 deg, face ID 2+line)
+approach: round 6: marker x 0.660, y +0.011 m (3/3, id1+id2+0.30); error +0.110, +0.011
+approach:   walk +0.100 m forward, +0.010 m left  (raised to 0.10 m)
+approach:   IMU yaw -3.7 deg off the start: turning back
+approach: turn: ended after 0.3 s, IMU yaw +3.0 deg
+approach: after 6 rounds: marker x 0.634, y +0.040 m
+approach: walked in all (commanded): +1.071 m forward, +0.300 m left
+approach: align end: basket direction +1.7 deg (spread 2.4 deg, face ID 1+line): within 5 deg: no turn
+approach: align end: turned +0.0 deg in all
+approach: arms given back (weight 0)
+16:24:47 boxes moved by the walk (-0.505, -0.133) m, turns +5.1/+0.0 deg: {'3': [-3.1619, 0.9024, 0.204], '5': [-3.6711, 0.6947, 0.05], '2': [-3.0758, 1.0488, 0.204], '4': [-3.2249, 0.7478, 0.204]}
+16:25:07 planned first -> init: Moving to init, then planning there
+16:25:13 exec: /home/user/humanoid-hack-tokyo-3-sorting/.venv/bin/python -u exec_pick.py --pre-path /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/path_init_exec.json --hold-pose /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json --wait-plan --cycle --go --carry-walk 0.1,-90 --walk-speed 0.2 --turn-speed 0.4
+exec: speed: 2x (planned paths at dt = plan dt x 2 / 2; waist 20 deg/s)
+exec: carry walk: 0.10 m back at 0.2 m/s, then turn -90 deg at 0.4 rad/s
+exec:   pre-path /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/path_init_exec.json (made 2026-12-20 16:25:13, arms both): 43 points, largest step 0.250 rad, out of limits: False, 4.22 rad long, about 3.9 s at 1.2 rad/s
+exec:   hold-pose /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json: 0.143 rad from the end of --pre-path (tolerance 0.35), out of limits: False
+exec:   gripper on the way to init: -> 4.60 rad (0 closed, 5.4 open)
+exec: checks: OK
+exec: carry walk: walking service answers (fsm id 501)
+exec: stage: init
+exec: init path
+exec: at init; waiting for plan
+16:25:22 exec <- plan /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-162447/ikplan_chips.npz /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-162449-ik-chips
+exec: plan /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-162447/ikplan_chips.npz: start [-1.871, 0.563, -0.556, 1.405, 0.646, 0.071, -1.145], waist [-0.002, -0.018, -0.031]
+exec:   approach  164 steps,  4.10 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False
+exec:   reach      61 steps,  1.53 s, largest step 0.015 rad, max joint speed 0.59 rad/s, out of limits: False
+exec:   lift      115 steps,  2.88 s, largest step 0.015 rad, max joint speed 0.59 rad/s, out of limits: False
+exec:   carry      87 steps,  2.18 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False (raises the item before the waist turns)
+exec:   retreat   233 steps,  5.83 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False, ends 0.000 rad from the plan start (from the plan)
+exec:   gripper: open 5.0 -> closed 0.0 (planned opening 0.0949 m; the opening is not mapped to rad yet)
+exec:   reach yaw -15.0 deg (the waist turns there before the approach, and back after the return): arm at the start pose clear: True
+exec:   waist turn -90.0 deg: planned for -30.0 deg, arm clear: True, item clear: True
+exec: plan accepted: /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-162447/ikplan_chips.npz
+exec: stage: pick
+exec: -> plan start
+exec: turning waist to reach
+exec: open
+exec: approach
+exec: reach
+exec: close
+exec: check pose shifted by 0.04 m toward the image centre
+exec: lift
+exec: stage: check
+exec: checking grasp lift
+exec: grasp check lift: unknown (still 0.5 s, camera=unknown, n=0, thr=1000, visible=False)
+exec: stage: return
+exec: opening
+exec: returning to init
+exec: turning back
+exec: task: retry (nothing in the gripper)
+exec: stage: init
+exec: cycle done: empty (placed 0, empty 1)
+exec: at init; waiting for plan
+16:25:48 plan at init -> Planning (nothing is sent to the robot)
+16:26:14 exec <- plan /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-162548/ikplan_chips.npz /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-162601-ik-chips
+exec: plan /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-162548/ikplan_chips.npz: start [-1.871, 0.563, -0.556, 1.405, 0.646, 0.071, -1.145], waist [-0.004, -0.034, -0.009]
+exec:   approach   90 steps,  2.25 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False
+exec:   reach      74 steps,  1.85 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False
+exec:   lift       67 steps,  1.68 s, largest step 0.015 rad, max joint speed 0.59 rad/s, out of limits: False
+exec:   carry      52 steps,  1.30 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False (raises the item before the waist turns)
+exec:   retreat   158 steps,  3.95 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False, ends 0.000 rad from the plan start (from the plan)
+exec:   gripper: open 5.0 -> closed 0.0 (planned opening 0.0949 m; the opening is not mapped to rad yet)
+exec:   reach yaw -15.0 deg (the waist turns there before the approach, and back after the return): arm at the start pose clear: True
+exec:   waist turn -90.0 deg: planned for -30.0 deg, arm clear: True, item clear: True
+exec: plan accepted: /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-162548/ikplan_chips.npz
+exec: stage: pick
+exec: -> plan start
+exec: turning waist to reach
+exec: open
+exec: approach
+exec: reach
+exec: close
+exec: lift
+exec: stage: check
+exec: checking grasp lift
+exec: grasp check lift: unknown (still 0.5 s, camera=unknown, n=0, thr=1000, visible=False)
+exec: stage: return
+exec: opening
+exec: returning to init
+exec: turning back
+exec: task: retry (nothing in the gripper)
+exec: stage: init
+exec: cycle done: empty (placed 0, empty 2)
+exec: at init; waiting for plan
+16:26:34 plan at init -> Planning (nothing is sent to the robot)
+16:26:54 exec <- plan /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-162634/ikplan_chips.npz /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-162636-ik-chips
+exec: plan /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-162634/ikplan_chips.npz: start [-1.871, 0.563, -0.556, 1.405, 0.646, 0.071, -1.145], waist [-0.004, -0.032, -0.008]
+exec:   approach   98 steps,  2.45 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False
+exec:   reach      49 steps,  1.23 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False
+exec:   lift      213 steps,  5.33 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False
+exec:   carry      48 steps,  1.20 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False (raises the item before the waist turns)
+exec:   retreat   185 steps,  4.62 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False, ends 0.000 rad from the plan start (from the plan)
+exec:   gripper: open 5.0 -> closed 0.0 (planned opening 0.0949 m; the opening is not mapped to rad yet)
+exec:   reach yaw -15.0 deg (the waist turns there before the approach, and back after the return): arm at the start pose clear: True
+exec:   waist turn -90.0 deg: planned for -30.0 deg, arm clear: True, item clear: True
+exec: plan accepted: /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-162634/ikplan_chips.npz
+exec: stage: pick
+exec: -> plan start
+exec: turning waist to reach
+exec: open
+exec: approach
+exec: reach
+exec: close
+exec: check pose shifted by 0.08 m toward the image centre
+exec: lift
+exec: stage: check
+exec: checking grasp lift
+exec: grasp check lift: unknown (still 0.5 s, camera=unknown, n=0, thr=1000, visible=False)
+exec: stage: return
+exec: opening
+exec: returning to init
+exec: turning back
+exec: task: retry (nothing in the gripper)
+exec: stage: init
+exec: cycle done: empty (placed 0, empty 3)
+exec: at init; waiting for plan
+16:27:18 task 84 failed 3 grasps not held in a row (last check: lift unknown)
+16:27:21 task video: rendering 0084_20261220-162416 -> /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-162636-ik-chips
+(viser) Connection opened (7, 2 total), 287 persistent messages
+16:28:06 /api/exec {'do': 'release'} -> Returning, then weight -> 0 from 192.168.35.35
+exec: returning the same way
+exec: released (weight 0)
+16:28:17 task 85 ポテトチップス -> box 1 from page (Real)
+16:28:1716:28:17  approach: /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0a_connect/approach_basket.py
+start -> Task started: approach the basket, then plan (the arm stays down), then init
+16:28:17 /api/conduct {'send': '1', 'item': 'ポテトチップス', 'box': '1'} -> Task #85: running from 192.168.35.35
+approach: walking service answers (fsm id 501)
+approach: marker at x 0.604, y +0.051, z +0.053 m (median of 2/3, from id1); error +0.054, +0.051 m; out of reach
+approach: basket direction +1.9 deg (spread 0.1 deg, face ID 1); align: would within 5 deg: no turn; IMU yaw -47.9 deg
+approach: close enough (error under 0.08 m, or x <= 0.62 and |y| <= 0.15 m): would not walk
+approach: nothing sent (add --go to walk)
+16:28:52 planned first -> init: Moving to init, then planning there
+16:28:57 exec: /home/user/humanoid-hack-tokyo-3-sorting/.venv/bin/python -u exec_pick.py --pre-path /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/path_init_exec.json --hold-pose /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json --wait-plan --cycle --go --carry-walk 0.1,-90 --walk-speed 0.2 --turn-speed 0.4
+exec: speed: 2x (planned paths at dt = plan dt x 2 / 2; waist 20 deg/s)
+exec: carry walk: 0.10 m back at 0.2 m/s, then turn -90 deg at 0.4 rad/s
+exec:   pre-path /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/path_init_exec.json (made 2026-12-20 16:28:57, arms both): 43 points, largest step 0.248 rad, out of limits: False, 4.21 rad long, about 3.9 s at 1.2 rad/s
+exec:   hold-pose /home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json: 0.145 rad from the end of --pre-path (tolerance 0.35), out of limits: False
+exec:   gripper on the way to init: -> 4.60 rad (0 closed, 5.4 open)
+exec: checks: OK
+exec: carry walk: walking service answers (fsm id 501)
+exec: stage: init
+exec: init path
+exec: at init; waiting for plan
+16:29:06 exec <- plan /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-162821/ikplan_chips.npz /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-162834-ik-chips
+exec: plan /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-162821/ikplan_chips.npz: start [-1.871, 0.563, -0.556, 1.405, 0.646, 0.071, -1.145], waist [-0.003, -0.036, -0.032]
+exec:   approach   96 steps,  2.40 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False
+exec:   reach      62 steps,  1.55 s, largest step 0.015 rad, max joint speed 0.59 rad/s, out of limits: False
+exec:   lift      206 steps,  5.15 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False
+exec:   carry      62 steps,  1.55 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False (raises the item before the waist turns)
+exec:   retreat   240 steps,  6.00 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False, ends 0.000 rad from the plan start (from the plan)
+exec:   gripper: open 5.0 -> closed 0.0 (planned opening 0.0949 m; the opening is not mapped to rad yet)
+exec:   reach yaw -15.0 deg (the waist turns there before the approach, and back after the return): arm at the start pose clear: True
+exec:   waist turn -90.0 deg: planned for -30.0 deg, arm clear: True, item clear: True
+exec: plan accepted: /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-162821/ikplan_chips.npz
+exec: stage: pick
+exec: -> plan start
+exec: turning waist to reach
+exec: open
+exec: approach
+exec: reach
+exec: close
+exec: check pose shifted by 0.08 m toward the image centre
+exec: lift
+(viser) Connection closed (7, 1 total)
+exec: stage: check
+exec: checking grasp lift
+exec: grasp check lift: unknown (still 0.5 s, camera=unknown, n=0, thr=1000, visible=False)
+exec: stage: return
+exec: opening
+exec: returning to init
+exec: turning back
+exec: task: retry (nothing in the gripper)
+exec: stage: init
+exec: cycle done: empty (placed 0, empty 1)
+exec: at init; waiting for plan
+16:29:32 plan at init -> Planning (nothing is sent to the robot)
+16:29:52 exec <- plan /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-162932/ikplan_chips.npz /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-162945-ik-chips
+exec: plan /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-162932/ikplan_chips.npz: start [-1.871, 0.563, -0.556, 1.405, 0.646, 0.071, -1.145], waist [-0.004, -0.054, -0.007]
+exec:   approach   90 steps,  2.25 s, largest step 0.015 rad, max joint speed 0.59 rad/s, out of limits: False
+exec:   reach      77 steps,  1.93 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False
+exec:   lift      117 steps,  2.93 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False
+exec:   carry      51 steps,  1.28 s, largest step 0.015 rad, max joint speed 0.59 rad/s, out of limits: False (raises the item before the waist turns)
+exec:   retreat   159 steps,  3.98 s, largest step 0.015 rad, max joint speed 0.60 rad/s, out of limits: False, ends 0.000 rad from the plan start (from the plan)
+exec:   gripper: open 5.0 -> closed 0.0 (planned opening 0.0949 m; the opening is not mapped to rad yet)
+exec:   reach yaw -15.0 deg (the waist turns there before the approach, and back after the return): arm at the start pose clear: True
+exec:   waist turn -90.0 deg: planned for -30.0 deg, arm clear: True, item clear: False (touches at -25.0)
+exec: plan accepted: /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/plan_out/20261220-162932/ikplan_chips.npz
+exec: stage: pick
+exec: -> plan start
+exec: turning waist to reach
+exec: open
+exec: approach
+exec: reach
+exec: close
+exec: lift
+exec: stage: check
+exec: checking grasp lift
+exec: grasp check lift: unknown (still 0.5 s, camera=unknown, n=0, thr=1000, visible=False)
+exec: stage: return
+exec: opening
+exec: returning to init
+exec: turning back
+exec: task: retry (nothing in the gripper)
+exec: stage: init
+exec: cycle done: empty (placed 0, empty 2)
+exec: at init; waiting for plan
+16:30:13 plan at init -> Planning (nothing is sent to the robot)
+16:30:20 /api/exec {'do': 'release'} -> Returning, then weight -> 0 from 192.168.35.35
+exec: returning the same way
+exec: released (weight 0)
+16:30:26 task 85 failed stopped: Release pressed
+16:30:29 task video: rendering 0085_20261220-162817 -> /home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-162945-ik-chips

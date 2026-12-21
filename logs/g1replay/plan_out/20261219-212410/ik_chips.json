@@ -1,0 +1,109 @@
+{
+ "item": "chips",
+ "waist": [
+  -0.004,
+  0.013,
+  -0.011
+ ],
+ "basket": {
+  "center": [
+   0.4507223665714264,
+   -0.001290440559387207
+  ],
+  "size": [
+   0.41832223534584045,
+   0.5220020413398743
+  ],
+  "deg": 0.020299168303608894,
+  "rim": 0.08701906063051515,
+  "floor": -0.16598093936948485
+ },
+ "time": {
+  "basket_s": 0.8132202625274658,
+  "ik_load_s": 9.203539848327637,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 1.71,
+  "total_s": 21.92
+ },
+ "n_targets": 8,
+ "tries": [
+  {
+   "gen": {
+    "shape": 12,
+    "kind": "bag",
+    "n_pinch": 12,
+    "why": "bag: 8 x 4 cm, top +0.074; 0 pinchable of 400 tried (+18 if neighbours give 3 cm), 12 kept"
+   },
+   "n_raw": 12,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.309,
+    0.184,
+    0.046
+   ],
+   "graspgenx_s": 0.71,
+   "n_grasps": 12,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.49,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.49
+  },
+  {
+   "gen": {
+    "shape": 35,
+    "kind": "bag",
+    "n_pinch": 16,
+    "why": "bag: 17 x 7 cm, top +0.071; 11 pinchable of 800 tried (+16 if neighbours give 3 cm), 16 kept, 19 press-in"
+   },
+   "n_raw": 35,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.374,
+    0.194,
+    0.034
+   ],
+   "graspgenx_s": 1.32,
+   "n_grasps": 35,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.5,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.5
+  },
+  {
+   "gen": {
+    "shape": 96,
+    "kind": "bag",
+    "n_pinch": 76,
+    "why": "bag: 11 x 5 cm, top +0.038; 153 pinchable of 400 tried, 76 kept, 20 press-in"
+   },
+   "n_raw": 96,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.519,
+    0.145,
+    0.022
+   ],
+   "graspgenx_s": 0.35,
+   "n_grasps": 96,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.49,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.49
+  }
+ ],
+ "result": "no plan",
+ "shown_target": 0,
+ "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261219-212421-ik-chips"
+}

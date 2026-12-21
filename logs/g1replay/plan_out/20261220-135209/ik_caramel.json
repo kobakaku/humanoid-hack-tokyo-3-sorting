@@ -1,0 +1,220 @@
+{
+ "item": "caramel",
+ "waist": [
+  -0.004,
+  -0.036,
+  -0.006
+ ],
+ "basket": {
+  "center": [
+   0.47372859716415405,
+   -0.011710017919540405
+  ],
+  "size": [
+   0.28450411558151245,
+   0.5523344278335571
+  ],
+  "deg": 30.791507720947266,
+  "rim": 0.09974910774095606,
+  "floor": -0.15325089225904392
+ },
+ "time": {
+  "basket_s": 1.0038464069366455,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 2.35,
+  "total_s": 22.34
+ },
+ "look_renamed": 0,
+ "n_targets": 1,
+ "tries": [
+  {
+   "target": 0,
+   "yaw": -30.0,
+   "gen": {
+    "shape": 50,
+    "kind": "box",
+    "n_pinch": 50,
+    "why": "box: 8 x 4 cm, top +0.015; fitted (100 % of the points on it, 0.9 mm off), 0 grips on the fitted shape; 16 pinchable of 400 tried (+71 if neighbours give 3 cm), 50 kept"
+   },
+   "n_raw": 50,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.389,
+    -0.116,
+    0.006
+   ],
+   "graspgenx_s": 0.95,
+   "n_grasps": 50,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 3.27,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 3.27
+  },
+  {
+   "target": 0,
+   "yaw": 0.0,
+   "gen": {
+    "shape": 42,
+    "kind": "box",
+    "n_pinch": 42,
+    "why": "box: 8 x 4 cm, top +0.015; fitted (100 % of the points on it, 0.9 mm off), 0 grips on the fitted shape; 16 pinchable of 400 tried (+49 if neighbours give 3 cm), 42 kept"
+   },
+   "n_raw": 42,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.389,
+    -0.116,
+    0.006
+   ],
+   "graspgenx_s": 0.97,
+   "n_grasps": 42,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 3.29,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 3.29
+  },
+  {
+   "target": 0,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 46,
+    "kind": "box",
+    "n_pinch": 46,
+    "why": "box: 8 x 4 cm, top +0.015; fitted (100 % of the points on it, 0.9 mm off), 0 grips on the fitted shape; 16 pinchable of 400 tried (+58 if neighbours give 3 cm), 46 kept"
+   },
+   "n_raw": 46,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.389,
+    -0.116,
+    0.006
+   ],
+   "graspgenx_s": 0.98,
+   "n_grasps": 46,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 3.84,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 3.84
+  },
+  {
+   "target": 0,
+   "yaw": -45.0,
+   "gen": {
+    "shape": 52,
+    "kind": "box",
+    "n_pinch": 52,
+    "why": "box: 8 x 4 cm, top +0.015; fitted (100 % of the points on it, 0.9 mm off), 0 grips on the fitted shape; 12 pinchable of 400 tried (+74 if neighbours give 3 cm), 52 kept"
+   },
+   "n_raw": 52,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.389,
+    -0.116,
+    0.006
+   ],
+   "graspgenx_s": 1.06,
+   "n_grasps": 52,
+   "ik_pre": 28,
+   "ik_grasp": 4,
+   "ik_both": 4,
+   "ik_s": 3.94,
+   "why": [
+    {
+     "grasp": 33,
+     "lift": "hits at 0.00 m"
+    },
+    {
+     "grasp": 44,
+     "lift": "hits at 0.00 m"
+    },
+    {
+     "grasp": 47,
+     "lift": "joint jump at 0.04 m"
+    }
+   ],
+   "check_ok": true,
+   "mode": "ik",
+   "tried": 4,
+   "lift_m": 0.4,
+   "lift_stop": "no IK (pulled in)",
+   "plan_s": 4.27,
+   "retreat": "over",
+   "n_planned": 1,
+   "hang": {
+    "m": 0.061,
+    "carry_clear": 0.141,
+    "place_clear": 0.111
+   },
+   "carry": {
+    "tcp_z": 0.42608949542045593,
+    "added": 0.0,
+    "ok": true,
+    "above_rim": 0.326
+   }
+  }
+ ],
+ "plan": {
+  "mode": "ik",
+  "reach_yaw_deg": -45.0,
+  "target": 0,
+  "grasp_xyz": [
+   0.412,
+   0.001,
+   0.105
+  ],
+  "approach_down": 0.71,
+  "closing_vertical": 0.65,
+  "gap_m": 0.095,
+  "approach": {
+   "steps": 96,
+   "sec": 2.4
+  },
+  "reach": {
+   "steps": 66,
+   "sec": 1.65
+  },
+  "lift": {
+   "steps": 223,
+   "sec": 5.58
+  },
+  "tcp_xyz": [
+   0.412,
+   -0.077,
+   0.026
+  ],
+  "lift_m": 0.4,
+  "turn": null,
+  "turn_init": {
+   "deg": -45.0,
+   "arm_ok": true,
+   "arm_stop_deg": null,
+   "item_ok": true,
+   "item_stop_deg": null
+  },
+  "check_view": null,
+  "check_shift_m": 0.0,
+  "check_ok": true,
+  "place": null,
+  "carry": {
+   "tcp_z": 0.42608949542045593,
+   "added": 0.0,
+   "ok": true,
+   "above_rim": 0.326
+  }
+ },
+ "result": "planned",
+ "shown_target": 0,
+ "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-135211-ik-caramel"
+}

@@ -1,0 +1,1 @@
+{"key": "a01bb498d33dacd2719ecef1581497235c345c1397f32150b361354f8a03fd76", "text": "Placement blocked: no inverse kinematics solution above the box at any tested yaw.\nNext check: Check the recorded box opening and clearance against the arm workspace in offline IK before tuning grasps."}

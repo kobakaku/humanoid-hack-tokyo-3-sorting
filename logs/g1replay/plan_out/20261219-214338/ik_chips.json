@@ -1,0 +1,616 @@
+{
+ "item": "chips",
+ "waist": [
+  0.02,
+  0.019,
+  0.013
+ ],
+ "basket": {
+  "center": [
+   0.5064342021942139,
+   -0.0350930392742157
+  ],
+  "size": [
+   0.39125534892082214,
+   0.5030437707901001
+  ],
+  "deg": 4.751405715942383,
+  "rim": 0.09402333608740569,
+  "floor": -0.1589766639125943
+ },
+ "time": {
+  "basket_s": 0.8149294853210449,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 1.75,
+  "total_s": 58.06
+ },
+ "n_targets": 8,
+ "tries": [
+  {
+   "target": 0,
+   "yaw": 0.0,
+   "gen": {
+    "shape": 61,
+    "kind": "bag",
+    "n_pinch": 2,
+    "why": "bag: 13 x 3 cm, top +0.093; 0 pinchable of 800 tried (+2 if neighbours give 3 cm), 2 kept, 59 press-in"
+   },
+   "n_raw": 61,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.355,
+    0.115,
+    0.081
+   ],
+   "graspgenx_s": 1.41,
+   "n_grasps": 61,
+   "ik_pre": 14,
+   "ik_grasp": 25,
+   "ik_both": 11,
+   "ik_s": 2.44,
+   "why": [
+    {
+     "grasp": 33,
+     "reach hits": {
+      "wall_a-": 23
+     }
+    },
+    {
+     "grasp": 34,
+     "reach hits": {
+      "wall_a-": 42
+     }
+    },
+    {
+     "grasp": 38,
+     "reach hits": {
+      "wall_a-": 24,
+      "wall_b+": 141
+     }
+    },
+    {
+     "grasp": 42,
+     "reach hits": {
+      "wall_a-": 45
+     }
+    },
+    {
+     "grasp": 43,
+     "reach hits": {
+      "wall_a-": 343
+     }
+    },
+    {
+     "grasp": 49,
+     "reach hits": {
+      "wall_a-": 14
+     }
+    },
+    {
+     "grasp": 50,
+     "reach hits": {
+      "wall_a-": 299
+     }
+    },
+    {
+     "grasp": 55,
+     "reach hits": {
+      "wall_a-": 55
+     }
+    },
+    {
+     "grasp": 57,
+     "reach hits": {
+      "wall_a-": 8,
+      "wall_b+": 6
+     }
+    },
+    {
+     "grasp": 58,
+     "reach hits": {
+      "wall_a-": 7
+     }
+    },
+    {
+     "grasp": 59,
+     "reach hits": {
+      "wall_a-": 66,
+      "wall_b+": 192
+     }
+    }
+   ],
+   "tried": 11,
+   "mode": null,
+   "plan_s": 2.7
+  },
+  {
+   "target": 1,
+   "yaw": -30.0,
+   "gen": {
+    "shape": 96,
+    "kind": "bag",
+    "n_pinch": 20,
+    "why": "bag: 5 x 2 cm, top +0.035; 0 pinchable of 400 tried (+29 if neighbours give 3 cm), 20 kept, 76 press-in"
+   },
+   "n_raw": 96,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.63,
+    0.013,
+    0.031
+   ],
+   "graspgenx_s": 0.64,
+   "n_grasps": 96,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.4,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.4
+  },
+  {
+   "target": 2,
+   "yaw": -30.0,
+   "gen": {
+    "shape": 96,
+    "kind": "bag",
+    "n_pinch": 86,
+    "why": "bag: 17 x 5 cm, top +0.035; 233 pinchable of 1000 tried, 86 kept, 10 press-in"
+   },
+   "n_raw": 96,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.575,
+    0.106,
+    0.023
+   ],
+   "graspgenx_s": 0.85,
+   "n_grasps": 96,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.4,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.4
+  },
+  {
+   "target": 0,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 71,
+    "kind": "bag",
+    "n_pinch": 9,
+    "why": "bag: 13 x 3 cm, top +0.093; 0 pinchable of 800 tried (+9 if neighbours give 3 cm), 9 kept, 62 press-in"
+   },
+   "n_raw": 71,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.355,
+    0.115,
+    0.081
+   ],
+   "graspgenx_s": 1.4,
+   "n_grasps": 71,
+   "ik_pre": 30,
+   "ik_grasp": 25,
+   "ik_both": 15,
+   "ik_s": 0.05,
+   "why": [
+    {
+     "grasp": 29,
+     "reach hits": {
+      "wall_a-": 21,
+      "wall_b+": 102
+     }
+    },
+    {
+     "grasp": 41,
+     "reach hits": {
+      "wall_a-": 23,
+      "wall_b+": 126
+     }
+    },
+    {
+     "grasp": 42,
+     "reach hits": {
+      "wall_a-": 68
+     }
+    },
+    {
+     "grasp": 43,
+     "reach hits": {
+      "wall_a-": 80
+     }
+    },
+    {
+     "grasp": 48,
+     "reach hits": {
+      "wall_a-": 43,
+      "wall_b+": 23
+     }
+    },
+    {
+     "grasp": 49,
+     "approach hits": {
+      "wall_a-": 4,
+      "wall_b+": 4
+     },
+     "via": "none clear"
+    },
+    {
+     "grasp": 51,
+     "reach hits": {
+      "wall_a-": 65
+     }
+    },
+    {
+     "grasp": 52,
+     "reach hits": {
+      "wall_a-": 215
+     }
+    },
+    {
+     "grasp": 58,
+     "reach hits": {
+      "wall_a-": 22,
+      "wall_b+": 2
+     }
+    },
+    {
+     "grasp": 59,
+     "reach hits": {
+      "wall_a-": 65
+     }
+    },
+    {
+     "grasp": 60,
+     "reach hits": {
+      "wall_a-": 92,
+      "wall_b+": 135
+     }
+    },
+    {
+     "grasp": 66,
+     "reach hits": {
+      "wall_a-": 79
+     }
+    },
+    {
+     "grasp": 67,
+     "reach hits": {
+      "wall_a-": 154
+     }
+    },
+    {
+     "grasp": 69,
+     "reach hits": {
+      "wall_a-": 12
+     }
+    },
+    {
+     "grasp": 70,
+     "reach hits": {
+      "wall_a-": 33
+     }
+    }
+   ],
+   "tried": 15,
+   "mode": null,
+   "plan_s": 0.5
+  },
+  {
+   "target": 1,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 96,
+    "kind": "bag",
+    "n_pinch": 24,
+    "why": "bag: 5 x 2 cm, top +0.035; 0 pinchable of 400 tried (+46 if neighbours give 3 cm), 24 kept, 72 press-in"
+   },
+   "n_raw": 96,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.63,
+    0.013,
+    0.031
+   ],
+   "graspgenx_s": 0.61,
+   "n_grasps": 96,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.44,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.44
+  },
+  {
+   "target": 2,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 96,
+    "kind": "bag",
+    "n_pinch": 82,
+    "why": "bag: 17 x 5 cm, top +0.035; 216 pinchable of 1000 tried, 82 kept, 14 press-in"
+   },
+   "n_raw": 96,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.575,
+    0.106,
+    0.023
+   ],
+   "graspgenx_s": 0.81,
+   "n_grasps": 96,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.4,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.4
+  },
+  {
+   "target": 0,
+   "yaw": -30.0,
+   "gen": {
+    "shape": 81,
+    "kind": "bag",
+    "n_pinch": 21,
+    "why": "bag: 13 x 3 cm, top +0.093; 2 pinchable of 800 tried (+26 if neighbours give 3 cm), 21 kept, 60 press-in"
+   },
+   "n_raw": 81,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.355,
+    0.115,
+    0.081
+   ],
+   "graspgenx_s": 1.4,
+   "n_grasps": 81,
+   "ik_pre": 44,
+   "ik_grasp": 2,
+   "ik_both": 0,
+   "ik_s": 2.43,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.43
+  },
+  {
+   "target": 1,
+   "yaw": -45.0,
+   "gen": {
+    "shape": 89,
+    "kind": "bag",
+    "n_pinch": 9,
+    "why": "bag: 5 x 2 cm, top +0.035; 0 pinchable of 400 tried (+15 if neighbours give 3 cm), 9 kept, 80 press-in"
+   },
+   "n_raw": 89,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.63,
+    0.013,
+    0.031
+   ],
+   "graspgenx_s": 0.61,
+   "n_grasps": 89,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.4,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.4
+  },
+  {
+   "target": 2,
+   "yaw": -45.0,
+   "gen": {
+    "shape": 96,
+    "kind": "bag",
+    "n_pinch": 82,
+    "why": "bag: 17 x 5 cm, top +0.035; 206 pinchable of 1000 tried, 82 kept, 14 press-in"
+   },
+   "n_raw": 96,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.575,
+    0.106,
+    0.023
+   ],
+   "graspgenx_s": 0.84,
+   "n_grasps": 96,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.4,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.4
+  },
+  {
+   "target": 0,
+   "yaw": -45.0,
+   "gen": {
+    "shape": 92,
+    "kind": "bag",
+    "n_pinch": 32,
+    "why": "bag: 13 x 3 cm, top +0.093; 7 pinchable of 800 tried (+46 if neighbours give 3 cm), 32 kept, 60 press-in"
+   },
+   "n_raw": 92,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.355,
+    0.115,
+    0.081
+   ],
+   "graspgenx_s": 1.45,
+   "n_grasps": 92,
+   "ik_pre": 55,
+   "ik_grasp": 36,
+   "ik_both": 28,
+   "ik_s": 0.05,
+   "why": [
+    {
+     "grasp": 1,
+     "approach hits": {
+      "wall_a-": 189,
+      "wall_b+": 857
+     },
+     "via": "none clear"
+    },
+    {
+     "grasp": 2,
+     "reach hits": {
+      "wall_a-": 9
+     }
+    },
+    {
+     "grasp": 6,
+     "approach hits": {
+      "wall_b+": 500
+     },
+     "via": "none clear"
+    },
+    {
+     "grasp": 10,
+     "approach hits": {
+      "wall_a-": 1242,
+      "wall_b+": 1198
+     },
+     "via": "none clear"
+    },
+    {
+     "grasp": 12,
+     "approach hits": {
+      "wall_a-": 141,
+      "wall_b+": 835
+     },
+     "via": "none clear"
+    },
+    {
+     "grasp": 14,
+     "approach hits": {
+      "wall_a-": 72
+     },
+     "via": "none clear"
+    },
+    {
+     "grasp": 15,
+     "approach hits": {
+      "wall_a-": 38
+     },
+     "via": "none clear"
+    },
+    {
+     "grasp": 18,
+     "approach hits": {
+      "wall_a-": 177,
+      "wall_b+": 1481
+     },
+     "via": "none clear"
+    },
+    {
+     "grasp": 23,
+     "reach hits": {
+      "wall_a-": 77,
+      "wall_b+": 42
+     }
+    },
+    {
+     "grasp": 24,
+     "reach hits": {
+      "wall_a-": 19
+     }
+    },
+    {
+     "grasp": 37,
+     "approach hits": {
+      "wall_b+": 2079
+     },
+     "via": "none clear"
+    },
+    {
+     "grasp": 38,
+     "approach hits": {
+      "wall_a-": 326,
+      "wall_b+": 53
+     },
+     "via": "none clear"
+    },
+    {
+     "grasp": 42,
+     "reach hits": {
+      "wall_a-": 53,
+      "wall_b+": 169
+     }
+    },
+    {
+     "grasp": 50,
+     "approach hits": {
+      "wall_b+": 21
+     },
+     "via": "none clear"
+    },
+    {
+     "grasp": 61,
+     "reach hits": {
+      "wall_a-": 44,
+      "wall_b+": 8
+     }
+    },
+    {
+     "grasp": 62,
+     "reach hits": {
+      "wall_a-": 132,
+      "wall_b+": 5
+     }
+    },
+    {
+     "grasp": 66,
+     "reach hits": {
+      "wall_a-": 130,
+      "wall_b+": 32
+     }
+    },
+    {
+     "grasp": 70,
+     "reach hits": {
+      "wall_a-": 20,
+      "wall_b+": 202
+     }
+    },
+    {
+     "grasp": 71,
+     "reach hits": {
+      "wall_a-": 207
+     }
+    },
+    {
+     "grasp": 72,
+     "approach hits": {
+      "wall_a-": 123,
+      "wall_b+": 6
+     },
+     "via": "none clear"
+    }
+   ],
+   "tried": 20,
+   "mode": null,
+   "plan_s": 24.63
+  }
+ ],
+ "budget_hit": true,
+ "result": "no plan",
+ "shown_target": 0,
+ "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261219-214340-ik-chips"
+}

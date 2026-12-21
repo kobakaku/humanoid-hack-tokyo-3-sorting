@@ -1,0 +1,38 @@
+{
+ "name": "20261219-182505-ik-chips",
+ "started": "2026-12-19 18:25:05",
+ "time_s": {},
+ "counts": {
+  "masks": 15,
+  "grasps_raw": 18,
+  "ik_ok": 0
+ },
+ "status": "fail",
+ "fail_stage": "ik",
+ "reason": "no IK-solvable grasp with a clear path (0 of 18 solve IK)",
+ "q_waist": [
+  -0.01,
+  -0.012,
+  0.0
+ ],
+ "q_left_arm": [
+  0.148,
+  0.263,
+  -0.116,
+  1.082,
+  0.009,
+  -0.011,
+  0.03
+ ],
+ "T_base_cam_xyz": [
+  0.054,
+  0.022,
+  0.474
+ ],
+ "target": 6,
+ "target_name": "chips",
+ "table_z": -0.179152603954738,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 0.1
+}

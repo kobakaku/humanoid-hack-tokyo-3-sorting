@@ -1,0 +1,1 @@
+{"key": "3ccee32aa32f82fcdc20b5010677a744f6969fe10a985874d9171a2c62d88630", "text": "exec ended (failed): exec_pick.py exit 1: --carry-walk: the walking service is in FSM 802, which takes velocity commands without walking\nNext check: Compare the recorded locomotion mode with the prerequisites for the configured carry strategy."}

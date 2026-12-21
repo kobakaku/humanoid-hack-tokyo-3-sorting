@@ -1,0 +1,21 @@
+/home/user/humanoid-hack-tokyo-3-sorting/external/sam3/sam3/model_builder.py:8: UserWarning: pkg_resources is deprecated as an API. See https://setuptools.pypa.io/en/latest/pkg_resources.html. The pkg_resources package is slated for removal as early as 2025-11-30. Refrain from using this package or pin to Setuptools<81.
+  import pkg_resources
+/home/user/humanoid-hack-tokyo-3-sorting/.venv/lib/python3.12/site-packages/torch/jit/_script.py:1491: FutureWarning: `torch.jit.script` is deprecated. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+/home/user/humanoid-hack-tokyo-3-sorting/.venv/lib/python3.12/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+warm-up exit 0, 44.4 s
+plan_server ready on 127.0.0.1:8075
+15:30:09 plan ['--item', 'ミルクキャラメル'] exit 0 39.5 s
+15:31:14 plan ['--item', 'ポテトチップス'] exit 0 22.1 s
+16:11:46 plan ['--item', 'ポテトチップス'] exit 0 63.2 s
+16:14:04 plan ['--item', 'ポテトチップス'] exit 0 51.6 s
+16:15:36 plan ['--item', 'ポテトチップス'] exit 0 25.6 s
+16:23:05 plan ['--item', 'ポテトチップス'] exit 0 52.3 s
+16:24:16 plan ['--item', 'ポテトチップス'] exit 0 66.3 s
+16:25:07 plan ['--item', 'ポテトチップス'] exit 0 19.0 s
+16:26:14 plan ['--item', 'ポテトチップス'] exit 0 25.3 s
+16:26:54 plan ['--item', 'ポテトチップス'] exit 0 19.2 s
+16:28:52 plan ['--item', 'ポテトチップス'] exit 0 29.9 s
+16:29:52 plan ['--item', 'ポテトチップス'] exit 0 19.2 s
+16:30:25 plan ['--item', 'ポテトチップス'] exit 0 11.1 s

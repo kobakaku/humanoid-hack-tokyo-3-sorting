@@ -1,0 +1,44 @@
+{
+ "name": "20261220-001211-ik-caramel",
+ "started": "2026-12-20 00:12:11",
+ "time_s": {},
+ "counts": {
+  "masks": 14
+ },
+ "status": "fail",
+ "fail_stage": "sam3",
+ "reason": "caramel not seen",
+ "stage": "sam3",
+ "events": [
+  {
+   "t": 1797693131.05,
+   "stage": "camera"
+  },
+  {
+   "t": 1797693131.11,
+   "stage": "sam3"
+  }
+ ],
+ "q_waist": [
+  0.02,
+  0.008,
+  0.01
+ ],
+ "q_left_arm": [
+  -1.237,
+  0.539,
+  -0.563,
+  1.024,
+  0.562,
+  0.19,
+  -1.514
+ ],
+ "T_base_cam_xyz": [
+  0.058,
+  0.015,
+  0.473
+ ],
+ "target": null,
+ "target_name": "caramel",
+ "total_s": 1.8
+}

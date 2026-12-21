@@ -1,0 +1,93 @@
+{
+ "item": "pringles",
+ "waist": [
+  -0.018,
+  -0.024,
+  -0.05
+ ],
+ "basket": {
+  "center": [
+   0.4331665635108948,
+   0.021587714552879333
+  ],
+  "size": [
+   0.4109996259212494,
+   0.5099084973335266
+  ],
+  "deg": 2.4811336994171143,
+  "rim": 0.07219630399223828,
+  "floor": -0.18080369600776172
+ },
+ "time": {
+  "basket_s": 13.2804274559021,
+  "graspgenx_load_s": 1.998382568359375,
+  "ik_load_s": 4.088787317276001,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 1.7
+ },
+ "n_targets": 4,
+ "tries": [
+  {
+   "gen": {
+    "raw": 400,
+    "min_down": 108,
+    "clear": 3,
+    "ths": 0.01
+   },
+   "n_raw": 3,
+   "n_toward_robot_dropped": 3,
+   "center": [
+    0.294,
+    0.079,
+    0.022
+   ],
+   "graspgenx_s": 1.07,
+   "n_grasps": 0
+  },
+  {
+   "gen": {
+    "raw": 400,
+    "min_down": 118,
+    "clear": 2,
+    "ths": 0.02
+   },
+   "n_raw": 2,
+   "n_toward_robot_dropped": 2,
+   "center": [
+    0.298,
+    0.163,
+    -0.018
+   ],
+   "graspgenx_s": 0.37,
+   "n_grasps": 0
+  },
+  {
+   "gen": {
+    "raw": 400,
+    "min_down": 172,
+    "clear": 5,
+    "ths": 0.01
+   },
+   "n_raw": 5,
+   "n_toward_robot_dropped": 4,
+   "center": [
+    0.31,
+    0.009,
+    -0.003
+   ],
+   "graspgenx_s": 0.55,
+   "n_grasps": 1,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 10.15,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 10.15
+  }
+ ],
+ "result": "no plan",
+ "shown_target": 0,
+ "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261219-193321-ik-pringles"
+}

@@ -1,0 +1,157 @@
+{
+ "name": "20261220-135142-ik-caramel",
+ "started": "2026-12-20 13:51:42",
+ "time_s": {},
+ "counts": {
+  "masks": 15,
+  "grasps_raw": 34,
+  "ik_ok": 1,
+  "chosen": 29
+ },
+ "status": "ok",
+ "fail_stage": null,
+ "reason": "ik plan, grasp #29",
+ "stage": "cycle done",
+ "events": [
+  {
+   "t": 1797742302.38,
+   "stage": "camera"
+  },
+  {
+   "t": 1797742302.43,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797742304.95,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797742305.42,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 38,
+   "yaw": 0.0
+  },
+  {
+   "t": 1797742308.73,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797742308.78,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797742309.05,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 34,
+   "yaw": -30.0
+  },
+  {
+   "t": 1797742312.43,
+   "stage": "plan",
+   "ik_ok": 1
+  },
+  {
+   "t": 1797742312.72,
+   "stage": "stage",
+   "phase": "pick"
+  },
+  {
+   "t": 1797742312.72,
+   "stage": "plan start"
+  },
+  {
+   "t": 1797742313.23,
+   "stage": "turning waist",
+   "deg": -30.0
+  },
+  {
+   "t": 1797742315.13,
+   "stage": "open"
+  },
+  {
+   "t": 1797742316.14,
+   "stage": "approach"
+  },
+  {
+   "t": 1797742317.9,
+   "stage": "reach"
+  },
+  {
+   "t": 1797742319.61,
+   "stage": "close"
+  },
+  {
+   "t": 1797742322.12,
+   "stage": "grip",
+   "angle": 0.6539897322654724,
+   "held": false
+  },
+  {
+   "t": 1797742322.12,
+   "stage": "stage",
+   "phase": "return"
+  },
+  {
+   "t": 1797742322.12,
+   "stage": "opening"
+  },
+  {
+   "t": 1797742323.14,
+   "stage": "returning to init"
+  },
+  {
+   "t": 1797742326.56,
+   "stage": "turning back"
+  },
+  {
+   "t": 1797742328.47,
+   "stage": "task",
+   "result": "retry",
+   "item": "caramel"
+  },
+  {
+   "t": 1797742328.47,
+   "stage": "stage",
+   "phase": "init"
+  },
+  {
+   "t": 1797742328.47,
+   "stage": "cycle done",
+   "result": "empty",
+   "placed": 0,
+   "empty": 2
+  }
+ ],
+ "q_waist": [
+  -0.004,
+  -0.034,
+  -0.007
+ ],
+ "q_left_arm": [
+  -1.745,
+  0.538,
+  -0.565,
+  1.428,
+  0.638,
+  0.077,
+  -1.146
+ ],
+ "T_base_cam_xyz": [
+  0.051,
+  0.032,
+  0.473
+ ],
+ "target": 14,
+ "target_name": "caramel",
+ "table_z": -0.15136972350352623,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 10.3
+}

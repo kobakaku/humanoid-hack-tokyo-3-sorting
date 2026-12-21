@@ -1,0 +1,100 @@
+{
+ "name": "20261219-203813-ik-chips",
+ "started": "2026-12-19 20:38:13",
+ "time_s": {},
+ "counts": {
+  "masks": 18,
+  "grasps_raw": 80,
+  "ik_ok": 0
+ },
+ "status": "fail",
+ "fail_stage": "ik",
+ "reason": "no grasp solves IK (0 of 80)",
+ "stage": "plan",
+ "events": [
+  {
+   "t": 1797680293.23,
+   "stage": "camera"
+  },
+  {
+   "t": 1797680293.32,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797680295.24,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "direct"
+  },
+  {
+   "t": 1797680295.24,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 80
+  },
+  {
+   "t": 1797680297.73,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797680297.78,
+   "stage": "graspgenx",
+   "target": 1,
+   "mode": "direct"
+  },
+  {
+   "t": 1797680297.78,
+   "stage": "ik",
+   "target": 1,
+   "grasps": 80
+  },
+  {
+   "t": 1797680300.27,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797680300.32,
+   "stage": "graspgenx",
+   "target": 2,
+   "mode": "direct"
+  },
+  {
+   "t": 1797680300.32,
+   "stage": "ik",
+   "target": 2,
+   "grasps": 80
+  },
+  {
+   "t": 1797680302.81,
+   "stage": "plan",
+   "ik_ok": 0
+  }
+ ],
+ "q_waist": [
+  -0.014,
+  -0.03,
+  -0.017
+ ],
+ "q_left_arm": [
+  0.301,
+  0.307,
+  -0.118,
+  1.091,
+  0.016,
+  0.024,
+  0.013
+ ],
+ "T_base_cam_xyz": [
+  0.047,
+  0.03,
+  0.474
+ ],
+ "target": 6,
+ "target_name": "chips",
+ "table_z": -0.16726703115098251,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 9.6
+}

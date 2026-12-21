@@ -1,0 +1,1 @@
+{"key": "f4916eb3ea148e376cd588928dd889c6a641a5ab629228e0f21472d94276eb0c", "text": "Plan 1 log closed ~20 s after the task ended.\nNext check: Compare planner start and finish times across adjacent runs. Check that cancelled jobs cannot block or supply plans to a new task."}

@@ -1,0 +1,159 @@
+/home/user/humanoid-hack-tokyo-3-sorting/external/sam3/sam3/model_builder.py:8: UserWarning: pkg_resources is deprecated as an API. See https://setuptools.pypa.io/en/latest/pkg_resources.html. The pkg_resources package is slated for removal as early as 2025-11-30. Refrain from using this package or pin to Setuptools<81.
+  import pkg_resources
+/home/user/humanoid-hack-tokyo-3-sorting/.venv/lib/python3.12/site-packages/torch/jit/_script.py:1491: FutureWarning: `torch.jit.script` is deprecated. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+/home/user/humanoid-hack-tokyo-3-sorting/.venv/lib/python3.12/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+Generator checkpoint : /home/user/humanoid-hack-tokyo-3-sorting/external/GraspGenX/ext/graspgenx_checkpoints/release/gen/epoch_736.pth
+Discriminator checkpoint: /home/user/humanoid-hack-tokyo-3-sorting/external/GraspGenX/ext/graspgenx_checkpoints/release/dis/epoch_1056.pth
+Generator      : backbone=ptv3vanilla, gripper=sweep_volume_v2, obj_dim=512, embed_dim=512, pointnet_ver=v2
+  DDPM         : train_steps=20, eval_steps=20, beta_schedule=squaredcos_cap_v2, clip_sample=True, compositional=True
+  Grasp        : grasp_repr=r3_so3, kappa(noise_scale)=3.27, pose_repr=mlp
+Discriminator  : backbone=ptv3vanilla, gripper=sweep_volume_v2, obj_dim=512, embed_dim=256, pointnet_ver=v2
+  Grasp        : grasp_repr=r3_so3, kappa(noise_scale)=3.27, pose_repr=mlp
+[WARNING] points.json not found for unitree_dex1_1, using dummy values.
+[WARNING] proc_gripper_only_pointnet_vae_repr.json not found for unitree_dex1_1, using dummy values.
+[WARNING] tsdf.npy not found for unitree_dex1_1, using dummy values.
+INFO:graspgenx.models.discriminator:Pose representation is mlp
+2026-12-19 20:02:39,072 - graspgenx.models.discriminator - INFO - Pose representation is mlp
+INFO:graspgenx.models.grasp_gen:Loading generator checkpoint from /home/user/humanoid-hack-tokyo-3-sorting/external/GraspGenX/ext/graspgenx_checkpoints/release/gen/epoch_736.pth
+2026-12-19 20:02:39,076 - graspgenx.models.grasp_gen - INFO - Loading generator checkpoint from /home/user/humanoid-hack-tokyo-3-sorting/external/GraspGenX/ext/graspgenx_checkpoints/release/gen/epoch_736.pth
+INFO:graspgenx.models.grasp_gen:Loading discriminator checkpoint from /home/user/humanoid-hack-tokyo-3-sorting/external/GraspGenX/ext/graspgenx_checkpoints/release/dis/epoch_1056.pth
+2026-12-19 20:02:39,685 - graspgenx.models.grasp_gen - INFO - Loading discriminator checkpoint from /home/user/humanoid-hack-tokyo-3-sorting/external/GraspGenX/ext/graspgenx_checkpoints/release/dis/epoch_1056.pth
+INFO:curobo:CuRobo kernel backend: 'cuda_core'
+2026-12-19 20:02:43,923 - curobo - INFO - CuRobo kernel backend: 'cuda_core'
+INFO:curobo:cuda.core backend initialized: sm_110
+2026-12-19 20:02:43,924 - curobo - INFO - cuda.core backend initialized: sm_110
+INFO:curobo:Compiling kernel: curobo::kinematics::kinematics_forward_kernel<47, false>
+2026-12-19 20:02:43,924 - curobo - INFO - Compiling kernel: curobo::kinematics::kinematics_forward_kernel<47, false>
+INFO:curobo:Successfully compiled kernel: curobo::kinematics::kinematics_forward_kernel<47, false>
+2026-12-19 20:02:44,127 - curobo - INFO - Successfully compiled kernel: curobo::kinematics::kinematics_forward_kernel<47, false>
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 20:02:44,222 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 20:02:44,223 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 20:02:44,223 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 20:02:44,226 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 20:02:44,227 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 3 costs for robot rollout
+2026-12-19 20:02:44,228 - curobo - INFO - Initialized 3 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 20:02:44,233 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 20:02:44,234 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 20:02:44,234 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 20:02:44,235 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 20:02:44,245 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 20:02:44,250 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 20:02:44,251 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 20:02:44,252 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 20:02:44,252 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 20:02:44,261 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 20:02:44,262 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 20:02:44,262 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Initialized 2 costs for robot rollout
+2026-12-19 20:02:44,262 - curobo - INFO - Initialized 2 costs for robot rollout
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 20:02:44,263 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 20:02:44,264 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Seed IK Solver initialized for robot with 7 DOF
+2026-12-19 20:02:44,276 - curobo - INFO - Seed IK Solver initialized for robot with 7 DOF
+INFO:curobo:Controlled links: ['left_dex1_tcp']
+2026-12-19 20:02:44,276 - curobo - INFO - Controlled links: ['left_dex1_tcp']
+INFO:curobo:Compiling kernel: curobo::kinematics::kinematics_forward_spheres_kernel<47, 32>
+2026-12-19 20:02:44,277 - curobo - INFO - Compiling kernel: curobo::kinematics::kinematics_forward_spheres_kernel<47, 32>
+INFO:curobo:Successfully compiled kernel: curobo::kinematics::kinematics_forward_spheres_kernel<47, 32>
+2026-12-19 20:02:44,506 - curobo - INFO - Successfully compiled kernel: curobo::kinematics::kinematics_forward_spheres_kernel<47, 32>
+{"start_q": [-1.353, 0.573, -0.547, 1.005, 0.566, 0.19, -1.513], "start_tcp": [0.4180000126361847, 0.17399999499320984, 0.18299999833106995], "start_hits_basket": 0}
+{"attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261219-200244-ik-chips"}
+INFO:curobo:Setting batch size to 128
+2026-12-19 20:02:47,375 - curobo - INFO - Setting batch size to 128
+INFO:curobo:Setting batch size to 4096
+2026-12-19 20:02:47,378 - curobo - INFO - Setting batch size to 4096
+INFO:curobo:Recording CUDA Graph for _compute_pose_error_and_jacobian
+2026-12-19 20:02:47,379 - curobo - INFO - Recording CUDA Graph for _compute_pose_error_and_jacobian
+INFO:curobo:Compiling kernel: curobo::kinematics::kinematics_forward_spheres_jacobian_kernel<47, 32>
+2026-12-19 20:02:47,667 - curobo - INFO - Compiling kernel: curobo::kinematics::kinematics_forward_spheres_jacobian_kernel<47, 32>
+INFO:curobo:Successfully compiled kernel: curobo::kinematics::kinematics_forward_spheres_jacobian_kernel<47, 32>
+2026-12-19 20:02:47,867 - curobo - INFO - Successfully compiled kernel: curobo::kinematics::kinematics_forward_spheres_jacobian_kernel<47, 32>
+INFO:curobo:Compiling kernel: curobo::kinematics::kinematics_backward_kernel<float, float, 16, true, false, false>
+2026-12-19 20:02:47,887 - curobo - INFO - Compiling kernel: curobo::kinematics::kinematics_backward_kernel<float, float, 16, true, false, false>
+INFO:curobo:Successfully compiled kernel: curobo::kinematics::kinematics_backward_kernel<float, float, 16, true, false, false>
+2026-12-19 20:02:48,097 - curobo - INFO - Successfully compiled kernel: curobo::kinematics::kinematics_backward_kernel<float, float, 16, true, false, false>
+INFO:curobo:Recording CUDA Graph for _levenberg_marquardt_step_inner_iterations_impl
+2026-12-19 20:02:48,126 - curobo - INFO - Recording CUDA Graph for _levenberg_marquardt_step_inner_iterations_impl
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 20:02:48,752 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:exploration_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (1024, 4)
+2026-12-19 20:02:48,785 - curobo - INFO - exploration_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (1024, 4)
+INFO:curobo:selected_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (1024, 4)
+2026-12-19 20:02:48,785 - curobo - INFO - selected_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (1024, 4)
+INFO:curobo:exploration_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (1024, 4)
+2026-12-19 20:02:48,785 - curobo - INFO - exploration_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (1024, 4)
+INFO:curobo:selected_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (1024, 4)
+2026-12-19 20:02:48,785 - curobo - INFO - selected_idx.shape != (num_problems, n_linesearch): torch.Size([1, 4]) != (1024, 4)
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 20:02:48,785 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 20:02:48,793 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 20:02:48,799 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Recording CUDA Graph for _compute_metrics_from_action_impl
+2026-12-19 20:02:48,804 - curobo - INFO - Recording CUDA Graph for _compute_metrics_from_action_impl
+INFO:curobo:Updating state_seq buffer reference (created new tensor)
+2026-12-19 20:02:49,060 - curobo - INFO - Updating state_seq buffer reference (created new tensor)
+INFO:curobo:Compiling kernel: curobo::geometry::self_collision::self_collision_max_block_kernel<false>
+2026-12-19 20:02:49,069 - curobo - INFO - Compiling kernel: curobo::geometry::self_collision::self_collision_max_block_kernel<false>
+INFO:curobo:Successfully compiled kernel: curobo::geometry::self_collision::self_collision_max_block_kernel<false>
+2026-12-19 20:02:49,265 - curobo - INFO - Successfully compiled kernel: curobo::geometry::self_collision::self_collision_max_block_kernel<false>
+INFO:curobo:Compiling kernel: curobo::geometry::self_collision::self_collision_max_reduce_kernel
+2026-12-19 20:02:49,267 - curobo - INFO - Compiling kernel: curobo::geometry::self_collision::self_collision_max_reduce_kernel
+INFO:curobo:Successfully compiled kernel: curobo::geometry::self_collision::self_collision_max_reduce_kernel
+2026-12-19 20:02:49,374 - curobo - INFO - Successfully compiled kernel: curobo::geometry::self_collision::self_collision_max_reduce_kernel
+INFO:curobo:Compiling kernel: curobo::optimization::line_search::kernel_line_search<float, 4>
+2026-12-19 20:02:49,475 - curobo - INFO - Compiling kernel: curobo::optimization::line_search::kernel_line_search<float, 4>
+INFO:curobo:Successfully compiled kernel: curobo::optimization::line_search::kernel_line_search<float, 4>
+2026-12-19 20:02:49,567 - curobo - INFO - Successfully compiled kernel: curobo::optimization::line_search::kernel_line_search<float, 4>
+INFO:curobo:Running optimizer 1/2: MPPI
+2026-12-19 20:02:49,571 - curobo - INFO - Running optimizer 1/2: MPPI
+INFO:curobo:Recording CUDA Graph for _opt_iters
+2026-12-19 20:02:49,571 - curobo - INFO - Recording CUDA Graph for _opt_iters
+INFO:curobo:Running optimizer 2/2: LBFGSOpt
+2026-12-19 20:02:53,935 - curobo - INFO - Running optimizer 2/2: LBFGSOpt
+INFO:curobo:Recording CUDA Graph for _opt_iters
+2026-12-19 20:02:53,935 - curobo - INFO - Recording CUDA Graph for _opt_iters
+INFO:curobo:Compiling kernel: curobo::optimization::kernel_lbfgs_step_shared_memory<float, false, 7>
+2026-12-19 20:02:54,205 - curobo - INFO - Compiling kernel: curobo::optimization::kernel_lbfgs_step_shared_memory<float, false, 7>
+INFO:curobo:Successfully compiled kernel: curobo::optimization::kernel_lbfgs_step_shared_memory<float, false, 7>
+2026-12-19 20:02:54,346 - curobo - INFO - Successfully compiled kernel: curobo::optimization::kernel_lbfgs_step_shared_memory<float, false, 7>
+INFO:curobo:Running optimizer 1/2: MPPI
+2026-12-19 20:03:01,496 - curobo - INFO - Running optimizer 1/2: MPPI
+INFO:curobo:Running optimizer 2/2: LBFGSOpt
+2026-12-19 20:03:02,564 - curobo - INFO - Running optimizer 2/2: LBFGSOpt
+INFO:curobo:Running optimizer 1/2: MPPI
+2026-12-19 20:03:07,151 - curobo - INFO - Running optimizer 1/2: MPPI
+INFO:curobo:Running optimizer 2/2: LBFGSOpt
+2026-12-19 20:03:08,221 - curobo - INFO - Running optimizer 2/2: LBFGSOpt
+INFO:curobo:Running optimizer 1/2: MPPI
+2026-12-19 20:03:12,624 - curobo - INFO - Running optimizer 1/2: MPPI
+INFO:curobo:Running optimizer 2/2: LBFGSOpt
+2026-12-19 20:03:13,693 - curobo - INFO - Running optimizer 2/2: LBFGSOpt
+INFO:curobo:Running optimizer 1/2: MPPI
+2026-12-19 20:03:17,310 - curobo - INFO - Running optimizer 1/2: MPPI
+INFO:curobo:Running optimizer 2/2: LBFGSOpt
+2026-12-19 20:03:17,945 - curobo - INFO - Running optimizer 2/2: LBFGSOpt
+{"item": "chips", "waist": [-0.004, 0.01, 0.005], "basket": {"center": [0.39977318048477173, 0.010445952415466309], "size": [0.40641337633132935, 0.5170291066169739], "deg": 6.817513942718506, "rim": 0.09137377821984889, "floor": -0.16162622178015112}, "n_targets": 10, "tries": [{"gen": {"direct": 80}, "n_raw": 80, "n_toward_robot_dropped": 0, "center": [0.359, -0.133, 0.048], "graspgenx_s": 0.0, "n_grasps": 80, "ik_pre": 17, "ik_grasp": 3, "ik_both": 0, "ik_s": 19.61, "why": [], "tried": 0, "mode": null, "plan_s": 19.61}, {"gen": {"direct": 80}, "n_raw": 80, "n_toward_robot_dropped": 0, "center": [0.268, -0.128, 0.043], "graspgenx_s": 0.0, "n_grasps": 80, "ik_pre": 1, "ik_grasp": 0, "ik_both": 0, "ik_s": 10.15, "why": [], "tried": 0, "mode": null, "plan_s": 10.15}, {"gen": {"direct": 80}, "n_raw": 80, "n_toward_robot_dropped": 0, "center": [0.388, 0.017, 0.025], "graspgenx_s": 0.0, "n_grasps": 80, "ik_pre": 24, "ik_grasp": 43, "ik_both": 13, "ik_s": 4.27, "why": [], "via_up": 0.08, "mode": "ik", "tried": 1, "plan_s": 5.03}], "plan": {"mode": "ik", "grasp_xyz": [0.324, 0.082, 0.08], "approach_down": 0.57, "closing_vertical": 0.41, "gap_m": 0.095, "approach": {"steps": 176, "sec": 4.4}, "reach": {"steps": 51, "sec": 1.28}, "lift": {"steps": 30, "sec": 0.75}}, "result": "planned", "shown_target": 2, "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261219-200244-ik-chips"}

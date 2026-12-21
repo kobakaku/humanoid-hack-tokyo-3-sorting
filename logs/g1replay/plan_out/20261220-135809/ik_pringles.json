@@ -1,0 +1,98 @@
+{
+ "item": "pringles",
+ "waist": [
+  -0.002,
+  -0.023,
+  -0.041
+ ],
+ "basket": null,
+ "time": {
+  "basket_s": 0.863609790802002,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 2.03,
+  "total_s": 5.81
+ },
+ "look_renamed": 0,
+ "n_targets": 1,
+ "tries": [
+  {
+   "target": 0,
+   "yaw": -30.0,
+   "gen": {
+    "shape": 0,
+    "kind": "cylinder",
+    "n_pinch": 0,
+    "why": "cylinder: 12 x 5 cm, top -0.657; shape not fitted; 691 pinchable of 1000 tried, 0 kept; no pinchable width"
+   },
+   "n_raw": 0,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.59,
+    0.578,
+    -0.705
+   ],
+   "graspgenx_s": 0.69,
+   "n_grasps": 0
+  },
+  {
+   "target": 0,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 0,
+    "kind": "cylinder",
+    "n_pinch": 0,
+    "why": "cylinder: 12 x 5 cm, top -0.657; shape not fitted; 700 pinchable of 1000 tried, 0 kept; no pinchable width"
+   },
+   "n_raw": 0,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.59,
+    0.578,
+    -0.705
+   ],
+   "graspgenx_s": 0.68,
+   "n_grasps": 0
+  },
+  {
+   "target": 0,
+   "yaw": -45.0,
+   "gen": {
+    "shape": 0,
+    "kind": "cylinder",
+    "n_pinch": 0,
+    "why": "cylinder: 12 x 5 cm, top -0.657; shape not fitted; 668 pinchable of 1000 tried, 0 kept; no pinchable width"
+   },
+   "n_raw": 0,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.59,
+    0.578,
+    -0.705
+   ],
+   "graspgenx_s": 0.67,
+   "n_grasps": 0
+  },
+  {
+   "target": 0,
+   "yaw": 0.0,
+   "gen": {
+    "shape": 0,
+    "kind": "cylinder",
+    "n_pinch": 0,
+    "why": "cylinder: 12 x 5 cm, top -0.657; shape not fitted; 707 pinchable of 1000 tried, 0 kept; no pinchable width"
+   },
+   "n_raw": 0,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.59,
+    0.578,
+    -0.705
+   ],
+   "graspgenx_s": 0.67,
+   "n_grasps": 0
+  }
+ ],
+ "result": "no plan",
+ "shown_target": 0,
+ "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-135811-ik-pringles"
+}

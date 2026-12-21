@@ -1,0 +1,81 @@
+{
+ "name": "20261219-190711-ik-pringles",
+ "started": "2026-12-19 19:07:11",
+ "time_s": {},
+ "counts": {
+  "masks": 6,
+  "grasps_raw": 9,
+  "ik_ok": 0
+ },
+ "status": "fail",
+ "fail_stage": "ik",
+ "reason": "no IK-solvable grasp with a clear path (0 of 9 solve IK)",
+ "stage": "plan",
+ "events": [
+  {
+   "t": 1797674831.27,
+   "stage": "camera"
+  },
+  {
+   "t": 1797674831.33,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797674833.04,
+   "stage": "graspgenx",
+   "target": 0
+  },
+  {
+   "t": 1797674834.31,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 3
+  },
+  {
+   "t": 1797674844.7,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797674844.73,
+   "stage": "graspgenx",
+   "target": 1
+  },
+  {
+   "t": 1797674845.23,
+   "stage": "ik",
+   "target": 1,
+   "grasps": 9
+  },
+  {
+   "t": 1797674850.19,
+   "stage": "plan",
+   "ik_ok": 0
+  }
+ ],
+ "q_waist": [
+  0.008,
+  -0.009,
+  -0.056
+ ],
+ "q_left_arm": [
+  0.189,
+  0.186,
+  0.011,
+  1.22,
+  -0.07,
+  -0.02,
+  0.091
+ ],
+ "T_base_cam_xyz": [
+  0.03,
+  0.022,
+  0.476
+ ],
+ "target": 1,
+ "target_name": "pringles",
+ "table_z": null,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 18.9
+}

@@ -1,0 +1,11 @@
+{
+ "found": {},
+ "notes": [
+  "Sim: Image web_20261219-214840 has no markers (no saved frame has any yet): detection skipped"
+ ],
+ "yaws": [
+  -60,
+  60
+ ],
+ "sim": true
+}

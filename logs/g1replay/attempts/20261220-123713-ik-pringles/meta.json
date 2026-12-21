@@ -1,0 +1,151 @@
+{
+ "name": "20261220-123713-ik-pringles",
+ "started": "2026-12-20 12:37:13",
+ "time_s": {},
+ "counts": {
+  "masks": 14,
+  "grasps_raw": 61,
+  "ik_ok": 6,
+  "chosen": 44
+ },
+ "status": "ok",
+ "fail_stage": null,
+ "reason": "ik plan, grasp #44",
+ "stage": "cycle done",
+ "events": [
+  {
+   "t": 1797737833.58,
+   "stage": "camera"
+  },
+  {
+   "t": 1797737833.64,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797737836.19,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797737836.62,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 61,
+   "yaw": 0.0
+  },
+  {
+   "t": 1797737840.28,
+   "stage": "plan",
+   "ik_ok": 6
+  },
+  {
+   "t": 1797737844.14,
+   "stage": "stage",
+   "phase": "pick"
+  },
+  {
+   "t": 1797737844.14,
+   "stage": "plan start"
+  },
+  {
+   "t": 1797737844.66,
+   "stage": "open"
+  },
+  {
+   "t": 1797737845.67,
+   "stage": "approach"
+  },
+  {
+   "t": 1797737848.44,
+   "stage": "reach"
+  },
+  {
+   "t": 1797737850.26,
+   "stage": "close"
+  },
+  {
+   "t": 1797737853.15,
+   "stage": "grip",
+   "angle": 0.806720495223999,
+   "held": true
+  },
+  {
+   "t": 1797737854.56,
+   "stage": "lift"
+  },
+  {
+   "t": 1797737857.59,
+   "stage": "stage",
+   "phase": "check"
+  },
+  {
+   "t": 1797737857.59,
+   "stage": "checking grasp lift"
+  },
+  {
+   "t": 1797737860.0,
+   "stage": "grasp check",
+   "where": "lift",
+   "held": false,
+   "verdict": "empty",
+   "info": "n=3571, thr=1000, visible=True"
+  },
+  {
+   "t": 1797737860.0,
+   "stage": "stage",
+   "phase": "return"
+  },
+  {
+   "t": 1797737860.0,
+   "stage": "opening"
+  },
+  {
+   "t": 1797737861.02,
+   "stage": "returning to init"
+  },
+  {
+   "t": 1797737868.74,
+   "stage": "task",
+   "result": "retry",
+   "item": "pringles"
+  },
+  {
+   "t": 1797737868.74,
+   "stage": "stage",
+   "phase": "init"
+  },
+  {
+   "t": 1797737868.74,
+   "stage": "cycle done",
+   "result": "empty",
+   "placed": 1,
+   "empty": 2
+  }
+ ],
+ "q_waist": [
+  -0.004,
+  -0.027,
+  -0.017
+ ],
+ "q_left_arm": [
+  -1.747,
+  0.542,
+  -0.564,
+  1.428,
+  0.639,
+  0.075,
+  -1.149
+ ],
+ "T_base_cam_xyz": [
+  0.046,
+  0.029,
+  0.474
+ ],
+ "target": 0,
+ "target_name": "pringles",
+ "table_z": -0.1368141539088543,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 10.5
+}

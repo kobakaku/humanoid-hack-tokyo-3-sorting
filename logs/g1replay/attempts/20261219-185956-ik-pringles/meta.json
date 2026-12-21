@@ -1,0 +1,44 @@
+{
+ "name": "20261219-185956-ik-pringles",
+ "started": "2026-12-19 18:59:56",
+ "time_s": {},
+ "counts": {
+  "masks": 4
+ },
+ "status": "fail",
+ "fail_stage": "sam3",
+ "reason": "pringles not seen",
+ "stage": "sam3",
+ "events": [
+  {
+   "t": 1797674396.7,
+   "stage": "camera"
+  },
+  {
+   "t": 1797674396.75,
+   "stage": "sam3"
+  }
+ ],
+ "q_waist": [
+  -0.004,
+  0.007,
+  -0.06
+ ],
+ "q_left_arm": [
+  0.151,
+  0.186,
+  -0.02,
+  1.198,
+  -0.012,
+  -0.028,
+  0.072
+ ],
+ "T_base_cam_xyz": [
+  0.028,
+  0.014,
+  0.477
+ ],
+ "target": null,
+ "target_name": "pringles",
+ "total_s": 1.6
+}

@@ -1,0 +1,68 @@
+{
+ "item": "chips",
+ "waist": [
+  -0.004,
+  0.008,
+  -0.061
+ ],
+ "basket": null,
+ "time": {
+  "basket_s": 12.702325582504272,
+  "graspgenx_load_s": 1.9300580024719238,
+  "ik_load_s": 4.055242300033569,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 1.62
+ },
+ "n_targets": 5,
+ "tries": [
+  {
+   "gen": {
+    "raw": 400,
+    "min_down": 279,
+    "clear": 72,
+    "ths": 0.02
+   },
+   "n_raw": 72,
+   "n_toward_robot_dropped": 11,
+   "center": [
+    0.328,
+    0.073,
+    0.081
+   ],
+   "graspgenx_s": 1.02,
+   "n_grasps": 61,
+   "ik_pre": 22,
+   "ik_grasp": 29,
+   "ik_both": 10,
+   "ik_s": 10.16,
+   "mode": "ik",
+   "tried": 3,
+   "plan_s": 10.2
+  }
+ ],
+ "plan": {
+  "mode": "ik",
+  "grasp_xyz": [
+   0.2809999883174896,
+   0.23999999463558197,
+   0.20100000500679016
+  ],
+  "approach_down": 0.89,
+  "closing_vertical": 0.4,
+  "gap_m": 0.085,
+  "approach": {
+   "steps": 96,
+   "sec": 2.4
+  },
+  "reach": {
+   "steps": 45,
+   "sec": 1.12
+  },
+  "lift": {
+   "steps": 31,
+   "sec": 0.78
+  }
+ },
+ "result": "planned",
+ "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261219-190046-ik-chips"
+}

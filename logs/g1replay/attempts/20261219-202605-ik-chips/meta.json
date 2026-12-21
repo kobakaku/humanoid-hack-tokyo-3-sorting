@@ -1,0 +1,103 @@
+{
+ "name": "20261219-202605-ik-chips",
+ "started": "2026-12-19 20:26:05",
+ "time_s": {},
+ "counts": {
+  "masks": 17,
+  "grasps_raw": 80,
+  "ik_ok": 9,
+  "chosen": 44
+ },
+ "status": "ok",
+ "fail_stage": null,
+ "reason": "ik plan, grasp #44",
+ "stage": "released",
+ "events": [
+  {
+   "t": 1797679565.43,
+   "stage": "camera"
+  },
+  {
+   "t": 1797679565.48,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797679567.43,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "direct"
+  },
+  {
+   "t": 1797679567.44,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 80
+  },
+  {
+   "t": 1797679569.94,
+   "stage": "plan",
+   "ik_ok": 9
+  },
+  {
+   "t": 1797679579.96,
+   "stage": "init path"
+  },
+  {
+   "t": 1797679592.96,
+   "stage": "plan start"
+  },
+  {
+   "t": 1797679593.47,
+   "stage": "open"
+  },
+  {
+   "t": 1797679594.48,
+   "stage": "approach"
+  },
+  {
+   "t": 1797679598.47,
+   "stage": "reach"
+  },
+  {
+   "t": 1797679602.48,
+   "stage": "close"
+  },
+  {
+   "t": 1797679604.0,
+   "stage": "lift"
+  },
+  {
+   "t": 1797679605.94,
+   "stage": "holding"
+  },
+  {
+   "t": 1797679692.06,
+   "stage": "released"
+  }
+ ],
+ "q_waist": [
+  -0.002,
+  0.021,
+  -0.031
+ ],
+ "q_left_arm": [
+  0.187,
+  0.156,
+  0.009,
+  1.179,
+  -0.01,
+  -0.021,
+  0.101
+ ],
+ "T_base_cam_xyz": [
+  0.04,
+  0.008,
+  0.476
+ ],
+ "target": 13,
+ "target_name": "chips",
+ "table_z": -0.1833064067290887,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 4.6
+}

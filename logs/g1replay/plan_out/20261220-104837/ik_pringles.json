@@ -1,0 +1,225 @@
+{
+ "item": "pringles",
+ "waist": [
+  -0.004,
+  -0.021,
+  -0.013
+ ],
+ "basket": {
+  "center": [
+   0.5600224733352661,
+   -0.009876489639282227
+  ],
+  "size": [
+   0.4182951748371124,
+   0.5258079171180725
+  ],
+  "deg": 13.053888320922852,
+  "rim": 0.1150121543582854,
+  "floor": -0.1379878456417146
+ },
+ "time": {
+  "basket_s": 2.02750563621521,
+  "ik_load_s": 22.940069913864136,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 4.28,
+  "total_s": 77.75
+ },
+ "look_renamed": 0,
+ "n_targets": 2,
+ "tries": [
+  {
+   "target": 0,
+   "yaw": -30.0,
+   "gen": {
+    "shape": 63,
+    "kind": "cylinder",
+    "n_pinch": 63,
+    "why": "cylinder: 8 x 4 cm, top -0.061; 106 pinchable of 400 tried, 63 kept"
+   },
+   "n_raw": 63,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.558,
+    0.118,
+    -0.066
+   ],
+   "graspgenx_s": 0.28,
+   "n_grasps": 63,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 6.47,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 6.47
+  },
+  {
+   "target": 1,
+   "yaw": -30.0,
+   "gen": {
+    "shape": 87,
+    "kind": "cylinder",
+    "n_pinch": 87,
+    "why": "cylinder: 10 x 6 cm, top +0.057; 142 pinchable of 200 tried, 87 kept"
+   },
+   "n_raw": 87,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.518,
+    -0.11,
+    0.047
+   ],
+   "graspgenx_s": 0.2,
+   "n_grasps": 87,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 6.61,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 6.61
+  },
+  {
+   "target": 0,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 57,
+    "kind": "cylinder",
+    "n_pinch": 57,
+    "why": "cylinder: 8 x 4 cm, top -0.061; 95 pinchable of 400 tried, 57 kept"
+   },
+   "n_raw": 57,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.558,
+    0.118,
+    -0.066
+   ],
+   "graspgenx_s": 0.28,
+   "n_grasps": 57,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 7.02,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 7.02
+  },
+  {
+   "target": 1,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 83,
+    "kind": "cylinder",
+    "n_pinch": 83,
+    "why": "cylinder: 10 x 6 cm, top +0.057; 135 pinchable of 200 tried, 83 kept"
+   },
+   "n_raw": 83,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.518,
+    -0.11,
+    0.047
+   ],
+   "graspgenx_s": 0.19,
+   "n_grasps": 83,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 6.54,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 6.54
+  },
+  {
+   "target": 0,
+   "yaw": -45.0,
+   "gen": {
+    "shape": 62,
+    "kind": "cylinder",
+    "n_pinch": 62,
+    "why": "cylinder: 8 x 4 cm, top -0.061; 98 pinchable of 400 tried, 62 kept"
+   },
+   "n_raw": 62,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.558,
+    0.118,
+    -0.066
+   ],
+   "graspgenx_s": 0.29,
+   "n_grasps": 62,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 6.41,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 6.41
+  },
+  {
+   "target": 1,
+   "yaw": -45.0,
+   "gen": {
+    "shape": 88,
+    "kind": "cylinder",
+    "n_pinch": 88,
+    "why": "cylinder: 10 x 6 cm, top +0.057; 135 pinchable of 200 tried, 88 kept"
+   },
+   "n_raw": 88,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.518,
+    -0.11,
+    0.047
+   ],
+   "graspgenx_s": 0.19,
+   "n_grasps": 88,
+   "ik_pre": 4,
+   "ik_grasp": 13,
+   "ik_both": 0,
+   "ik_s": 6.68,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 6.68
+  },
+  {
+   "target": 0,
+   "yaw": 0.0,
+   "gen": {
+    "shape": 55,
+    "kind": "cylinder",
+    "n_pinch": 55,
+    "why": "cylinder: 8 x 4 cm, top -0.061; 88 pinchable of 400 tried, 55 kept"
+   },
+   "n_raw": 55,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.558,
+    0.118,
+    -0.066
+   ],
+   "graspgenx_s": 0.29,
+   "n_grasps": 55,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 6.44,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 6.44
+  }
+ ],
+ "budget_hit": true,
+ "result": "no plan",
+ "shown_target": 0,
+ "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-104903-ik-pringles"
+}

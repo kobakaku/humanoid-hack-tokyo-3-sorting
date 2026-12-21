@@ -1,0 +1,265 @@
+{
+ "name": "20261220-161054-ik-chips",
+ "started": "2026-12-20 16:10:54",
+ "time_s": {},
+ "counts": {
+  "masks": 14,
+  "grasps_raw": 70,
+  "ik_ok": 0
+ },
+ "status": "fail",
+ "fail_stage": "ik",
+ "reason": "no grasp solves IK (0 of 70)",
+ "stage": "plan",
+ "events": [
+  {
+   "t": 1797750654.89,
+   "stage": "camera"
+  },
+  {
+   "t": 1797750654.94,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797750657.22,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797750657.62,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 70,
+   "yaw": 0.0
+  },
+  {
+   "t": 1797750660.87,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797750660.92,
+   "stage": "graspgenx",
+   "target": 1,
+   "mode": "shape"
+  },
+  {
+   "t": 1797750661.82,
+   "stage": "ik",
+   "target": 1,
+   "grasps": 96,
+   "yaw": 0.0
+  },
+  {
+   "t": 1797750665.18,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797750665.23,
+   "stage": "graspgenx",
+   "target": 2,
+   "mode": "shape"
+  },
+  {
+   "t": 1797750665.95,
+   "stage": "ik",
+   "target": 2,
+   "grasps": 9,
+   "yaw": 0.0
+  },
+  {
+   "t": 1797750669.4,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797750669.45,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797750669.82,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 77,
+   "yaw": -30.0
+  },
+  {
+   "t": 1797750673.15,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797750673.2,
+   "stage": "graspgenx",
+   "target": 1,
+   "mode": "shape"
+  },
+  {
+   "t": 1797750673.99,
+   "stage": "ik",
+   "target": 1,
+   "grasps": 94,
+   "yaw": -30.0
+  },
+  {
+   "t": 1797750677.46,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797750677.51,
+   "stage": "graspgenx",
+   "target": 2,
+   "mode": "shape"
+  },
+  {
+   "t": 1797750678.23,
+   "stage": "ik",
+   "target": 2,
+   "grasps": 3,
+   "yaw": -30.0
+  },
+  {
+   "t": 1797750681.44,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797750681.49,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797750681.87,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 70,
+   "yaw": -15.0
+  },
+  {
+   "t": 1797750685.27,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797750685.32,
+   "stage": "graspgenx",
+   "target": 1,
+   "mode": "shape"
+  },
+  {
+   "t": 1797750686.07,
+   "stage": "ik",
+   "target": 1,
+   "grasps": 93,
+   "yaw": -15.0
+  },
+  {
+   "t": 1797750689.41,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797750689.46,
+   "stage": "graspgenx",
+   "target": 2,
+   "mode": "shape"
+  },
+  {
+   "t": 1797750690.19,
+   "stage": "ik",
+   "target": 2,
+   "grasps": 2,
+   "yaw": -15.0
+  },
+  {
+   "t": 1797750693.76,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797750693.81,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797750694.19,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 80,
+   "yaw": -45.0
+  },
+  {
+   "t": 1797750697.76,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797750697.81,
+   "stage": "graspgenx",
+   "target": 1,
+   "mode": "shape"
+  },
+  {
+   "t": 1797750698.62,
+   "stage": "ik",
+   "target": 1,
+   "grasps": 88,
+   "yaw": -45.0
+  },
+  {
+   "t": 1797750701.9,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797750701.95,
+   "stage": "graspgenx",
+   "target": 2,
+   "mode": "shape"
+  },
+  {
+   "t": 1797750702.66,
+   "stage": "ik",
+   "target": 2,
+   "grasps": 1,
+   "yaw": -45.0
+  },
+  {
+   "t": 1797750706.18,
+   "stage": "plan",
+   "ik_ok": 0
+  }
+ ],
+ "q_waist": [
+  0.008,
+  -0.045,
+  -0.02
+ ],
+ "q_left_arm": [
+  0.308,
+  0.346,
+  -0.096,
+  1.101,
+  0.043,
+  0.087,
+  -0.023
+ ],
+ "T_base_cam_xyz": [
+  0.045,
+  0.037,
+  0.474
+ ],
+ "target": 4,
+ "target_name": "chips",
+ "table_z": -0.1979312267668552,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 51.3
+}

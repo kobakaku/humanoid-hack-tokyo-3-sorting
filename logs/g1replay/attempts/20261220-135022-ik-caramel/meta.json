@@ -1,0 +1,121 @@
+{
+ "name": "20261220-135022-ik-caramel",
+ "started": "2026-12-20 13:50:22",
+ "time_s": {},
+ "counts": {
+  "masks": 16,
+  "grasps_raw": 23,
+  "ik_ok": 0
+ },
+ "status": "fail",
+ "fail_stage": "ik",
+ "reason": "no grasp solves IK (0 of 23)",
+ "stage": "plan",
+ "events": [
+  {
+   "t": 1797742222.26,
+   "stage": "camera"
+  },
+  {
+   "t": 1797742222.32,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797742224.85,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797742225.34,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 23,
+   "yaw": 0.0
+  },
+  {
+   "t": 1797742228.62,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797742228.67,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797742229.65,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 44,
+   "yaw": -15.0
+  },
+  {
+   "t": 1797742232.89,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797742232.94,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797742233.92,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 47,
+   "yaw": -30.0
+  },
+  {
+   "t": 1797742237.17,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797742237.22,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797742238.73,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 34,
+   "yaw": -45.0
+  },
+  {
+   "t": 1797742241.97,
+   "stage": "plan",
+   "ik_ok": 0
+  }
+ ],
+ "q_waist": [
+  -0.003,
+  -0.025,
+  -0.031
+ ],
+ "q_left_arm": [
+  0.292,
+  0.211,
+  -0.02,
+  0.98,
+  0.108,
+  0.034,
+  -0.019
+ ],
+ "T_base_cam_xyz": [
+  0.04,
+  0.028,
+  0.475
+ ],
+ "target": 15,
+ "target_name": "caramel",
+ "table_z": -0.16049792355636572,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 19.7
+}

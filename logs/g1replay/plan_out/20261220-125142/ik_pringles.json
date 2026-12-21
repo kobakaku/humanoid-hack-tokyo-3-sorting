@@ -1,0 +1,32 @@
+{
+ "item": "pringles",
+ "waist": [
+  -0.004,
+  -0.029,
+  -0.007
+ ],
+ "basket": {
+  "center": [
+   0.840714693069458,
+   0.023632168769836426
+  ],
+  "size": [
+   0.14680980145931244,
+   0.4717864394187927
+  ],
+  "deg": 3.2616782188415527,
+  "rim": 0.13663333077312886,
+  "floor": -0.11636666922687114
+ },
+ "time": {
+  "basket_s": 0.9778070449829102,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 1.91,
+  "total_s": 3.04
+ },
+ "look_renamed": 1,
+ "n_targets": 0,
+ "tries": [],
+ "result": "item not seen",
+ "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-125143-ik-pringles"
+}

@@ -1,0 +1,250 @@
+{
+ "item": "caramel",
+ "waist": [
+  -0.004,
+  -0.021,
+  -0.014
+ ],
+ "basket": {
+  "center": [
+   0.4410591721534729,
+   0.06693419814109802
+  ],
+  "size": [
+   0.37833651900291443,
+   0.4812692105770111
+  ],
+  "deg": 6.6771135330200195,
+  "rim": 0.10555617989967148,
+  "floor": -0.14744382010032853
+ },
+ "time": {
+  "basket_s": 1.1773641109466553,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 2.55,
+  "total_s": 39.49
+ },
+ "look_renamed": 0,
+ "n_targets": 2,
+ "tries": [
+  {
+   "target": 0,
+   "yaw": 0.0,
+   "gen": {
+    "shape": 26,
+    "kind": "box",
+    "n_pinch": 26,
+    "why": "box: 7 x 5 cm, top +0.002; fitted (99 % of the points on it, 1.8 mm off), 0 grips on the fitted shape; 27 pinchable of 400 tried, 26 kept"
+   },
+   "n_raw": 26,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.558,
+    0.01,
+    -0.004
+   ],
+   "graspgenx_s": 0.38,
+   "n_grasps": 26,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 3.41,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 3.41
+  },
+  {
+   "target": 1,
+   "yaw": 0.0,
+   "gen": {
+    "shape": 7,
+    "kind": "box",
+    "n_pinch": 0,
+    "why": "box: 8 x 4 cm, top +0.095; fitted (100 % of the points on it, 1.6 mm off), 0 grips on the fitted shape; 0 pinchable of 400 tried, 0 kept, 7 press-in; no pinchable width"
+   },
+   "n_raw": 7,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.559,
+    0.259,
+    0.09
+   ],
+   "graspgenx_s": 0.81,
+   "n_grasps": 7,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 3.34,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 3.34
+  },
+  {
+   "target": 0,
+   "yaw": -30.0,
+   "gen": {
+    "shape": 38,
+    "kind": "box",
+    "n_pinch": 38,
+    "why": "box: 7 x 5 cm, top +0.002; fitted (99 % of the points on it, 1.9 mm off), 0 grips on the fitted shape; 38 pinchable of 400 tried, 38 kept"
+   },
+   "n_raw": 38,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.558,
+    0.01,
+    -0.004
+   ],
+   "graspgenx_s": 0.4,
+   "n_grasps": 38,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 3.59,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 3.59
+  },
+  {
+   "target": 1,
+   "yaw": -30.0,
+   "gen": {
+    "shape": 9,
+    "kind": "box",
+    "n_pinch": 0,
+    "why": "box: 8 x 4 cm, top +0.095; fitted (100 % of the points on it, 1.7 mm off), 0 grips on the fitted shape; 0 pinchable of 400 tried, 0 kept, 9 press-in; no pinchable width"
+   },
+   "n_raw": 9,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.559,
+    0.259,
+    0.09
+   ],
+   "graspgenx_s": 0.83,
+   "n_grasps": 9,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 3.42,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 3.42
+  },
+  {
+   "target": 0,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 31,
+    "kind": "box",
+    "n_pinch": 31,
+    "why": "box: 7 x 5 cm, top +0.002; fitted (98 % of the points on it, 1.8 mm off), 0 grips on the fitted shape; 32 pinchable of 400 tried, 31 kept"
+   },
+   "n_raw": 31,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.558,
+    0.01,
+    -0.004
+   ],
+   "graspgenx_s": 0.4,
+   "n_grasps": 31,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 3.41,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 3.41
+  },
+  {
+   "target": 1,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 6,
+    "kind": "box",
+    "n_pinch": 0,
+    "why": "box: 8 x 4 cm, top +0.095; fitted (100 % of the points on it, 1.7 mm off), 0 grips on the fitted shape; 0 pinchable of 400 tried, 0 kept, 6 press-in; no pinchable width"
+   },
+   "n_raw": 6,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.559,
+    0.259,
+    0.09
+   ],
+   "graspgenx_s": 0.81,
+   "n_grasps": 6,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 3.35,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 3.35
+  },
+  {
+   "target": 0,
+   "yaw": -45.0,
+   "gen": {
+    "shape": 31,
+    "kind": "box",
+    "n_pinch": 31,
+    "why": "box: 7 x 5 cm, top +0.002; fitted (98 % of the points on it, 1.8 mm off), 0 grips on the fitted shape; 33 pinchable of 400 tried, 31 kept"
+   },
+   "n_raw": 31,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.558,
+    0.01,
+    -0.004
+   ],
+   "graspgenx_s": 0.41,
+   "n_grasps": 31,
+   "ik_pre": 11,
+   "ik_grasp": 2,
+   "ik_both": 0,
+   "ik_s": 6.92,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 6.92
+  },
+  {
+   "target": 1,
+   "yaw": -45.0,
+   "gen": {
+    "shape": 8,
+    "kind": "box",
+    "n_pinch": 0,
+    "why": "box: 8 x 4 cm, top +0.095; fitted (100 % of the points on it, 1.6 mm off), 0 grips on the fitted shape; 0 pinchable of 200 tried, 0 kept, 8 press-in; no pinchable width"
+   },
+   "n_raw": 8,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.559,
+    0.259,
+    0.09
+   ],
+   "graspgenx_s": 0.43,
+   "n_grasps": 8,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 3.17,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 3.17
+  }
+ ],
+ "result": "no plan",
+ "shown_target": 0,
+ "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-152931-ik-caramel"
+}

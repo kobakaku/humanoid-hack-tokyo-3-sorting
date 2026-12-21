@@ -1,0 +1,169 @@
+{
+ "name": "20261220-123833-ik-pringles",
+ "started": "2026-12-20 12:38:33",
+ "time_s": {},
+ "counts": {
+  "masks": 15,
+  "grasps_raw": 0,
+  "ik_ok": 0
+ },
+ "status": "fail",
+ "fail_stage": "ik",
+ "reason": "no grasp solves IK (0 of 0)",
+ "stage": "graspgenx",
+ "events": [
+  {
+   "t": 1797737913.61,
+   "stage": "camera"
+  },
+  {
+   "t": 1797737913.66,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797737916.03,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797737916.9,
+   "stage": "graspgenx",
+   "target": 1,
+   "mode": "shape"
+  },
+  {
+   "t": 1797737917.69,
+   "stage": "ik",
+   "target": 1,
+   "grasps": 3,
+   "yaw": -15.0
+  },
+  {
+   "t": 1797737921.23,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797737921.27,
+   "stage": "graspgenx",
+   "target": 2,
+   "mode": "shape"
+  },
+  {
+   "t": 1797737921.74,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797737922.6,
+   "stage": "graspgenx",
+   "target": 1,
+   "mode": "shape"
+  },
+  {
+   "t": 1797737923.46,
+   "stage": "ik",
+   "target": 1,
+   "grasps": 10,
+   "yaw": -30.0
+  },
+  {
+   "t": 1797737927.28,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797737927.33,
+   "stage": "graspgenx",
+   "target": 2,
+   "mode": "shape"
+  },
+  {
+   "t": 1797737927.89,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797737928.76,
+   "stage": "graspgenx",
+   "target": 1,
+   "mode": "shape"
+  },
+  {
+   "t": 1797737929.55,
+   "stage": "ik",
+   "target": 1,
+   "grasps": 4,
+   "yaw": -45.0
+  },
+  {
+   "t": 1797737933.2,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797737933.25,
+   "stage": "graspgenx",
+   "target": 2,
+   "mode": "shape"
+  },
+  {
+   "t": 1797737933.55,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797737934.44,
+   "stage": "graspgenx",
+   "target": 1,
+   "mode": "shape"
+  },
+  {
+   "t": 1797737935.25,
+   "stage": "ik",
+   "target": 1,
+   "grasps": 2,
+   "yaw": 0.0
+  },
+  {
+   "t": 1797737938.66,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797737938.71,
+   "stage": "graspgenx",
+   "target": 2,
+   "mode": "shape"
+  }
+ ],
+ "q_waist": [
+  -0.004,
+  -0.024,
+  -0.016
+ ],
+ "q_left_arm": [
+  -1.745,
+  0.541,
+  -0.564,
+  1.428,
+  0.647,
+  0.069,
+  -1.146
+ ],
+ "T_base_cam_xyz": [
+  0.047,
+  0.028,
+  0.474
+ ],
+ "target": 1,
+ "target_name": "pringles",
+ "table_z": -0.13407162736645142,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 25.6
+}

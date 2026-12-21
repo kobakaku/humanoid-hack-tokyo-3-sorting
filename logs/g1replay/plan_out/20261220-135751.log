@@ -1,0 +1,5 @@
+BatchIK: building for {'waist_yaw_joint': -0.002, 'waist_roll_joint': -0.024, 'waist_pitch_joint': -0.041}
+{"start_q": [-1.871, 0.563, -0.556, 1.405, 0.646, 0.071, -1.145], "start_tcp": [0.45399999618530273, 0.19499999284744263, 0.382999986410141], "start_hits_basket": 0}
+{"attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-135804-ik-pringles"}
+{"item": "pringles", "waist": [-0.002, -0.024, -0.041], "basket": null, "look_renamed": 0, "n_targets": 0, "tries": [], "result": "item not seen", "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-135804-ik-pringles"}
+{"plan_server": {"exit": 0, "s": 14.17}}

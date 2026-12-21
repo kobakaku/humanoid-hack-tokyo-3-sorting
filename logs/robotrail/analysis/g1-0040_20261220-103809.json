@@ -1,0 +1,1 @@
+{"key": "77a9a1f1e000827367c0cac6757f120a98adc58f13e49e711000b334f7fa46ee", "text": "5 plans failed in a row (plan refused: waist now [0.0, 0.0, 0.0] but the plan was made at [-0.004, -0.051, -0.021])\nNext check: Compare the first operator cancellation with the plan completion time and look for an executor handoff in the service log."}

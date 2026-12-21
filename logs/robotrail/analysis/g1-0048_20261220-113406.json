@@ -1,0 +1,1 @@
+{"key": "ce92f29f17d05e6bffae8e3319fb76d52a3dd84b68e4c821e2ca572a9a0e48d7", "text": "Left shoulder pitch changed by 1.74 rad during planning.\nNext check: Compare the measured arm motion with the commanded hold, controller timing and motor fault logs before another real run."}

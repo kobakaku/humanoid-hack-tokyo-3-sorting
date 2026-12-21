@@ -1,0 +1,139 @@
+{
+ "item": "chips",
+ "waist": [
+  -0.029,
+  0.015,
+  -0.026
+ ],
+ "basket": {
+  "center": [
+   0.4214975833892822,
+   -0.020069748163223267
+  ],
+  "size": [
+   0.3790492117404938,
+   0.5204979777336121
+  ],
+  "deg": 0.6854292750358582,
+  "rim": 0.0705875627749137,
+  "floor": -0.18241243722508632
+ },
+ "time": {
+  "basket_s": 0.8014276027679443,
+  "ik_load_s": 9.402991533279419,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 1.82,
+  "total_s": 25.39
+ },
+ "n_targets": 11,
+ "tries": [
+  {
+   "gen": {
+    "direct": 80
+   },
+   "n_raw": 80,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.308,
+    0.119,
+    0.019
+   ],
+   "graspgenx_s": 0.01,
+   "n_grasps": 80,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.49,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.49
+  },
+  {
+   "gen": {
+    "direct": 80
+   },
+   "n_raw": 80,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.512,
+    0.024,
+    0.023
+   ],
+   "graspgenx_s": 0.0,
+   "n_grasps": 80,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.49,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.49
+  },
+  {
+   "gen": {
+    "direct": 80
+   },
+   "n_raw": 80,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.42,
+    0.018,
+    -0.003
+   ],
+   "graspgenx_s": 0.0,
+   "n_grasps": 80,
+   "ik_pre": 45,
+   "ik_grasp": 9,
+   "ik_both": 3,
+   "ik_s": 2.51,
+   "why": [
+    {
+     "grasp": 66,
+     "approach hits": {
+      "wall_a-": 3
+     },
+     "via": "none clear"
+    },
+    {
+     "grasp": 64,
+     "approach hits": {
+      "wall_a-": 2
+     },
+     "via": "none clear"
+    }
+   ],
+   "mode": "ik",
+   "tried": 3,
+   "plan_s": 8.0,
+   "retreat": "over"
+  }
+ ],
+ "plan": {
+  "mode": "ik",
+  "grasp_xyz": [
+   0.346,
+   0.045,
+   0.082
+  ],
+  "approach_down": 0.71,
+  "closing_vertical": 0.59,
+  "gap_m": 0.095,
+  "approach": {
+   "steps": 174,
+   "sec": 4.35
+  },
+  "reach": {
+   "steps": 81,
+   "sec": 2.02
+  },
+  "lift": {
+   "steps": 43,
+   "sec": 1.07
+  }
+ },
+ "result": "planned",
+ "shown_target": 2,
+ "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261219-204114-ik-chips"
+}

@@ -1,0 +1,64 @@
+{
+ "item": "pringles",
+ "waist": [
+  -0.03,
+  -0.006,
+  -0.063
+ ],
+ "basket": null,
+ "time": {
+  "basket_s": 13.621885538101196,
+  "graspgenx_load_s": 2.1068193912506104,
+  "ik_load_s": 4.013225078582764,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 1.64
+ },
+ "n_targets": 2,
+ "tries": [
+  {
+   "gen": {
+    "raw": 400,
+    "min_down": 178,
+    "clear": 6,
+    "ths": 0.02
+   },
+   "n_raw": 6,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.464,
+    -0.07,
+    -0.038
+   ],
+   "graspgenx_s": 1.16,
+   "n_grasps": 6,
+   "ik_pre": 1,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 13.14,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 13.14
+  },
+  {
+   "gen": {
+    "raw": 400,
+    "min_down": 110,
+    "clear": 0,
+    "ths": 0.005
+   },
+   "n_raw": 0,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.424,
+    -0.123,
+    -0.102
+   ],
+   "graspgenx_s": 1.27,
+   "n_grasps": 0
+  }
+ ],
+ "result": "no plan",
+ "shown_target": 0,
+ "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261219-191858-ik-pringles"
+}

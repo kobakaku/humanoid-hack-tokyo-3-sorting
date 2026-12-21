@@ -1,0 +1,108 @@
+{
+ "item": "pringles",
+ "waist": [
+  -0.014,
+  -0.03,
+  -0.017
+ ],
+ "basket": {
+  "center": [
+   0.45834481716156006,
+   -0.051844894886016846
+  ],
+  "size": [
+   0.5066460371017456,
+   0.426548033952713
+  ],
+  "deg": 82.22813415527344,
+  "rim": 0.0857329688490175,
+  "floor": -0.16726703115098251
+ },
+ "time": {
+  "basket_s": 0.7318975925445557,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 1.83,
+  "total_s": 11.27
+ },
+ "n_targets": 5,
+ "tries": [
+  {
+   "gen": {
+    "raw": 400,
+    "min_down": 100,
+    "clear": 52,
+    "ths": 0.02
+   },
+   "n_raw": 52,
+   "n_toward_robot_dropped": 6,
+   "center": [
+    0.356,
+    0.006,
+    0.001
+   ],
+   "graspgenx_s": 0.3,
+   "n_grasps": 46,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.49,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.49
+  },
+  {
+   "gen": {
+    "raw": 400,
+    "min_down": 108,
+    "clear": 59,
+    "ths": 0.02
+   },
+   "n_raw": 59,
+   "n_toward_robot_dropped": 9,
+   "center": [
+    0.475,
+    0.08,
+    -0.014
+   ],
+   "graspgenx_s": 0.36,
+   "n_grasps": 50,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.49,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.49
+  },
+  {
+   "gen": {
+    "raw": 400,
+    "min_down": 25,
+    "clear": 17,
+    "ths": 0.02
+   },
+   "n_raw": 17,
+   "n_toward_robot_dropped": 1,
+   "center": [
+    0.352,
+    -0.066,
+    -0.022
+   ],
+   "graspgenx_s": 0.24,
+   "n_grasps": 16,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.49,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.49
+  }
+ ],
+ "result": "no plan",
+ "shown_target": 0,
+ "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261219-203823-ik-pringles"
+}

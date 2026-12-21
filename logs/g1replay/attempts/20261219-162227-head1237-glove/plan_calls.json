@@ -1,0 +1,26 @@
+[
+ {
+  "n_targets": 10,
+  "ok": false,
+  "s": 0.46,
+  "path_s": null
+ },
+ {
+  "n_targets": 10,
+  "ok": false,
+  "s": 0.42,
+  "path_s": null
+ },
+ {
+  "n_targets": 10,
+  "ok": false,
+  "s": 0.45,
+  "path_s": null
+ },
+ {
+  "n_targets": 10,
+  "ok": false,
+  "s": 0.35,
+  "path_s": null
+ }
+]

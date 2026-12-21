@@ -1,0 +1,76 @@
+{
+ "name": "20261219-184229-ik-chips",
+ "started": "2026-12-19 18:42:29",
+ "time_s": {},
+ "counts": {
+  "masks": 6,
+  "grasps_raw": 0,
+  "ik_ok": 0
+ },
+ "status": "fail",
+ "fail_stage": "ik",
+ "reason": "no IK-solvable grasp with a clear path (0 of 0 solve IK)",
+ "stage": "dry-run",
+ "events": [
+  {
+   "t": 1797673349.75,
+   "stage": "camera"
+  },
+  {
+   "t": 1797673349.82,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797673362.42,
+   "stage": "graspgenx",
+   "target": 0
+  },
+  {
+   "t": 1797673363.65,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 8
+  },
+  {
+   "t": 1797673373.94,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797673373.95,
+   "stage": "graspgenx",
+   "target": 1
+  },
+  {
+   "t": 1797673376.78,
+   "stage": "dry-run",
+   "ok": true,
+   "busy": false
+  }
+ ],
+ "q_waist": [
+  -0.017,
+  0.017,
+  -0.053
+ ],
+ "q_left_arm": [
+  0.17,
+  0.156,
+  0.002,
+  1.18,
+  -0.012,
+  -0.02,
+  0.094
+ ],
+ "T_base_cam_xyz": [
+  0.031,
+  0.01,
+  0.477
+ ],
+ "target": 3,
+ "target_name": "chips",
+ "table_z": -0.12,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 24.9
+}

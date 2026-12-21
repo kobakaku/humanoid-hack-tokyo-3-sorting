@@ -1,0 +1,100 @@
+{
+ "item": "chips",
+ "waist": [
+  -0.014,
+  0.003,
+  -0.049
+ ],
+ "basket": {
+  "center": [
+   0.4489594101905823,
+   -0.03555649518966675
+  ],
+  "size": [
+   0.41414621472358704,
+   0.520459771156311
+  ],
+  "deg": 1.8725531101226807,
+  "rim": 0.0766435681803233,
+  "floor": -0.1763564318196767
+ },
+ "time": {
+  "basket_s": 0.7700865268707275,
+  "ik_load_s": 9.164381980895996,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 1.67,
+  "total_s": 11.96
+ },
+ "n_targets": 10,
+ "tries": [
+  {
+   "gen": {
+    "direct": 80
+   },
+   "n_raw": 80,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.356,
+    0.142,
+    0.058
+   ],
+   "graspgenx_s": 0.01,
+   "n_grasps": 80,
+   "ik_pre": 31,
+   "ik_grasp": 21,
+   "ik_both": 12,
+   "ik_s": 0.07,
+   "why": [],
+   "mode": "ik",
+   "tried": 1,
+   "lift_m": 0.28,
+   "lift_stop": "top",
+   "plan_s": 0.22,
+   "retreat": "over",
+   "turn": {
+    "deg": -45.0,
+    "arm_ok": true,
+    "arm_stop_deg": null,
+    "item_ok": true,
+    "item_stop_deg": null
+   }
+  }
+ ],
+ "plan": {
+  "mode": "ik",
+  "grasp_xyz": [
+   0.323,
+   0.175,
+   0.161
+  ],
+  "approach_down": 0.91,
+  "closing_vertical": 0.28,
+  "gap_m": 0.095,
+  "approach": {
+   "steps": 69,
+   "sec": 1.73
+  },
+  "reach": {
+   "steps": 28,
+   "sec": 0.7
+  },
+  "lift": {
+   "steps": 105,
+   "sec": 2.62
+  },
+  "tcp_xyz": [
+   0.356,
+   0.142,
+   0.06
+  ],
+  "lift_m": 0.28,
+  "turn": {
+   "deg": -45.0,
+   "arm_ok": true,
+   "arm_stop_deg": null,
+   "item_ok": true,
+   "item_stop_deg": null
+  }
+ },
+ "result": "planned"
+}

@@ -1,0 +1,170 @@
+{
+ "item": "chips",
+ "waist": [
+  -0.002,
+  -0.018,
+  -0.031
+ ],
+ "basket": {
+  "center": [
+   0.4555302560329437,
+   0.04140561819076538
+  ],
+  "size": [
+   0.38747963309288025,
+   0.527864396572113
+  ],
+  "deg": 7.938993453979492,
+  "rim": 0.09832416336775178,
+  "floor": -0.1546758366322482
+ },
+ "time": {
+  "basket_s": 0.9058279991149902,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 2.47,
+  "total_s": 19.01
+ },
+ "look_renamed": 0,
+ "n_targets": 12,
+ "tries": [
+  {
+   "target": 0,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 95,
+    "kind": "bag",
+    "n_pinch": 95,
+    "why": "bag: 17 x 7 cm, top +0.031; standing (face 63 deg), long side not told, free edges: ? up, ? up; 527 pinchable of 1000 tried, 54 edge bites, 95 kept"
+   },
+   "n_raw": 95,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.443,
+    0.122,
+    -0.005
+   ],
+   "graspgenx_s": 0.97,
+   "n_grasps": 95,
+   "ik_pre": 52,
+   "ik_grasp": 31,
+   "ik_both": 23,
+   "ik_s": 0.05,
+   "why": [
+    {
+     "grasp": 23,
+     "lift": "0.12 m (no IK (pulled in)), the check is not seen by the head camera; looking for another"
+    },
+    {
+     "grasp": 24,
+     "lift": "joint jump at 0.00 m"
+    },
+    {
+     "grasp": 26,
+     "lift": "only 0.28 m (joint jump (pulled in)); looking for a higher one"
+    }
+   ],
+   "check_view": {
+    "up": 0.24,
+    "visible": true,
+    "in_image": 0.52,
+    "why": "only 52% of the column is inside the image",
+    "shift": 0.04
+   },
+   "check_ok": true,
+   "mode": "ik",
+   "tried": 4,
+   "lift_m": 0.28,
+   "lift_stop": "joint jump (pulled in)",
+   "plan_s": 10.95,
+   "retreat": "over",
+   "turn": {
+    "deg": -30.0,
+    "arm_ok": true,
+    "arm_stop_deg": null,
+    "item_ok": true,
+    "item_stop_deg": null
+   },
+   "n_planned": 1,
+   "check_shift_m": 0.04,
+   "hang": {
+    "m": 0.15,
+    "carry_clear": 0.32,
+    "place_clear": 0.2
+   },
+   "carry": {
+    "tcp_z": 0.4157673418521881,
+    "added": 0.118,
+    "pull": 0.5,
+    "jump": 1.29,
+    "ok": true,
+    "above_rim": 0.317
+   }
+  }
+ ],
+ "plan": {
+  "mode": "ik",
+  "reach_yaw_deg": -15.0,
+  "target": 0,
+  "grasp_xyz": [
+   0.388,
+   0.137,
+   0.108
+  ],
+  "approach_down": 0.82,
+  "closing_vertical": 0.22,
+  "gap_m": 0.095,
+  "approach": {
+   "steps": 164,
+   "sec": 4.1
+  },
+  "reach": {
+   "steps": 61,
+   "sec": 1.53
+  },
+  "lift": {
+   "steps": 115,
+   "sec": 2.88
+  },
+  "tcp_xyz": [
+   0.452,
+   0.137,
+   0.017
+  ],
+  "lift_m": 0.28,
+  "turn": {
+   "deg": -30.0,
+   "arm_ok": true,
+   "arm_stop_deg": null,
+   "item_ok": true,
+   "item_stop_deg": null
+  },
+  "turn_init": {
+   "deg": -45.0,
+   "arm_ok": true,
+   "arm_stop_deg": null,
+   "item_ok": true,
+   "item_stop_deg": null
+  },
+  "check_view": {
+   "up": 0.24,
+   "visible": true,
+   "in_image": 0.52,
+   "why": "only 52% of the column is inside the image",
+   "shift": 0.04
+  },
+  "check_shift_m": 0.04,
+  "check_ok": true,
+  "place": null,
+  "carry": {
+   "tcp_z": 0.4157673418521881,
+   "added": 0.118,
+   "pull": 0.5,
+   "jump": 1.29,
+   "ok": true,
+   "above_rim": 0.317
+  }
+ },
+ "result": "planned",
+ "shown_target": 0,
+ "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-162449-ik-chips"
+}

@@ -1,0 +1,343 @@
+{
+ "item": "chips",
+ "waist": [
+  -0.001,
+  0.002,
+  -0.036
+ ],
+ "basket": {
+  "center": [
+   0.8456991910934448,
+   -0.08341613411903381
+  ],
+  "size": [
+   0.5295053720474243,
+   0.40668484568595886
+  ],
+  "deg": 87.31709289550781,
+  "rim": 0.07765974587369993,
+  "floor": -0.17534025412630005
+ },
+ "time": {
+  "basket_s": 0.9387469291687012,
+  "ik_load_s": 9.087858438491821,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 1.64,
+  "total_s": 46.28
+ },
+ "look_renamed": 2,
+ "n_targets": 5,
+ "tries": [
+  {
+   "target": 0,
+   "yaw": -30.0,
+   "gen": {
+    "shape": 1,
+    "kind": "bag",
+    "n_pinch": 1,
+    "why": "bag: 18 x 8 cm, top +0.025; standing (face 74 deg), long side heading 52 deg, free edges: seam up; 0 pinchable of 600 tried, 4 edge bites, 1 kept"
+   },
+   "n_raw": 1,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.679,
+    0.06,
+    -0.024
+   ],
+   "graspgenx_s": 0.99,
+   "n_grasps": 1,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.41,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.41
+  },
+  {
+   "target": 1,
+   "yaw": -30.0,
+   "gen": {
+    "shape": 1,
+    "kind": "bag",
+    "n_pinch": 1,
+    "why": "bag: 10 x 6 cm, top -0.018; leaning (face 31 deg), long side not told, free edges: none; 0 pinchable of 400 tried (+3 if neighbours give 3 cm), 1 kept"
+   },
+   "n_raw": 1,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.951,
+    -0.048,
+    -0.031
+   ],
+   "graspgenx_s": 0.64,
+   "n_grasps": 1,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.41,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.41
+  },
+  {
+   "target": 2,
+   "yaw": -30.0,
+   "gen": {
+    "shape": 22,
+    "kind": "bag",
+    "n_pinch": 22,
+    "why": "bag: 9 x 6 cm, top +0.038; standing (face 76 deg), long side not told, free edges: ? up, ? down; 23 pinchable of 400 tried (+24 if neighbours give 3 cm), 22 kept"
+   },
+   "n_raw": 22,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.671,
+    -0.213,
+    0.008
+   ],
+   "graspgenx_s": 0.77,
+   "n_grasps": 22,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.41,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.41
+  },
+  {
+   "target": 0,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 0,
+    "kind": "bag",
+    "n_pinch": 0,
+    "why": "bag: 18 x 8 cm, top +0.025; standing (face 74 deg), long side heading 37 deg, free edges: seam up; 0 pinchable of 600 tried, 0 kept; no pinchable width"
+   },
+   "n_raw": 0,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.679,
+    0.06,
+    -0.024
+   ],
+   "graspgenx_s": 1.0,
+   "n_grasps": 0
+  },
+  {
+   "target": 1,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 2,
+    "kind": "bag",
+    "n_pinch": 2,
+    "why": "bag: 10 x 6 cm, top -0.018; leaning (face 31 deg), long side not told, free edges: none; 0 pinchable of 400 tried (+2 if neighbours give 3 cm), 2 kept"
+   },
+   "n_raw": 2,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.951,
+    -0.048,
+    -0.031
+   ],
+   "graspgenx_s": 0.66,
+   "n_grasps": 2,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.65,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.65
+  },
+  {
+   "target": 2,
+   "yaw": -15.0,
+   "gen": {
+    "shape": 20,
+    "kind": "bag",
+    "n_pinch": 20,
+    "why": "bag: 9 x 6 cm, top +0.038; standing (face 76 deg), long side not told, free edges: ? up, ? down; 18 pinchable of 400 tried (+19 if neighbours give 3 cm), 20 kept"
+   },
+   "n_raw": 20,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.671,
+    -0.213,
+    0.008
+   ],
+   "graspgenx_s": 0.74,
+   "n_grasps": 20,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.74,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.74
+  },
+  {
+   "target": 0,
+   "yaw": -45.0,
+   "gen": {
+    "shape": 0,
+    "kind": "bag",
+    "n_pinch": 0,
+    "why": "bag: 18 x 8 cm, top +0.025; standing (face 74 deg), long side heading 67 deg, free edges: seam up; 0 pinchable of 600 tried, 0 kept; no pinchable width"
+   },
+   "n_raw": 0,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.679,
+    0.06,
+    -0.024
+   ],
+   "graspgenx_s": 0.94,
+   "n_grasps": 0
+  },
+  {
+   "target": 1,
+   "yaw": -45.0,
+   "gen": {
+    "shape": 1,
+    "kind": "bag",
+    "n_pinch": 1,
+    "why": "bag: 10 x 6 cm, top -0.018; leaning (face 31 deg), long side not told, free edges: none; 0 pinchable of 400 tried (+1 if neighbours give 3 cm), 1 kept"
+   },
+   "n_raw": 1,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.951,
+    -0.048,
+    -0.031
+   ],
+   "graspgenx_s": 0.67,
+   "n_grasps": 1,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.42,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.42
+  },
+  {
+   "target": 2,
+   "yaw": -45.0,
+   "gen": {
+    "shape": 32,
+    "kind": "bag",
+    "n_pinch": 32,
+    "why": "bag: 9 x 6 cm, top +0.038; standing (face 76 deg), long side not told, free edges: ? up, ? down; 38 pinchable of 400 tried, 32 kept"
+   },
+   "n_raw": 32,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.671,
+    -0.213,
+    0.008
+   ],
+   "graspgenx_s": 0.47,
+   "n_grasps": 32,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.4,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.4
+  },
+  {
+   "target": 0,
+   "yaw": 0.0,
+   "gen": {
+    "shape": 1,
+    "kind": "bag",
+    "n_pinch": 1,
+    "why": "bag: 18 x 8 cm, top +0.025; standing (face 74 deg), long side heading 22 deg, free edges: seam up; 0 pinchable of 600 tried, 8 edge bites, 1 kept"
+   },
+   "n_raw": 1,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.679,
+    0.06,
+    -0.024
+   ],
+   "graspgenx_s": 1.01,
+   "n_grasps": 1,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.41,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.41
+  },
+  {
+   "target": 1,
+   "yaw": 0.0,
+   "gen": {
+    "shape": 1,
+    "kind": "bag",
+    "n_pinch": 1,
+    "why": "bag: 10 x 6 cm, top -0.018; leaning (face 31 deg), long side not told, free edges: none; 0 pinchable of 400 tried (+3 if neighbours give 3 cm), 1 kept"
+   },
+   "n_raw": 1,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.951,
+    -0.048,
+    -0.031
+   ],
+   "graspgenx_s": 0.67,
+   "n_grasps": 1,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.41,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.41
+  },
+  {
+   "target": 2,
+   "yaw": 0.0,
+   "gen": {
+    "shape": 8,
+    "kind": "bag",
+    "n_pinch": 8,
+    "why": "bag: 9 x 6 cm, top +0.038; standing (face 76 deg), long side not told, free edges: ? down, ? up; 10 pinchable of 400 tried (+10 if neighbours give 3 cm), 8 kept"
+   },
+   "n_raw": 8,
+   "n_toward_robot_dropped": 0,
+   "center": [
+    0.671,
+    -0.213,
+    0.008
+   ],
+   "graspgenx_s": 0.69,
+   "n_grasps": 8,
+   "ik_pre": 0,
+   "ik_grasp": 0,
+   "ik_both": 0,
+   "ik_s": 2.4,
+   "why": [],
+   "tried": 0,
+   "mode": null,
+   "plan_s": 2.4
+  }
+ ],
+ "result": "no plan",
+ "shown_target": 0,
+ "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-144724-ik-chips"
+}

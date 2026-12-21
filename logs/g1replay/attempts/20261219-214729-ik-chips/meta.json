@@ -1,0 +1,270 @@
+{
+ "name": "20261219-214729-ik-chips",
+ "started": "2026-12-19 21:47:29",
+ "time_s": {},
+ "counts": {
+  "masks": 15,
+  "grasps_raw": 96,
+  "ik_ok": 4,
+  "chosen": 76
+ },
+ "status": "ok",
+ "fail_stage": null,
+ "reason": "ik plan, grasp #76",
+ "stage": "cycle done",
+ "events": [
+  {
+   "t": 1797684449.95,
+   "stage": "camera"
+  },
+  {
+   "t": 1797684450.0,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797684451.84,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797684452.61,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 80,
+   "yaw": 0.0
+  },
+  {
+   "t": 1797684455.01,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797684455.07,
+   "stage": "graspgenx",
+   "target": 1,
+   "mode": "shape"
+  },
+  {
+   "t": 1797684455.73,
+   "stage": "ik",
+   "target": 1,
+   "grasps": 96,
+   "yaw": -30.0
+  },
+  {
+   "t": 1797684458.14,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797684458.18,
+   "stage": "graspgenx",
+   "target": 2,
+   "mode": "shape"
+  },
+  {
+   "t": 1797684458.89,
+   "stage": "ik",
+   "target": 2,
+   "grasps": 96,
+   "yaw": -30.0
+  },
+  {
+   "t": 1797684461.32,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797684461.36,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797684462.03,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 80,
+   "yaw": -15.0
+  },
+  {
+   "t": 1797684466.82,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797684466.88,
+   "stage": "graspgenx",
+   "target": 1,
+   "mode": "shape"
+  },
+  {
+   "t": 1797684467.48,
+   "stage": "ik",
+   "target": 1,
+   "grasps": 96,
+   "yaw": -15.0
+  },
+  {
+   "t": 1797684469.87,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797684469.92,
+   "stage": "graspgenx",
+   "target": 2,
+   "mode": "shape"
+  },
+  {
+   "t": 1797684470.74,
+   "stage": "ik",
+   "target": 2,
+   "grasps": 96,
+   "yaw": -15.0
+  },
+  {
+   "t": 1797684473.15,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797684473.19,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797684473.83,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 81,
+   "yaw": -30.0
+  },
+  {
+   "t": 1797684473.88,
+   "stage": "plan",
+   "ik_ok": 1
+  },
+  {
+   "t": 1797684474.07,
+   "stage": "graspgenx",
+   "target": 1,
+   "mode": "shape"
+  },
+  {
+   "t": 1797684474.69,
+   "stage": "ik",
+   "target": 1,
+   "grasps": 96,
+   "yaw": -45.0
+  },
+  {
+   "t": 1797684477.1,
+   "stage": "plan",
+   "ik_ok": 0
+  },
+  {
+   "t": 1797684477.15,
+   "stage": "graspgenx",
+   "target": 2,
+   "mode": "shape"
+  },
+  {
+   "t": 1797684477.84,
+   "stage": "ik",
+   "target": 2,
+   "grasps": 96,
+   "yaw": -45.0
+  },
+  {
+   "t": 1797684480.27,
+   "stage": "plan",
+   "ik_ok": 4
+  },
+  {
+   "t": 1797684480.65,
+   "stage": "plan start"
+  },
+  {
+   "t": 1797684481.16,
+   "stage": "turning waist",
+   "deg": -45.0
+  },
+  {
+   "t": 1797684484.19,
+   "stage": "open"
+  },
+  {
+   "t": 1797684485.21,
+   "stage": "approach"
+  },
+  {
+   "t": 1797684491.83,
+   "stage": "reach"
+  },
+  {
+   "t": 1797684495.99,
+   "stage": "close"
+  },
+  {
+   "t": 1797684497.5,
+   "stage": "lift"
+  },
+  {
+   "t": 1797684501.34,
+   "stage": "checking grasp"
+  },
+  {
+   "t": 1797684502.86,
+   "stage": "grasp check",
+   "held": true,
+   "info": "n 0, thr 120, visible False; unknown, taken as held"
+  },
+  {
+   "t": 1797684502.86,
+   "stage": "opening"
+  },
+  {
+   "t": 1797684504.39,
+   "stage": "returning to init"
+  },
+  {
+   "t": 1797684516.71,
+   "stage": "turning back"
+  },
+  {
+   "t": 1797684519.75,
+   "stage": "cycle done",
+   "result": "held",
+   "placed": 5,
+   "empty": 1
+  }
+ ],
+ "q_waist": [
+  0.02,
+  0.012,
+  0.011
+ ],
+ "q_left_arm": [
+  -1.252,
+  0.539,
+  -0.565,
+  1.024,
+  0.562,
+  0.191,
+  -1.515
+ ],
+ "T_base_cam_xyz": [
+  0.058,
+  0.014,
+  0.473
+ ],
+ "target": 9,
+ "target_name": "chips",
+ "table_z": -0.15787811179111494,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 30.7
+}

@@ -1,0 +1,261 @@
+{
+ "name": "20261220-004833-ik-pringles",
+ "started": "2026-12-20 00:48:33",
+ "time_s": {},
+ "counts": {
+  "masks": 14,
+  "grasps_raw": 28,
+  "ik_ok": 10,
+  "chosen": 14
+ },
+ "status": "ok",
+ "fail_stage": null,
+ "reason": "ik plan, grasp #14",
+ "stage": "cycle done",
+ "events": [
+  {
+   "t": 1797695313.77,
+   "stage": "camera"
+  },
+  {
+   "t": 1797695313.86,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797695315.75,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797695316.39,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 32,
+   "yaw": -30.0
+  },
+  {
+   "t": 1797695321.19,
+   "stage": "plan",
+   "ik_ok": 2
+  },
+  {
+   "t": 1797695326.25,
+   "stage": "graspgenx",
+   "target": 1,
+   "mode": "shape"
+  },
+  {
+   "t": 1797695326.61,
+   "stage": "ik",
+   "target": 1,
+   "grasps": 37,
+   "yaw": -30.0
+  },
+  {
+   "t": 1797695329.02,
+   "stage": "plan",
+   "ik_ok": 8
+  },
+  {
+   "t": 1797695333.92,
+   "stage": "graspgenx",
+   "target": 2,
+   "mode": "shape"
+  },
+  {
+   "t": 1797695334.27,
+   "stage": "ik",
+   "target": 2,
+   "grasps": 28,
+   "yaw": -30.0
+  },
+  {
+   "t": 1797695334.31,
+   "stage": "plan",
+   "ik_ok": 10
+  },
+  {
+   "t": 1797695344.3,
+   "stage": "stage",
+   "phase": "pick"
+  },
+  {
+   "t": 1797695344.3,
+   "stage": "plan start"
+  },
+  {
+   "t": 1797695344.81,
+   "stage": "turning waist",
+   "deg": -30.0
+  },
+  {
+   "t": 1797695346.97,
+   "stage": "open"
+  },
+  {
+   "t": 1797695347.99,
+   "stage": "approach"
+  },
+  {
+   "t": 1797695351.76,
+   "stage": "reach"
+  },
+  {
+   "t": 1797695354.56,
+   "stage": "close"
+  },
+  {
+   "t": 1797695356.38,
+   "stage": "grip",
+   "angle": 1.6,
+   "held": true
+  },
+  {
+   "t": 1797695356.39,
+   "stage": "lift"
+  },
+  {
+   "t": 1797695359.99,
+   "stage": "stage",
+   "phase": "check"
+  },
+  {
+   "t": 1797695359.99,
+   "stage": "checking grasp lift"
+  },
+  {
+   "t": 1797695360.51,
+   "stage": "grasp check",
+   "where": "lift",
+   "held": true,
+   "verdict": "held",
+   "info": "sim"
+  },
+  {
+   "t": 1797695360.51,
+   "stage": "stage",
+   "phase": "carry"
+  },
+  {
+   "t": 1797695360.51,
+   "stage": "lift"
+  },
+  {
+   "t": 1797695364.76,
+   "stage": "carry"
+  },
+  {
+   "t": 1797695364.81,
+   "stage": "turning waist",
+   "deg": -90.0
+  },
+  {
+   "t": 1797695368.71,
+   "stage": "checking grasp carry"
+  },
+  {
+   "t": 1797695369.23,
+   "stage": "grasp check",
+   "where": "carry",
+   "held": true,
+   "verdict": "held",
+   "info": "sim"
+  },
+  {
+   "t": 1797695369.23,
+   "stage": "place"
+  },
+  {
+   "t": 1797695374.29,
+   "stage": "checking grasp place"
+  },
+  {
+   "t": 1797695374.82,
+   "stage": "grasp check",
+   "where": "place",
+   "held": true,
+   "verdict": "held",
+   "info": "sim"
+  },
+  {
+   "t": 1797695374.82,
+   "stage": "stage",
+   "phase": "place"
+  },
+  {
+   "t": 1797695374.82,
+   "stage": "release",
+   "angle": 5.4
+  },
+  {
+   "t": 1797695374.82,
+   "stage": "stage",
+   "phase": "return"
+  },
+  {
+   "t": 1797695374.82,
+   "stage": "place back"
+  },
+  {
+   "t": 1797695379.84,
+   "stage": "turning back"
+  },
+  {
+   "t": 1797695383.74,
+   "stage": "carry back"
+  },
+  {
+   "t": 1797695383.79,
+   "stage": "returning to init"
+  },
+  {
+   "t": 1797695392.72,
+   "stage": "turning back"
+  },
+  {
+   "t": 1797695394.88,
+   "stage": "task",
+   "result": "done",
+   "why": "",
+   "item": "pringles"
+  },
+  {
+   "t": 1797695394.89,
+   "stage": "stage",
+   "phase": "init"
+  },
+  {
+   "t": 1797695394.89,
+   "stage": "cycle done",
+   "result": "held",
+   "placed": 2,
+   "empty": 0
+  }
+ ],
+ "q_waist": [
+  0.02,
+  0.008,
+  0.01
+ ],
+ "q_left_arm": [
+  -1.237,
+  0.539,
+  -0.563,
+  1.024,
+  0.562,
+  0.19,
+  -1.514
+ ],
+ "T_base_cam_xyz": [
+  0.058,
+  0.015,
+  0.473
+ ],
+ "target": 0,
+ "target_name": "pringles",
+ "table_z": -0.15870036316086672,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 30.5
+}

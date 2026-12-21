@@ -1,0 +1,1 @@
+{"key": "5a3ee34c249dd7d1a0e483d1e724389a93c9a4aec8281df7d04fddbf995272c5", "text": "Executor stages: init \u2192 pick \u2192 return \u2192 init \u2192 pick \u2192 return \u2192 init.\nNext check: Compare the first operator cancellation with the plan completion time and look for an executor handoff in the service log."}

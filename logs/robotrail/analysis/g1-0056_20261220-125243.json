@@ -1,0 +1,1 @@
+{"key": "9ea2c1e7f8bc70e69a97a889c9c9b3ae9b7cd493479a21d440b65a8f04de23d2", "text": "Recorder mode mismatch: excluded 133 simulated samples from this real task. The rendered robot may show simulated poses.\nNext check: Compare the last completed stage and candidate rejection reasons with a successful run of the same item."}

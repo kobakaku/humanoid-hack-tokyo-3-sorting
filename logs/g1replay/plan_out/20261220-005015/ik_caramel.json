@@ -1,0 +1,31 @@
+{
+ "item": "caramel",
+ "waist": [
+  0.02,
+  0.008,
+  0.01
+ ],
+ "basket": {
+  "center": [
+   0.48336857557296753,
+   -0.023533940315246582
+  ],
+  "size": [
+   0.4083920121192932,
+   0.5079220533370972
+  ],
+  "deg": 0.5015199780464172,
+  "rim": 0.09430031328926979,
+  "floor": -0.1586996867107302
+ },
+ "time": {
+  "basket_s": 0.7294962406158447,
+  "start_pose": "/home/user/humanoid-hack-tokyo-3-sorting/code/real/s0b_teleop/poses/saved/init.json",
+  "sam3_s": 1.58,
+  "total_s": 2.44
+ },
+ "n_targets": 0,
+ "tries": [],
+ "result": "item not seen",
+ "attempt_dir": "/home/user/humanoid-hack-tokyo-3-sorting/logs/g1replay/attempts/20261220-005016-ik-caramel"
+}

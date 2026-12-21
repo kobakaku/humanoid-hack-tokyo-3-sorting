@@ -1,0 +1,192 @@
+{
+ "name": "20261220-000207-ik-pringles",
+ "started": "2026-12-20 00:02:07",
+ "time_s": {},
+ "counts": {
+  "masks": 14,
+  "grasps_raw": 37,
+  "ik_ok": 9,
+  "chosen": 13
+ },
+ "status": "ok",
+ "fail_stage": null,
+ "reason": "ik plan, grasp #13",
+ "stage": "cycle done",
+ "events": [
+  {
+   "t": 1797692527.94,
+   "stage": "camera"
+  },
+  {
+   "t": 1797692528.0,
+   "stage": "sam3"
+  },
+  {
+   "t": 1797692529.87,
+   "stage": "graspgenx",
+   "target": 0,
+   "mode": "shape"
+  },
+  {
+   "t": 1797692530.23,
+   "stage": "ik",
+   "target": 0,
+   "grasps": 37,
+   "yaw": -30.0
+  },
+  {
+   "t": 1797692532.65,
+   "stage": "plan",
+   "ik_ok": 9
+  },
+  {
+   "t": 1797692540.33,
+   "stage": "stage",
+   "phase": "pick"
+  },
+  {
+   "t": 1797692540.33,
+   "stage": "plan start"
+  },
+  {
+   "t": 1797692540.84,
+   "stage": "turning waist",
+   "deg": -30.0
+  },
+  {
+   "t": 1797692543.01,
+   "stage": "open"
+  },
+  {
+   "t": 1797692544.03,
+   "stage": "approach"
+  },
+  {
+   "t": 1797692554.69,
+   "stage": "reach"
+  },
+  {
+   "t": 1797692558.29,
+   "stage": "close"
+  },
+  {
+   "t": 1797692559.8,
+   "stage": "lift"
+  },
+  {
+   "t": 1797692567.67,
+   "stage": "stage",
+   "phase": "check"
+  },
+  {
+   "t": 1797692567.67,
+   "stage": "checking grasp"
+  },
+  {
+   "t": 1797692568.19,
+   "stage": "grasp check",
+   "held": true,
+   "info": "sim"
+  },
+  {
+   "t": 1797692568.19,
+   "stage": "stage",
+   "phase": "carry"
+  },
+  {
+   "t": 1797692568.19,
+   "stage": "lift"
+  },
+  {
+   "t": 1797692569.36,
+   "stage": "carry"
+  },
+  {
+   "t": 1797692571.06,
+   "stage": "turning waist",
+   "deg": -90.0
+  },
+  {
+   "t": 1797692574.96,
+   "stage": "place"
+  },
+  {
+   "t": 1797692590.03,
+   "stage": "stage",
+   "phase": "place"
+  },
+  {
+   "t": 1797692590.03,
+   "stage": "opening"
+  },
+  {
+   "t": 1797692591.55,
+   "stage": "stage",
+   "phase": "return"
+  },
+  {
+   "t": 1797692591.55,
+   "stage": "place back"
+  },
+  {
+   "t": 1797692606.55,
+   "stage": "turning back"
+  },
+  {
+   "t": 1797692610.45,
+   "stage": "carry back"
+  },
+  {
+   "t": 1797692612.13,
+   "stage": "returning to init"
+  },
+  {
+   "t": 1797692635.3,
+   "stage": "turning back"
+  },
+  {
+   "t": 1797692637.45,
+   "stage": "task",
+   "result": "done",
+   "why": "",
+   "item": "pringles"
+  },
+  {
+   "t": 1797692637.46,
+   "stage": "stage",
+   "phase": "init"
+  },
+  {
+   "t": 1797692637.46,
+   "stage": "cycle done",
+   "result": "held",
+   "placed": 1,
+   "empty": 0
+  }
+ ],
+ "q_waist": [
+  0.021,
+  0.016,
+  0.012
+ ],
+ "q_left_arm": [
+  -1.235,
+  0.54,
+  -0.567,
+  1.024,
+  0.561,
+  0.19,
+  -1.514
+ ],
+ "T_base_cam_xyz": [
+  0.059,
+  0.012,
+  0.473
+ ],
+ "target": 1,
+ "target_name": "pringles",
+ "table_z": -0.15277675757586318,
+ "start": "init",
+ "planner": "ik-first (ikpick.py)",
+ "total_s": 12.4
+}

@@ -1,0 +1,1 @@
+{"key": "62bc1d0cbe0697840243a72277a14296d29ba93b5cb5c2c0f764d1a15f493a97", "text": "Executor stages: pick \u2192 check \u2192 carry \u2192 place \u2192 return.\nNext check: Compare the lift verification frame with the gripper trace and replay. Confirm placement separately; carrying alone does not establish delivery."}
